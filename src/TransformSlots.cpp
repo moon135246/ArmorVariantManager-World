@@ -2,8 +2,21 @@
 #include <cmath>
 #include <algorithm>
 namespace worlddiff::app {
-int TransformCategory(ConditionKind kind){switch(kind){case ConditionKind::WeaponState:return 0;case ConditionKind::LongSword:case ConditionKind::OtherWeapons:return 1;case ConditionKind::DualBlades:return 2;case ConditionKind::InsectGlaive:return 3;case ConditionKind::Health:return 4;case ConditionKind::BowCharge:return 5;case ConditionKind::HammerCharge:return 6;case ConditionKind::ChargeBlade:return 7;case ConditionKind::SwitchAxe:return 8;default:return -1;}}
+namespace {
+constexpr std::array<int,kTransformCategories> weaponsByCategory{{-1,3,2,10,-1,11,4,9,8}};
+}
+int TransformCategory(ConditionKind kind){switch(kind){case ConditionKind::WeaponState:return 0;case ConditionKind::LongSword:return 1;case ConditionKind::DualBlades:return 2;case ConditionKind::InsectGlaive:return 3;case ConditionKind::Health:return 4;case ConditionKind::BowCharge:return 5;case ConditionKind::HammerCharge:return 6;case ConditionKind::ChargeBlade:return 7;case ConditionKind::SwitchAxe:return 8;default:return -1;}}
 const char* TransformCategoryName(int category){const char* names[]={"收刀与拔刀","太刀气刃等级","双刀状态","操虫棍灯数","猎人血量","弓蓄力等级","大锤蓄力等级","盾斧形态","斩斧形态"};return category>=0&&category<kTransformCategories?names[category]:"";}
+int TransformWeapon(ConditionKind kind){
+ const int category=TransformCategory(kind);
+ return category>=0?weaponsByCategory[category]:-1;
+}
+bool UsesWeaponTransformMode(const TransformMode& mode){
+ if(!mode.parallel)return mode.selected>=0&&mode.selected<kTransformCategories&&weaponsByCategory[mode.selected]>=0;
+ for(int category=0;category<kTransformCategories;category++)
+  if(mode.categories[category]&&weaponsByCategory[category]>=0)return true;
+ return false;
+}
 TransformSlot OtherWeaponsSlot(){return {ConditionName(ConditionKind::OtherWeapons),{ConditionKind::OtherWeapons}};}
 int ExtractMask(const std::array<float,3>& timers){int mask=0;for(int i=0;i<3;i++){if(!std::isfinite(timers[i])||timers[i]<-3600||timers[i]>3600)return -1;if(timers[i]>0)mask|=1<<i;}return mask;}
 int ExtractCount(int mask){if(mask<0||mask>7)return -1;return (mask&1)+((mask>>1)&1)+((mask>>2)&1);}
@@ -43,17 +56,78 @@ std::vector<TransformSlot> TransformSlots(int category){
 TransformMode& EnsureTransformMode(Document& d,const std::string& scope){
  auto [it,inserted]=d.transformModes.try_emplace(scope);auto& mode=it->second;if(!inserted)return mode;
  mode.categories.fill(false);int count=0;
+ bool hasOtherWeapons=false;
  for(auto& rule:d.transforms)if(rule.scope==scope&&rule.enabled&&!rule.targets.empty()){
+  if(rule.condition.kind==ConditionKind::OtherWeapons){hasOtherWeapons=true;continue;}
   int category=TransformCategory(rule.condition.kind);if(category>=0){if(!mode.categories[category]){mode.categories[category]=true;if(!count)mode.selected=category;count++;}mode.enabled=true;}
  }
  mode.parallel=count>1;
+ // Old files could contain only the generated fallback, formerly under LongSword.
+ if(hasOtherWeapons&&!UsesWeaponTransformMode(mode)){
+  const int sword=TransformCategory(ConditionKind::LongSword);
+  mode.categories[sword]=true;
+  if(!count)mode.selected=sword;
+  mode.parallel=count++>0;
+  mode.enabled=true;
+ }
  if(!count)mode.categories[0]=true;
  return mode;
 }
 void InferTransformModes(Document& d){for(auto& g:d.groups)EnsureTransformMode(d,g.scope);}
+void MigrateOtherWeapons(Document& d){
+ std::set<std::string> scopesWithFallback;
+ for(auto& rule:d.transforms)if(rule.condition.kind==ConditionKind::OtherWeapons)
+  scopesWithFallback.insert(rule.scope);
+
+ struct BaseBinding {uint64_t preset=0;int priority=100;};
+ std::map<uint64_t,std::array<BaseBinding,kTransformCategories>> bases;
+ for(auto& rule:d.transforms){
+  const auto& condition=rule.condition;
+  const int weapon=TransformWeapon(condition.kind);
+  if(!rule.enabled||weapon<0||scopesWithFallback.contains(rule.scope)||
+     (condition.weapon>=0&&condition.weapon!=weapon)||
+     condition.state!=(condition.kind==ConditionKind::BowCharge?1:0))continue;
+  const auto category=TransformCategory(condition.kind);
+  if(auto mode=d.transformModes.find(rule.scope);mode!=d.transformModes.end()&&UsesWeaponTransformMode(mode->second)){
+   if(mode->second.parallel?!mode->second.categories[category]:mode->second.selected!=category)continue;
+  }
+  // Within a weapon use the same lower-priority-number, earlier-rule choice as evaluation.
+  for(auto& target:rule.targets)if(target.preset&&!target.stockBase){
+   auto& binding=bases[target.group][category];
+   if(rule.priority<binding.priority)binding={target.preset,rule.priority};
+  }
+ }
+
+ std::map<std::string,std::vector<TransformTarget>> targets;
+ for(auto& group:d.groups){
+  auto found=bases.find(group.id);
+  if(found==bases.end())continue;
+  const auto& choices=found->second;
+  // Category order is the order displayed in the conditions panel.
+  const auto first=std::find_if(choices.begin(),choices.end(),[](const auto& binding){return binding.preset!=0;});
+  if(first==choices.end())continue;
+  const bool useDefault=group.defaultPreset&&std::any_of(choices.begin(),choices.end(),[&](const auto& binding){
+   return binding.preset==group.defaultPreset;
+  });
+  targets[group.scope].push_back({group.id,useDefault?group.defaultPreset:first->preset});
+ }
+
+ const auto slot=OtherWeaponsSlot();
+ for(auto& [scope,bindings]:targets){
+  if(d.transforms.size()>=2048||d.nextId>1'000'000'000)break;
+  if(bindings.size()>64)continue;
+  TransformRule rule;
+  rule.id=d.nextId++;
+  rule.name=slot.name;
+  rule.scope=scope;
+  rule.condition=slot.condition;
+  rule.targets=std::move(bindings);
+  d.transforms.push_back(std::move(rule));
+ }
+}
 void UpgradeTransformDocument(Document& d,unsigned version){
  for(auto& r:d.transforms)if(version<109&&r.condition.kind==ConditionKind::InsectGlaive)r.condition.state=ExtractCount(r.condition.state);
- std::erase_if(d.transforms,[&](auto& r){auto& c=r.condition;return TransformCategory(c.kind)<0||(version<109&&c.kind==ConditionKind::Health&&c.latch&&c.healthMin==0&&(c.healthMax==25||c.healthMax==50||c.healthMax==75));});
+ std::erase_if(d.transforms,[&](auto& r){auto& c=r.condition;return (TransformCategory(c.kind)<0&&c.kind!=ConditionKind::OtherWeapons)||(version<109&&c.kind==ConditionKind::Health&&c.latch&&c.healthMin==0&&(c.healthMax==25||c.healthMax==50||c.healthMax==75));});
  if(version<109){
   std::vector<TransformRule> merged;
   for(auto r:d.transforms){

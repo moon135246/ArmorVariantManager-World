@@ -4,14 +4,54 @@
 #include <vector>
 #include <string>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
-namespace keyui {int removeButtons=0;bool applyDisabled=false;std::map<std::string,ImRect> items;std::vector<std::string> text;}
+namespace keyui {int removeButtons=0,presetRows=0,otherWeaponsHeaders=0,priorityMinus=0,priorityPlus=0;bool applyDisabled=false,inOtherWeapons=false;std::map<std::string,ImRect> items;std::vector<std::string> text;std::vector<float> priorityCenterError;}
 namespace ImGui {
-bool KeyTrackedButton(const char* label,const ImVec2& size=ImVec2(0,0)){auto hit=Button(label,size);if(std::strcmp(label,"应用预设")==0)keyui::applyDisabled=(GetCurrentContext()->LastItemData.ItemFlags&ImGuiItemFlags_Disabled)!=0;keyui::items[label]={GetItemRectMin(),GetItemRectMax()};if(std::strcmp(label,"移除")==0)keyui::items["移除行"+std::to_string(keyui::removeButtons++)]=keyui::items[label];return hit;}
+bool KeyTrackedButton(const char* label,const ImVec2& size=ImVec2(0,0)){
+ auto hit=Button(label,size);
+ if(std::strcmp(label,"应用预设")==0)keyui::applyDisabled=(GetCurrentContext()->LastItemData.ItemFlags&ImGuiItemFlags_Disabled)!=0;
+ const ImRect bounds(GetItemRectMin(),GetItemRectMax());
+ keyui::items[label]=bounds;
+ if(std::strcmp(label,"移除")==0)keyui::items["移除行"+std::to_string(keyui::removeButtons++)]=bounds;
+ if(std::strcmp(label,"-##降低优先级数值")==0)keyui::items["减优先级"+std::to_string(keyui::priorityMinus++)]=bounds;
+ if(std::strcmp(label,"+##提高优先级数值")==0)keyui::items["加优先级"+std::to_string(keyui::priorityPlus++)]=bounds;
+ return hit;
+}
+bool KeyTrackedInputInt(const char* label,int* value,int step=1,int fast=100,ImGuiInputTextFlags flags=0){
+ const auto displayed=std::to_string(*value);
+ const auto changed=InputInt(label,value,step,fast,flags);
+ if(std::strcmp(label,"##优先级")==0){
+  const ImRect bounds(GetItemRectMin(),GetItemRectMax());
+  keyui::items["优先级数字"+std::to_string(keyui::priorityCenterError.size())]=bounds;
+  keyui::priorityCenterError.push_back(std::abs(GetStyle().FramePadding.x+CalcTextSize(displayed.c_str()).x*.5f-bounds.GetWidth()*.5f));
+ }
+ return changed;
+}
 bool KeyTrackedCheckbox(const char* label,bool* value){auto hit=Checkbox(label,value);keyui::items[label]={GetItemRectMin(),GetItemRectMax()};return hit;}
-bool KeyTrackedCombo(const char* label,const char* preview,ImGuiComboFlags flags=0){auto bounds=ImRect(GetCursorScreenPos(),GetCursorScreenPos());auto hit=BeginCombo(label,preview,flags);if(!hit)bounds={GetItemRectMin(),GetItemRectMax()};else{auto& last=GetCurrentContext()->LastItemData;bounds=last.Rect;}keyui::items[label]=bounds;return hit;}
-bool KeyTrackedSelectable(const char* label,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2& size=ImVec2(0,0)){auto hit=Selectable(label,selected,flags,size);keyui::items[label]={GetItemRectMin(),GetItemRectMax()};return hit;}
+bool KeyTrackedCombo(const char* label,const char* preview,ImGuiComboFlags flags=0){auto bounds=ImRect(GetCursorScreenPos(),GetCursorScreenPos());auto hit=BeginCombo(label,preview,flags);if(!hit)bounds={GetItemRectMin(),GetItemRectMax()};else{auto& last=GetCurrentContext()->LastItemData;bounds=last.Rect;}keyui::items[label]=bounds;
+ if(keyui::inOtherWeapons&&std::strcmp(label,"##选择预设")==0)keyui::items["其他武器预设下拉"]=bounds;
+ return hit;
+}
+bool KeyTrackedHeader(const char* label,ImGuiTreeNodeFlags flags=0){
+ const auto open=CollapsingHeader(label,flags);
+ const std::string name(label);
+ const bool other=name.starts_with("其他武器");
+ keyui::inOtherWeapons=other&&open;
+ if(other){
+  keyui::otherWeaponsHeaders++;
+  keyui::items["其他武器"]={GetItemRectMin(),GetItemRectMax()};
+ }
+ return open;
+}
+bool KeyTrackedSelectable(const char* label,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2& size=ImVec2(0,0)){
+ auto hit=Selectable(label,selected,flags,size);
+ keyui::items[label]={GetItemRectMin(),GetItemRectMax()};
+ if(std::strcmp(label,"##ListRow")==0&&std::strstr(GetCurrentWindow()->Name,"预设列表"))
+  keyui::items["预设行"+std::to_string(keyui::presetRows++)]=keyui::items[label];
+ return hit;
+}
 void KeyTrackedText(const char* text,const char* end=nullptr){keyui::text.emplace_back(text,end?end:text+std::strlen(text));TextUnformatted(text,end);if(std::strncmp(text,"//",2)==0)keyui::items[text]={GetItemRectMin(),GetItemRectMax()};}
 }
 namespace ImGui {
@@ -23,6 +63,8 @@ void KeyTrackedRenderText(ImVec2 pos,const char* label,const char* end=nullptr,b
 #define BeginCombo KeyTrackedCombo
 #define Selectable KeyTrackedSelectable
 #define TextUnformatted KeyTrackedText
+#define CollapsingHeader KeyTrackedHeader
+#define InputInt KeyTrackedInputInt
 #include "../src/Panel.cpp"
 #undef RenderText
 #undef Button
@@ -30,6 +72,8 @@ void KeyTrackedRenderText(ImVec2 pos,const char* label,const char* end=nullptr,b
 #undef BeginCombo
 #undef Selectable
 #undef TextUnformatted
+#undef CollapsingHeader
+#undef InputInt
 #include "save_imgui_frame.inl"
 #include "../src/EmbeddedFonts.h"
 namespace worlddiff::overlay {void NativeInputClose(){}void SetVisible(bool){}const char* BackendStatus(){return "shortcut UI verifier";}bool TextField(const char* label,const char* hint,char* value,size_t capacity){auto changed=ImGui::InputTextWithHint(label,hint,value,capacity);keyui::items[label]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return changed;}}
@@ -39,7 +83,7 @@ int main(int argc,char** argv){try{
  Model model;model.equip="pl105_0000";model.part="body";model.relativePath="pl\\f_equip\\pl105_0000\\body\\mod\\f_body105_0000";s.models={model};auto main=Main(model.equip).id;Preset p;p.id=s.data.nextId++;p.name="隐藏";p.rules.hidden.insert({model.relativePath,0,true});Preset shown;shown.id=s.data.nextId++;shown.name="显示";Find(main)->presets={p,shown};Find(main)->selected=shown.id;ui::outfit=model.equip;ui::groupId=main;s.data.hideDragHint=true;
  ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DeltaTime=1.f/60;ImFontGlyphRangesBuilder range;range.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());range.AddText("编辑明月别枝预设快捷键互斥录制黎明巫女↑↓←→");ImVector<ImWchar> glyphs;range.BuildRanges(&glyphs);if(!worlddiff::fonts::LoadPanelFonts(*io.Fonts,glyphs.Data))return 1;unsigned char* atlas;int w,h;io.Fonts->GetTexDataAsRGBA32(&atlas,&w,&h);auto& style=ImGui::GetStyle();style.FramePadding={9,6};style.ItemSpacing={10,8};style.FrameRounding=6;style.ChildRounding=8;style.Colors[ImGuiCol_WindowBg]={.078f,.094f,.125f,.97f};style.Colors[ImGuiCol_ChildBg]={.122f,.149f,.188f,.98f};style.Colors[ImGuiCol_Button]={.13f,.30f,.35f,1};style.Colors[ImGuiCol_Text]={.945f,.957f,.972f,1};style.Colors[ImGuiCol_CheckMark]={.33f,.72f,.78f,1};
  struct Case {float x,y,scale,width,height;};Case cases[]={{1920,1080,.7f,1022,595},{1920,1080,1,1460,850},{1920,1080,1,1050,620},{1280,720,1,1050,620},{3840,2160,1.5f,2190,1275}};auto active=cases[1];int page=2;
- auto draw=[&]{io.DisplaySize={active.x,active.y};s.data.scale=active.scale;ui::tab=page;keyui::items.clear();keyui::removeButtons=0;keyui::text.clear();ImGui::NewFrame();ImGui::SetWindowPos("###WorldDiffInternal",{20,20});ImGui::SetWindowSize("###WorldDiffInternal",{active.width,active.height});ui::DrawPanel();ImGui::Render();};
+ auto draw=[&]{io.DisplaySize={active.x,active.y};s.data.scale=active.scale;ui::tab=page;keyui::items.clear();keyui::removeButtons=0;keyui::presetRows=0;keyui::otherWeaponsHeaders=0;keyui::inOtherWeapons=false;keyui::priorityMinus=keyui::priorityPlus=0;keyui::priorityCenterError.clear();keyui::text.clear();ImGui::NewFrame();ImGui::SetWindowPos("###WorldDiffInternal",{20,20});ImGui::SetWindowSize("###WorldDiffInternal",{active.width,active.height});ui::DrawPanel();ImGui::Render();};
  auto settle=[&]{for(int i=0;i<3;i++)draw();};auto click=[&](const char* label){auto it=keyui::items.find(label);if(it==keyui::items.end())throw std::runtime_error(std::string("missing widget: ")+label);auto point=it->second.GetCenter();io.AddMousePosEvent(point.x,point.y);io.AddMouseButtonEvent(0,true);draw();io.AddMouseButtonEvent(0,false);draw();draw();};
  auto modalActive=[&]{for(auto* window:ImGui::GetCurrentContext()->Windows)if(window->Active&&std::strstr(window->Name,"功能互斥提示"))return true;return false;};
  settle();check(keyui::items.count("预设快捷键")&&keyui::items.count("设置")&&keyui::items.count("关于"),"five tabs use the requested ordering and abbreviated names");check(keyui::items.at("预设快捷键").Min.x>keyui::items.at("变身与条件").Min.x&&keyui::items.at("设置").Min.x>keyui::items.at("预设快捷键").Min.x,"shortcut tab sits between transformation and settings at standard width");
@@ -197,6 +241,16 @@ int main(int argc,char** argv){try{
    check(!overwritten.working.hidden.contains(neutral),"Main Show All restores the unclaimed mesh in both views");
   }
   ui::meshMode=true;
+  auto motion=std::find_if(s.data.groups.begin(),s.data.groups.end(),[](const auto& group){return group.MeshScoped();});
+  check(motion!=s.data.groups.end(),"overwrite creates a pose group to preview");
+  ui::groupId=motion->id;UpdateTransforms();settle();
+  click("预设行1");settle();
+  check(PreviewPreset(*motion)==motion->presets[1].id&&motion->defaultPreset==motion->presets[0].id&&
+      s.data.transformsEnabled&&keyui::items.count("恢复自动变身"),
+      "an actual preset-row click previews drawn without disabling transforms or changing the default");
+  click("恢复自动变身");settle();
+  check(!PreviewPreset(*motion)&&ActivePreset(*motion)==motion->presets[0].id&&s.data.transformsEnabled,
+      "the preset pane can return directly to the active automatic state");
   page=2;
   s.directory=directory;
   s.configPath=configPath;
@@ -210,6 +264,26 @@ int main(int argc,char** argv){try{
   s.profileStatus.clear();
   s.declinedStockMotion.clear();
   s.data=baseline;
+ }
+ {
+  const auto baseline=s.data;
+  ui::groupId=main;
+  auto& mode=EnsureTransformMode(s.data,model.equip);
+  mode.enabled=true;mode.parallel=false;mode.selected=TransformCategory(ConditionKind::BowCharge);
+  page=1;settle();
+  check(keyui::otherWeaponsHeaders==1&&!keyui::items.count("其他武器预设下拉"),"hand-authored bow has a collapsed optional shared fallback");
+  click("其他武器");settle();
+  click("其他武器预设下拉");settle();click("隐藏");settle();
+  check(s.data.transforms.size()==1&&s.data.transforms.front().condition.kind==ConditionKind::OtherWeapons&&
+      s.data.transforms.front().targets.front().group==main&&s.data.transforms.front().targets.front().preset==p.id,
+      "real UI can assign an existing preset to other weapons without generated groups");
+  mode.parallel=true;mode.categories.fill(false);
+  mode.categories[TransformCategory(ConditionKind::ChargeBlade)]=true;
+  mode.categories[TransformCategory(ConditionKind::SwitchAxe)]=true;
+  settle();
+  check(keyui::otherWeaponsHeaders==1&&keyui::items.count("其他武器预设下拉"),
+      "charge blade and switch axe show one shared editable row");
+  s.data=baseline;ResetTransforms();page=2;
  }
  settle();
  click("启用预设快捷键");check(modalActive()&&!s.data.hotkeysEnabled&&s.data.transformsEnabled,"conflicting enable opens a real modal and leaves both switches unchanged");click("知道了");check(!modalActive(),"acknowledging conflict closes the modal");
@@ -352,6 +426,38 @@ int main(int argc,char** argv){try{
   }
   active=cases[1];settle();
   click("并行模式");check(EnsureTransformMode(s.data,model.equip).parallel,"parallel radio still changes mode");
+  auto& mode=EnsureTransformMode(s.data,model.equip);
+  mode.priorities[0]=2;mode.priorities[1]=12;
+  for(auto size:{cases[0],cases[1],cases[2],cases[4]}){
+   active=size;settle();
+   const auto window=std::find_if(ImGui::GetCurrentContext()->Windows.begin(),ImGui::GetCurrentContext()->Windows.end(),
+       [](auto* item){return item->Active&&std::strstr(item->Name,"并行条件选择");});
+   check(window!=ImGui::GetCurrentContext()->Windows.end(),"parallel list has a real scroll region");
+   for(int row=0;row<2;row++){
+    const auto suffix=std::to_string(row);
+    const auto minus=keyui::items.at("减优先级"+suffix),number=keyui::items.at("优先级数字"+suffix),plus=keyui::items.at("加优先级"+suffix);
+    const auto checkbox=keyui::items.at(TransformCategoryName(row));
+    check(minus.Max.x<number.Min.x&&number.Max.x<plus.Min.x&&plus.Max.x+2.f<=(*window)->InnerClipRect.Max.x&&
+        std::abs((number.Min.x-minus.Max.x)-(plus.Min.x-number.Max.x))<=1.f,"priority controls have even gaps and clear the scrollbar");
+    check(std::abs(minus.Min.y-number.Min.y)<=1.f&&std::abs(plus.Min.y-number.Min.y)<=1.f&&
+        std::abs(checkbox.GetCenter().y-number.GetCenter().y)<=1.f&&std::abs(minus.GetHeight()-number.GetHeight())<=1.f&&
+        std::abs(plus.GetHeight()-number.GetHeight())<=1.f,"checkbox, field and both steppers align on the same row");
+    check(keyui::priorityCenterError.at(row)<=1.1f,"one- and two-digit values share the field's center");
+   }
+   if(size.width==cases[0].width)capture((std::string("priority-compact-")+themeName).c_str());
+   if(size.width==cases[1].width)capture((std::string("priority-wide-")+themeName).c_str());
+  }
+  active=cases[1];settle();
+  if(theme==UiTheme::ClassicWhite){
+   click("减优先级0");check(mode.priorities[0]==1,"subtract steps only its own priority");
+   click("减优先级0");check(mode.priorities[0]==1,"minimum priority is enforced");
+   click("加优先级0");check(mode.priorities[0]==2&&mode.priorities[1]==12,"adding does not change the adjacent row");
+   click("优先级数字0");
+   io.AddInputCharactersUTF8("99");settle();
+   io.AddKeyEvent(ImGuiKey_Enter,true);draw();io.AddKeyEvent(ImGuiKey_Enter,false);settle();
+   check(mode.priorities[0]==99&&mode.priorities[1]==12,"direct keyboard input replaces the number in its own row");
+   click("加优先级0");check(mode.priorities[0]==99,"maximum priority is enforced");
+  }
   click("选择模式");check(!EnsureTransformMode(s.data,model.equip).parallel,"select radio restores mode");
  }
  s.data.theme=wanted;

@@ -483,6 +483,18 @@ int main(){try{
    for(int extract=0;extract<8;extract++)assertPhase(*update(10,-1,extract,lmt)->Find(9000),pose,ExtractCount(extract));
    assertPhase(*update(0,-1,-1,lmt)->Find(9000),pose,0);
   }
+  update(3,0,-1,1);
+  const auto poseDefault=sheatheGroup.defaultPreset;
+  check(SelectDisplayedPreset(sheatheGroup,sheatheGroup.presets[1].id),"preview drawn from the preset list while still sheathed");
+  assertPhase(*update(3,2,-1,1)->Find(9000),1,2);
+  check(PreviewPreset(sheatheGroup)==sheatheGroup.presets[1].id&&sheatheGroup.defaultPreset==poseDefault,
+      "tier changes remain live while a sheathe preview holds and the saved default stays sheathed");
+  check(SelectDisplayedPreset(tierGroup,tierGroup.presets[0].id),"preview zero tier independently of the pose");
+  assertPhase(*update(3,2,-1,32768)->Find(9000),1,0);
+  check(!PreviewPreset(sheatheGroup)&&PreviewPreset(tierGroup)==tierGroup.presets[0].id,
+      "drawing resumes only pose automation");
+  assertPhase(*update(3,3,-1,32768)->Find(9000),1,3);
+  check(!PreviewPreset(tierGroup),"a later tier change resumes tier automation");
   auto unreadable=update(3,-1,-1,1);
   check(unreadable->Find(9000)->HasStockMotion(0)&&unreadable->Find(9000)->HasStockMotion(2)&&!unreadable->Find(9000)->hidden[2],
       "unknown weapon level falls back to the saved tier-zero default without affecting the sheathe group");
@@ -553,6 +565,10 @@ int main(){try{
   };
   assertPhase(*saveView(-1)->Find(9000),0,0,true);
   assertPhase(*saveView(3)->Find(9000),0,0,true);
+  assertPhase(*saveView(10)->Find(9000),0,0,true);
+  check(SelectDisplayedPreset(tierGroup,tierGroup.presets[1].id),"a generated tier can be previewed at save selection with automation still enabled");
+  assertPhase(*saveView(10)->Find(9000),0,1,true);
+  EndPresetPreview(tierGroup);
   assertPhase(*saveView(10)->Find(9000),0,0,true);
   state.data.transformsEnabled=false;
   auto savedBase=saveView(-1);

@@ -46,7 +46,7 @@ bool ReadStockMotion(std::istringstream& row,StockMotionPresets& presets){
 }
 bool ReadFile(const std::filesystem::path& path,File& file,bool allowCatalogFallback=true){
  std::error_code ec;if(std::filesystem::file_size(path,ec)>8*1024*1024||ec)return false;std::ifstream input(path,std::ios::binary);if(!input)return false;std::string raw((std::istreambuf_iterator<char>(input)),{});file={};file.fingerprint=Fingerprint(raw);std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;StockMotionPresets legacyMotion;
- if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
+ if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143||version==144)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
   if(!ReadStockMotion(row,legacyMotion))return false;
   continue;
  }else if(tag=="HEIGHT"&&version>=140){

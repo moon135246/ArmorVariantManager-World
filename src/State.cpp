@@ -151,14 +151,17 @@ bool SavePreset(Group& g,const std::string& name,bool overwrite){
  if(!GoodName(name)||!CanEditScope(g.scope))return false;auto& s=Get();for(auto& p:g.presets)if(p.name==name){if(!overwrite)return false;p.rules=g.working;g.selected=p.id;Changed("预设已覆盖");return true;}
  Preset p;p.id=s.data.nextId++;p.name=name;p.rules=g.working;g.selected=p.id;g.presets.push_back(std::move(p));if(s.data.autoDefault)g.defaultPreset=g.selected;Changed("预设已保存");return true;
 }
-bool ApplyPreset(Group& g,uint64_t id){if(!CanEditScope(g.scope))return false;for(auto& p:g.presets)if(p.id==id){g.working=p.rules;g.selected=id;if(Get().data.autoDefault)g.defaultPreset=id;Changed("已应用："+p.name);return true;}return false;}
+bool ApplyPreset(Group& g,uint64_t id){if(!CanEditScope(g.scope))return false;for(auto& p:g.presets)if(p.id==id){EndPresetPreview(g);g.working=p.rules;g.selected=id;if(Get().data.autoDefault)g.defaultPreset=id;Changed("已应用："+p.name);return true;}return false;}
 bool DeletePreset(Group& g,uint64_t id){if(!CanEditScope(g.scope))return false;auto it=std::find_if(g.presets.begin(),g.presets.end(),[&](auto& p){return p.id==id;});if(it==g.presets.end())return false;g.presets.erase(it);if(g.selected==id)g.selected=0;if(g.defaultPreset==id)g.defaultPreset=0;RemoveTransformTargets(g.id,id);Changed("预设已删除，相关变身目标已清理");return true;}
 bool SetDefault(Group& g,uint64_t id){if(!CanEditScope(g.scope))return false;if(id)for(auto& p:g.presets)if(p.id==id){g.defaultPreset=id;Changed("启动默认预设已保存");return true;}if(!id){g.defaultPreset=0;Changed();return true;}return false;}
-void Restore(Group& g){if(!CanEditScope(g.scope))return;g.working={};g.selected=0;Changed("当前分组已恢复游戏显隐");}
+void Restore(Group& g){if(!CanEditScope(g.scope))return;EndPresetPreview(g);g.working={};g.selected=0;Changed("当前分组已恢复游戏显隐");}
 void RestoreAll(){auto& s=Get();for(auto& g:s.data.groups){g.working={};g.selected=0;}s.data.enabled=false;ResetTransforms();Changed("已暂停全部控制，游戏显隐已恢复；预设仍然保留");}
 static void WriteRules(std::ostream& f,const Rules& r,uint64_t gid,uint64_t pid){for(auto& t:r.hidden)f<<"RULE "<<gid<<' '<<pid<<" 0 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';for(auto& t:r.shown)f<<"RULE "<<gid<<' '<<pid<<" 1 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';}
 #include "Hotkeys.inl"
 unsigned MotionProfileVersion(const Document& d){
+ if(std::any_of(d.transforms.begin(),d.transforms.end(),[](const auto& rule){
+  return rule.condition.kind==ConditionKind::OtherWeapons||TransformWeapon(rule.condition.kind)>=0;
+ }))return 144;
  bool meshGroups=false;
  for(auto& g:d.groups){
   meshGroups|=g.MeshScoped();
@@ -201,7 +204,7 @@ bool Save(){
 }
 bool ReadDocument(std::istream& f,Document& result){
  std::string magic;unsigned version=0;f>>magic>>version;bool equipment=magic=="WorldDiffEquipment";
- if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128&&version!=142&&version!=143)||(equipment&&version!=117&&version!=122&&version!=142&&version!=143))return false;
+ if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128&&version!=142&&version!=143&&version!=144)||(equipment&&version!=117&&version!=122&&version!=142&&version!=143&&version!=144))return false;
  Document d;std::string line;std::getline(f,line);bool valid=true;size_t records=0;
  while(std::getline(f,line)&&valid){if(++records>200000){valid=false;break;}std::istringstream in(line);std::string tag;in>>tag;if(tag.empty())continue;
   if(equipment&&(tag=="SET"||tag=="AUTOFIND"||tag=="TRANSFORMS"||tag=="HOTKEYS"||tag=="BINDING")){valid=false;break;}
@@ -291,6 +294,7 @@ bool ReadDocument(std::istream& f,Document& result){
  if(highest>1000000000||d.nextId>1000000001)return false;
  d.nextId=std::max(d.nextId,highest+1);
  if(version<108)InferTransformModes(d);
+ if(version<144)MigrateOtherWeapons(d);
  result=std::move(d);
  return true;
 }

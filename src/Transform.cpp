@@ -57,7 +57,7 @@ bool Matches(const Condition& c,const PlayerSnapshot& p){
  }
  case ConditionKind::Health:return std::isfinite(p.healthPercent)&&p.healthPercent>=0&&p.healthPercent<=100&&(c.lowerOpen?p.healthPercent>c.healthMin:p.healthPercent>=c.healthMin)&&p.healthPercent<=c.healthMax&&(!c.latch||p.healthPercent>0);
  case ConditionKind::WeaponType:return p.weapon==c.weapon;
- case ConditionKind::OtherWeapons:return p.weapon>=0&&p.weapon<=13&&p.weapon!=3&&p.weapon!=10;
+ case ConditionKind::OtherWeapons:return p.weapon>=0&&p.weapon<=13; // Scope exclusions are evaluated with the configured rules.
  case ConditionKind::ActionLmt:return p.lmt>=c.minimum&&p.lmt<=c.maximum;
  default:return false;
  }
@@ -110,12 +110,13 @@ bool TransformAutomation(const Document& d){return d.enabled&&d.transformsEnable
 bool EnabledRule(const Document& d,const TransformRule& rule){
  const int category=TransformCategory(rule.condition.kind);
  const bool fallback=rule.condition.kind==ConditionKind::OtherWeapons;
- if(category<0||!rule.enabled)return false;
+ if((category<0&&!fallback)||!rule.enabled)return false;
  if(auto mode=d.transformModes.find(rule.scope);mode!=d.transformModes.end()){
   const auto& setting=mode->second;
-  auto selected=[&](int value){return setting.parallel?setting.categories[value]:setting.selected==value;};
-  if(!setting.enabled||(!selected(category)&&
-      !(fallback&&selected(TransformCategory(ConditionKind::InsectGlaive)))))return false;
+  if(!setting.enabled)return false;
+  if(fallback){
+   if(!UsesWeaponTransformMode(setting))return false;
+  }else if(setting.parallel?!setting.categories[category]:setting.selected!=category)return false;
  }
  return ValidateTransform(rule,d);
 }
@@ -123,25 +124,35 @@ TransformWinner Winner(const TransformRuntime& rt,uint64_t group){
  auto found=rt.activePresets.find(group);
  return found==rt.activePresets.end()?TransformWinner{}:found->second;
 }
+bool DrivesGroup(const TransformRule& rule,uint64_t group){
+ return std::any_of(rule.targets.begin(),rule.targets.end(),[&](const auto& target){
+  return target.group==group&&target.preset&&!target.stockBase;
+ });
+}
 }
 void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnapshot& p){
  const bool sceneChanged=p.savePreview!=rt.player.savePreview;
- rt.player=p;rt.activePresets.clear();rt.activeStockBases.clear();rt.activeRules.clear();
+ rt.player=p;rt.activePresets.clear();rt.activeStockBases.clear();rt.activeRules.clear();rt.matchingOtherWeapons.clear();
  const bool contextChanged=sceneChanged||!p.entity||p.entity!=rt.previousEntity||
      (p.map>=0&&rt.previousMap>=0&&p.map!=rt.previousMap)||(p.healthPercent==0&&!rt.wasZero);
+ if(contextChanged)rt.previewPresets.clear();
  if(contextChanged||(p.weapon>=0&&rt.previousWeapon>=0&&p.weapon!=rt.previousWeapon))rt.latched.clear();
  rt.previousEntity=p.entity;
  if(p.map>=0)rt.previousMap=p.map;
  if(p.weapon>=0)rt.previousWeapon=p.weapon;
  if(p.healthPercent>=0)rt.wasZero=p.healthPercent==0;
- if(!TransformAutomation(d)||!p.entity){rt.latched.clear();rt.signatures.clear();return;}
+ if(!TransformAutomation(d)||!p.entity){rt.previewPresets.clear();rt.latched.clear();rt.signatures.clear();return;}
  std::set<uint64_t> stockGroups;
  for(auto& group:d.groups)if(group.MeshScoped())stockGroups.insert(group.id);
  std::vector<const TransformRule*> ordered;std::set<uint64_t> ids;
+ std::set<std::string> scopesWithCurrentWeapon;
  for(auto& r:d.transforms){
-  if(TransformCategory(r.condition.kind)<0)continue;
+  if(TransformCategory(r.condition.kind)<0&&r.condition.kind!=ConditionKind::OtherWeapons)continue;
   ids.insert(r.id);uint64_t sig=Signature(r);auto it=rt.signatures.find(r.id);if(it==rt.signatures.end()||it->second!=sig)rt.latched.erase(r.id);rt.signatures[r.id]=sig;
   if(!EnabledRule(d,r)){rt.latched.erase(r.id);continue;}
+  if(p.weapon>=0&&TransformWeapon(r.condition.kind)==p.weapon&&(r.condition.weapon<0||r.condition.weapon==p.weapon)&&
+     std::any_of(r.targets.begin(),r.targets.end(),[](const auto& target){return target.preset&&!target.stockBase;}))
+   scopesWithCurrentWeapon.insert(r.scope);
   ordered.push_back(&r);
  }
  std::erase_if(rt.latched,[&](auto id){return !ids.count(id);});std::erase_if(rt.signatures,[&](auto& item){return !ids.count(item.first);});
@@ -158,6 +169,10 @@ void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnaps
   bool matched=Matches(rule->condition,p);
   if(rule->condition.latch&&!p.savePreview){if(matched)rt.latched.insert(rule->id);matched=(matched||rt.latched.count(rule->id))&&p.healthPercent>0&&(rule->condition.weapon<0||rule->condition.weapon==p.weapon);}
   if(!matched)continue;
+  if(rule->condition.kind==ConditionKind::OtherWeapons){
+   if(scopesWithCurrentWeapon.contains(rule->scope))continue;
+   rt.matchingOtherWeapons.insert(rule->id);
+  }
   bool wonStockGroup=false;
   const TransformTarget* base=nullptr;
   for(auto& target:rule->targets)if(target.preset){
@@ -168,7 +183,14 @@ void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnaps
   // A shared base follows its motion group without claiming the main preset slot.
   if(base&&wonStockGroup)rt.activeStockBases.emplace(base->group,base->preset);
  }
- for(auto& [group,winner]:rt.activePresets)rt.activeRules.insert(winner.rule);
+ // Keep calculating the automatic winner while the player previews a preset.
+ std::erase_if(rt.previewPresets,[&](const auto& entry){
+  const auto& [group,preview]=entry;
+  const auto winner=Winner(rt,group);
+  if(winner!=preview.initialWinner)return true;
+  return !winner.rule&&std::none_of(ordered.begin(),ordered.end(),[&](auto* rule){return DrivesGroup(*rule,group);});
+ });
+ for(auto& [group,winner]:rt.activePresets)if(!rt.previewPresets.contains(group))rt.activeRules.insert(winner.rule);
 }
 PlayerSnapshot SavePreviewPlayerSnapshot(uintptr_t entity,int weapon){
  PlayerSnapshot player;
@@ -176,8 +198,12 @@ PlayerSnapshot SavePreviewPlayerSnapshot(uintptr_t entity,int weapon){
  player.entity=entity;
  player.savePreview=true;
  player.weapon=weapon>=0&&weapon<=13?weapon:-1;
- player.spirit=player.extracts=0;
+ player.spirit=player.demon=player.archdemon=player.extracts=0;
  player.extractTimers.fill(0);
+ player.bowCharge=1;
+ player.hammerCharge=player.chargeBladeMode=player.chargeBladeBuffs=0;
+ player.switchAxeMode=player.switchAxePowered=player.switchAxeAmped=0;
+ player.healthPercent=100.f;
  return player;
 }
 void UpdateTransforms(){
@@ -197,12 +223,34 @@ bool DeleteHealthNode(uint64_t id,const std::string& scope){
  auto& s=Get();auto it=std::find_if(s.data.transforms.begin(),s.data.transforms.end(),[&](auto& r){return r.id==id&&r.scope==scope&&r.condition.kind==ConditionKind::Health;});
  if(it==s.data.transforms.end())return false;s.data.transforms.erase(it);ResetTransforms();Changed("血量节点已删除");return true;
 }
+bool SelectDisplayedPreset(Group& group,uint64_t id){
+ auto& s=Get();
+ if(!CanEditScope(group.scope))return false;
+ if(!TransformAutomation(s.data)||!s.transform.player.entity||
+    std::none_of(s.data.transforms.begin(),s.data.transforms.end(),[&](const auto& rule){
+     return rule.scope==group.scope&&DrivesGroup(rule,group.id)&&EnabledRule(s.data,rule);
+    }))return ApplyPreset(group,id);
+ auto preset=std::find_if(group.presets.begin(),group.presets.end(),[&](const auto& item){return item.id==id;});
+ if(preset==group.presets.end())return false;
+ const auto winner=Winner(s.transform,group.id);
+ if(winner.preset==id)EndPresetPreview(group);
+ else s.transform.previewPresets[group.id]={id,winner};
+ return true;
+}
+void EndPresetPreview(const Group& g){Get().transform.previewPresets.erase(g.id);}
+uint64_t PreviewPreset(const Group& g){
+ auto& s=Get();
+ if(!TransformAutomation(s.data))return 0;
+ auto preview=s.transform.previewPresets.find(g.id);
+ return preview==s.transform.previewPresets.end()?0:preview->second.preset;
+}
 uint64_t ActivePreset(const Group& g){
  auto& s=Get();
- return TransformAutomation(s.data)?Winner(s.transform,g.id).preset:0;
+ return TransformAutomation(s.data)&&!PreviewPreset(g)?Winner(s.transform,g.id).preset:0;
 }
 const Rules& EffectiveRules(const Group& g,const TransformRuntime& rt){
- const auto id=Winner(rt,g.id).preset;
+ auto preview=rt.previewPresets.find(g.id);
+ const auto id=preview!=rt.previewPresets.end()?preview->second.preset:Winner(rt,g.id).preset;
  if(id)for(auto& preset:g.presets)if(preset.id==id)return preset.rules;
  return g.working;
 }
@@ -211,7 +259,7 @@ const Rules& EffectiveRules(const Group& g){
  return TransformAutomation(s.data)?EffectiveRules(g,s.transform):g.working;
 }
 bool StockBaseHidden(const Group& g,const TransformRuntime& rt,const std::string& path,uint32_t mesh,uint32_t material,uint16_t groupId){
- if(!g.main||groupId!=0||rt.activePresets.contains(g.id))return false;
+ if(!g.main||groupId!=0||rt.activePresets.contains(g.id)||rt.previewPresets.contains(g.id))return false;
  auto active=rt.activeStockBases.find(g.id);
  if(active==rt.activeStockBases.end()||g.selected)return false;
  const Target target{path,mesh,true};

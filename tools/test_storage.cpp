@@ -1,4 +1,5 @@
 #include "../src/State.h"
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -173,6 +174,45 @@ int main(int argc,char** argv){try{
  check(ApplyProfile(a.equip,"同款外观.wdp")&&GetEquipmentHeight(a.equip)==EquipmentHeight{true,105},"switching back restores first appearance values");
  auto invalidHeight=heightContent;invalidHeight.replace(invalidHeight.find("HEIGHT 1 105"),12,"HEIGHT 1 501");Write(heightFile,invalidHeight);
  check(!LoadEquipmentProfile(a.equip)&&GetEquipmentHeight(a.equip)==EquipmentHeight{}&&Read(heightFile)==invalidHeight,"invalid equipment height cannot be applied");
+ {
+  Reset(root/L"other-weapons-migration");
+  s.models={a};
+  const auto group=Configure(a);
+  auto* g=Find(group);
+  const auto base=g->presets.front().id;
+  auto& mode=s.data.transformModes.at(a.equip);
+  mode.selected=TransformCategory(ConditionKind::BowCharge);
+  const auto slot=TransformSlots(mode.selected).front();
+  TransformRule rule{s.data.nextId++,slot.name,a.equip,true,1,slot.condition,{{group,base}}};
+  s.data.transforms.push_back(rule);
+  check(ExportProfile(a.equip),"write a canonical bow fixture");
+  const auto path=s.directory/L"Presets/pl105_0000.wdp";
+  auto oldWdp=Read(path);
+  const auto outer=std::string("WorldDiffProfile 144"),inner=std::string("WorldDiffEquipment 144");
+  const auto innerPos=oldWdp.find(inner);
+  check(oldWdp.starts_with(outer)&&innerPos!=std::string::npos,"current canonical format marks weapon-only profiles");
+  oldWdp.replace(innerPos,inner.size(),"WorldDiffEquipment 143");
+  oldWdp.replace(0,outer.size(),"WorldDiffProfile 143");
+  Write(path,oldWdp);
+
+  check(LoadEquipmentProfile(a.equip),"load a canonical pre-fallback weapon profile");
+  const auto getFallback=[&]{return std::find_if(s.data.transforms.begin(),s.data.transforms.end(),[](const auto& item){
+   return item.condition.kind==ConditionKind::OtherWeapons;
+  });};
+  auto automatic=getFallback();
+  check(automatic!=s.data.transforms.end()&&automatic->targets.size()==1&&
+      automatic->targets.front().preset==base,"loaded profile exposes the inferred bow base in the shared rule");
+  EvaluateTransforms(s.data,s.transform,SavePreviewPlayerSnapshot(1,0));
+  check(ActivePreset(*Find(group))==base,"legacy fallback works before the user saves any edits");
+  check(Save()&&Read(path)==oldWdp,"loading and an unrelated save preserve the exact legacy equipment file");
+  std::erase_if(s.data.transforms,[](const auto& item){return item.condition.kind==ConditionKind::OtherWeapons;});
+  check(Save()&&Read(path).starts_with(outer)&&LoadEquipmentProfile(a.equip)&&getFallback()==s.data.transforms.end(),
+      "removing the inferred rule is durable after the resulting WDP is saved");
+  auto backups=ProfileBackups(a.equip);
+  check(std::any_of(backups.begin(),backups.end(),[&](const auto& name){
+   return Read(s.directory/L"Backups"/PathUtf8(a.equip)/PathUtf8(name))==oldWdp;
+  }),"the normal save keeps the original legacy bytes in backup");
+ }
  if(argc>1){Reset(root/L"actual");auto input=PathUtf8(argv[1]);fs::copy(input,s.directory,fs::copy_options::recursive|fs::copy_options::overwrite_existing);s.models=LoadCatalog(argc>2?PathUtf8(argv[2]):fs::path{});auto actual=Read(s.directory/L"WorldDiff115.cfg");Document oldDocument;std::istringstream original(actual);check(ReadDocument(original,oldDocument),"real legacy document fixture is valid");check(!actual.empty()&&MigrateStorage(),"real copied game configuration migrates offline");check(fs::exists(s.directory/L"Presets/pl105_0000.wdp")&&fs::exists(s.configPath),"real migration produces equipment file and small settings");check(LoadEquipmentProfile("pl105_0000"),"real migrated WDP validates against installed model tables");
   size_t groups=0,presets=0,views=0,transforms=0;for(auto& g:oldDocument.groups)if(g.scope=="pl105_0000"){groups++;presets+=g.presets.size();}for(auto& [t,v]:oldDocument.meshDisplay)if(Equip(t.model)=="pl105_0000")views++;for(auto& r:oldDocument.transforms)if(r.scope=="pl105_0000")transforms++;size_t actualPresets=0;for(auto& g:s.data.groups)actualPresets+=g.presets.size();check(s.data.groups.size()==groups&&actualPresets==presets&&s.data.meshDisplay.size()==views&&s.data.transforms.size()==transforms,"real groups presets mesh notes order and transform counts all preserved");}
  std::cout<<"PASS "<<checks<<" storage and current-player appearance checks\nArtifacts "<<root.string()<<'\n';return 0;

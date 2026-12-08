@@ -49,12 +49,14 @@ void DrawTransformBindings(uint64_t& id,const TransformSlot& slot){
 void DrawTransformState(const TransformSlot& slot,uint64_t id,int key,bool editableHealth=false){
  ImGui::PushID(key);
  auto& s=Get();
- bool current=Matches(slot.condition,s.transform.player);
+ const bool otherWeapons=slot.condition.kind==ConditionKind::OtherWeapons;
+ bool current=otherWeapons?s.transform.matchingOtherWeapons.contains(id):Matches(slot.condition,s.transform.player);
  if(slot.condition.kind==ConditionKind::ChargeBlade)current=ChargeBladeState(s.transform.player)==slot.condition.state;
  else if(slot.condition.kind==ConditionKind::SwitchAxe)current=SwitchAxeState(s.transform.player)==slot.condition.state;
  auto* rule=TransformById(id);
  bool applied=rule&&s.transform.activeRules.count(id);
  auto label=slot.name+(applied?"  [生效]":current?"  [当前]":"");
+ if(otherWeapons)label+="###state";
  if(current&&!paper::active)ImGui::PushStyleColor(ImGuiCol_Header,ImVec4(.1f,.36f,.43f,1));
  bool expanded=false,removed=false;
  if(editableHealth&&rule){
@@ -62,13 +64,14 @@ void DrawTransformState(const TransformSlot& slot,uint64_t id,int key,bool edita
    ImGui::TableSetupColumn("节点",ImGuiTableColumnFlags_WidthStretch);ImGui::TableSetupColumn("操作",ImGuiTableColumnFlags_WidthFixed,S(64));ImGui::TableNextColumn();expanded=PanelHeader(label.c_str(),ImGuiTreeNodeFlags_DefaultOpen,current);ImGui::TableNextColumn();
    if(PanelButton("删除##血量节点",ImVec2(-1,ImGui::GetFrameHeight()),ButtonTone::Delete))removed=DeleteHealthNode(id,outfit);ImGui::EndTable();
   }
- }else expanded=PanelHeader(label.c_str(),ImGuiTreeNodeFlags_DefaultOpen,current);
+ }else expanded=PanelHeader(label.c_str(),otherWeapons&&!rule?ImGuiTreeNodeFlags_None:ImGuiTreeNodeFlags_DefaultOpen,current);
  if(current&&!paper::active)ImGui::PopStyleColor();if(removed){ImGui::PopID();return;}
  if(expanded){
   if(editableHealth&&rule){
    auto c=rule->condition;bool change=false;ImGui::SetNextItemWidth(S(115));change|=ImGui::InputFloat("下限 %",&c.healthMin,1,5,"%.0f");ImGui::SetNextItemWidth(S(115));change|=ImGui::InputFloat("上限 %",&c.healthMax,1,5,"%.0f");change|=SidebarCheckbox("不包含下限",&c.lowerOpen);change|=SidebarCheckbox("触发后保持",&c.latch);
    if(change&&ValidCondition(c)){rule->condition=c;TransformChanged();}
   }
+  if(otherWeapons)ImGui::TextWrapped("适用于未配置武器专属变身的武器。其他条件优先，留空沿用基础状态。");
   DrawTransformBindings(id,slot);ImGui::Spacing();
  }ImGui::PopID();
 }
@@ -82,6 +85,7 @@ std::string CurrentTransformState(int category){
  if(category==6){if(!UsesWeaponState(p,4))return "当前未装备大锤";return p.hammerCharge>=0&&p.hammerCharge<=3?(p.hammerCharge?std::to_string(p.hammerCharge)+" 段蓄力":"未蓄力"):"读取中";}
  if(category==7){if(!UsesWeaponState(p,9))return "当前未装备盾斧";int state=ChargeBladeState(p);return state>=0?TransformSlots(7)[state].name:"读取中";}
  if(category==8){if(!UsesWeaponState(p,8))return "当前未装备斩斧";int state=SwitchAxeState(p);return state>=0?TransformSlots(8)[state].name:"读取中";}
+ if(p.savePreview)return "满血（100%）";
  if(p.healthPercent<0)return "读取中";char value[96];sprintf_s(value,"%.0f / %.0f（%.1f%%）",p.health,p.maxHealth,p.healthPercent);return value;
 }
 void DrawTransformCategory(int category){
@@ -102,6 +106,37 @@ void DrawTransformCategory(int category){
  if(!extra.empty()){ImGui::Separator();ImGui::TextColored(muted,"其他已保存的状态");}
  for(auto id:extra)if(auto* rule=TransformById(id)){TransformSlot slot{DescribeCondition(rule->condition),rule->condition};DrawTransformState(slot,id,(int)id+100,category==4);}
 }
+bool DrawTransformPriority(int& priority,float height,float numberWidth,float gap){
+ const int previous=priority;
+ auto step=[&](const char* label,const char* hint,int amount){
+  ImGui::BeginDisabled(priority+amount<1||priority+amount>99);
+  ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat,true);
+  const bool pressed=PanelButton(label,{height,height});
+  ImGui::PopItemFlag();
+  ImGui::EndDisabled();
+  Tip(hint);
+  return pressed?amount:0;
+ };
+ const int decrease=step("-##降低优先级数值","减小数字，提高优先级",-1);
+ ImGui::SameLine(0,gap);
+
+ const auto value=std::to_string(priority);
+ const auto id=ImGui::GetID("##优先级");
+ const auto* editor=ImGui::GetActiveID()==id?ImGui::GetInputTextState(id):nullptr;
+ const char* displayed=editor&&editor->TextA.Size?editor->TextA.Data:value.c_str();
+ const float indent=std::max(S(4),std::floor((numberWidth-ImGui::CalcTextSize(displayed).x)*.5f));
+ ImGui::PushStyleVarX(ImGuiStyleVar_FramePadding,indent);
+ ImGui::SetNextItemWidth(numberWidth);
+ int typed=priority;
+ if(ImGui::InputInt("##优先级",&typed,0,0,ImGuiInputTextFlags_AutoSelectAll)&&typed>=1&&typed<=99)priority=typed;
+ ImGui::PopStyleVar();
+ Tip("输入 1–99，按回车确认");
+
+ ImGui::SameLine(0,gap);
+ const int increase=step("+##提高优先级数值","增大数字，降低优先级",1);
+ priority=std::clamp(priority+decrease+increase,1,99);
+ return priority!=previous;
+}
 void TransformPanel(){
  PaperKicker("//  CONDITIONS",14);
  auto& s=Get();auto& mode=EnsureTransformMode(s.data,outfit);
@@ -114,13 +149,44 @@ void TransformPanel(){
   ImGui::SetNextItemWidth(-1);if(SidebarCombo("##变身条件类型",TransformCategoryName(mode.selected))){for(int i=0;i<kTransformCategories;i++)if(ImGui::Selectable(TransformCategoryName(i),mode.selected==i)){mode.selected=i;TransformChanged();}ImGui::EndCombo();}
  }else{
   ImGui::TextColored(muted,"勾选同时使用的条件；优先级数字越小越优先。");
-  ImGui::BeginChild("并行条件选择",ImVec2(0,std::clamp(ImGui::GetContentRegionAvail().y-S(170),S(55),S(175))));
+  const float height=std::ceil(std::max(S(30),ImGui::GetFontSize()+S(6)));
+  const float numberWidth=std::ceil(std::max(S(46),ImGui::CalcTextSize("99").x+S(18)));
+  const float gap=std::round(S(5));
+  const auto& style=ImGui::GetStyle();
+  const float rowPadding=std::max(1.f,std::round(S(2)));
+  const float rowHeight=height+rowPadding*2;
+  const int rows=std::clamp(static_cast<int>((ImGui::GetContentRegionAvail().y-S(175))/rowHeight),2,kTransformCategories);
+  ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding,(height-ImGui::GetFontSize())*.5f);
+  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,ImVec2(style.CellPadding.x,rowPadding));
+  ImGui::BeginChild("并行条件选择",ImVec2(0,rows*rowHeight));
   if(ImGui::BeginTable("并行条件",2,ImGuiTableFlags_SizingStretchProp)){
-   ImGui::TableSetupColumn("条件",ImGuiTableColumnFlags_WidthStretch);ImGui::TableSetupColumn("优先级",ImGuiTableColumnFlags_WidthFixed,S(105));
-   for(int i=0;i<kTransformCategories;i++){ImGui::PushID(i);ImGui::TableNextRow();ImGui::TableNextColumn();if(SidebarCheckbox(TransformCategoryName(i),&mode.categories[i]))TransformChanged();ImGui::TableNextColumn();int priority=mode.priorities[i];ImGui::SetNextItemWidth(-1);if(ImGui::InputInt("##优先级",&priority)&&priority>=1&&priority<=99){mode.priorities[i]=priority;TransformChanged();}ImGui::PopID();}ImGui::EndTable();
-  }ImGui::EndChild();
+   ImGui::TableSetupColumn("条件",ImGuiTableColumnFlags_WidthStretch);
+   ImGui::TableSetupColumn("优先级",ImGuiTableColumnFlags_WidthFixed,numberWidth+2*height+3*gap);
+   for(int i=0;i<kTransformCategories;i++){
+    ImGui::PushID(i);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    if(PanelCheckbox(TransformCategoryName(i),&mode.categories[i],true,true))TransformChanged();
+    ImGui::TableNextColumn();
+    if(DrawTransformPriority(mode.priorities[i],height,numberWidth,gap))TransformChanged();
+    ImGui::PopID();
+   }
+   ImGui::EndTable();
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleVar(2);
  }
  ImGui::Separator();ImGui::BeginChild("变身状态列表",ImVec2(0,0));
+ const auto otherWeapons=OtherWeaponsSlot();
+ const auto otherId=FindTransformSlot(otherWeapons);
+ if(UsesWeaponTransformMode(mode)||otherId){
+  ImGui::PushID("共用武器条件");
+  DrawTransformState(otherWeapons,otherId,0);
+  for(auto& rule:s.data.transforms)if(rule.scope==outfit&&rule.condition.kind==ConditionKind::OtherWeapons&&rule.id!=otherId&&otherId)
+   DrawTransformState(otherWeapons,rule.id,static_cast<int>(rule.id));
+  ImGui::PopID();
+  ImGui::Separator();
+ }
  if(!mode.parallel)DrawTransformCategory(mode.selected);else{bool any=false;for(int i=0;i<kTransformCategories;i++)if(mode.categories[i]){any=true;ImGui::PushID(i);DrawTransformCategory(i);ImGui::Separator();ImGui::PopID();}if(!any)ImGui::TextWrapped("先勾选要同时使用的条件。");}
  ImGui::TextWrapped("不切换 = 保持基础状态；条件退出后恢复基础预设，默认项不会被变身改写。");ImGui::EndChild();
 }

@@ -121,7 +121,7 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
    meshGroups[part]=StockMotionGroups(doc->second,*model);
    const auto& runtime=*runtimes.at(model->equip);
    for(auto* group:meshGroups[part]){
-    if(runtime.activePresets.contains(group->id)&&!motionConflicts.contains(group->id)&&
+    if(runtime.activePresets.contains(group->id)&&!runtime.previewPresets.contains(group->id)&&!motionConflicts.contains(group->id)&&
        !StockMotionConflicts(doc->second,*model,group->members).empty())motionConflicts.insert(group->id);
    }
   }

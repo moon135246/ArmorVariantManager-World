@@ -190,9 +190,13 @@ void PresetsPane(float width,float height){
  PaperContours(g?g->presets.size():0);
  if(g){std::vector<uint64_t> keys;for(auto& p:g->presets)keys.push_back(p.id);ReorderList order("presets/"+std::to_string(g->id),keys,S(42),S(6));
   for(auto key:keys){auto it=std::find_if(g->presets.begin(),g->presets.end(),[&](auto& p){return p.id==key;});if(it==g->presets.end())continue;auto& p=*it;bool ghost=order.BeginRow(key);ImGui::PushID((int)p.id);auto label=p.name+(!paper::active&&g->defaultPreset==p.id?"  [默认]":"");
+   const auto preview=PreviewPreset(*g);
    const auto active=ActivePreset(*g);
-   if(active==p.id)label+="  [变身]";
-   if(ListRow(label.c_str(),(active?active:g->selected)==p.id,ghost,paper::active&&g->defaultPreset==p.id?"默认":nullptr)&&!order.Dragging())ApplyPreset(*g,p.id);
+   if(preview==p.id)label+="  [手动预览]";
+   else if(active==p.id)label+="  [变身]";
+   const auto displayed=preview?preview:active?active:g->selected;
+   if(ListRow(label.c_str(),displayed==p.id,ghost,paper::active&&g->defaultPreset==p.id?"默认":nullptr)&&!order.Dragging())
+    SelectDisplayedPreset(*g,p.id);
    order.Source(label);ImGui::PopID();order.EndRow();
   }if(auto move=order.End())MovePresetBefore(*g,move->source,move->before);
  }
@@ -202,12 +206,14 @@ void PresetsPane(float width,float height){
  if(ActionButton("保存新预设",Icon::Save,saveWidth,ImGui::GetFrameHeight()/PanelScale())){if(SavePreset(*g,presetName)){presetName[0]=0;}else s.notice="预设名为空或已存在，请使用覆盖";}ImGui::EndDisabled();
  Preset* selected=nullptr;if(g)for(auto& p:g->presets)if(p.id==g->selected)selected=&p;
  bool modified=selected&&(selected->rules.hidden!=g->working.hidden||selected->rules.shown!=g->working.shown);
- ImGui::TextColored(muted,g&&ActivePreset(*g)?"基础预设：%s%s":"当前预设：%s%s",selected?selected->name.c_str():"未保存的调整",modified?"（已修改）":"");
+ const bool preview=g&&PreviewPreset(*g);
+ ImGui::TextColored(muted,g&&(preview||ActivePreset(*g))?"基础预设：%s%s":"当前预设：%s%s",selected?selected->name.c_str():"未保存的调整",modified?"（已修改）":"");
  float cell=(ImGui::GetContentRegionAvail().x-S(16))/3.f;
  ImGui::BeginDisabled(!selected);if(ActionButton("设为默认",Icon::Star,cell))SetDefault(*g,selected->id);ImGui::SameLine(0,S(8));if(ActionButton("覆盖预设",Icon::Copy,cell))SavePreset(*g,selected->name,true);
  ImGui::SameLine(0,S(8));if(ActionButton("删除预设",Icon::Trash,cell)){confirmPreset=selected->id;ImGui::OpenPopup("删除预设？");}ImGui::EndDisabled();
  if(PanelCheckbox("选择时自动设为默认",&s.data.autoDefault)){if(s.data.autoDefault&&g&&g->selected)SetDefault(*g,g->selected);Changed();}
- Tip("默认预设会随游戏自动加载；普通组分别记忆，全局组叠加生效。");
+ if(preview){if(Button("恢复自动变身"))EndPresetPreview(*g);}
+ else Tip("默认预设会随游戏自动加载；普通组分别记忆，全局组叠加生效。");
  if(PanelModal("删除预设？",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ImGui::TextUnformatted("删除此预设？当前画面状态保持不变。");if(Button("删除")){if(g)DeletePreset(*g,confirmPreset);ImGui::CloseCurrentPopup();}ImGui::SameLine();if(Button("取消##删预设"))ImGui::CloseCurrentPopup();ImGui::EndPopup();}
  EndActions();
  ImGui::EndChild();
@@ -284,9 +290,11 @@ void HeightFooter(bool narrow) {
 }
 void TargetsPanel(){
  auto& s=Get();auto* g=Find(groupId);if(!g){ImGui::TextDisabled("等待装备加载…");return;}
- const bool readOnly=!creating&&ActivePreset(*g);
- if(readOnly){
-  ImGui::TextColored(accent,"变身正在控制当前组；基础预设与默认项保持原样");
+ const bool preview=PreviewPreset(*g);
+ const bool readOnly=!creating&&(preview||ActivePreset(*g));
+ if(!creating&&preview)ImGui::TextColored(accent,"手动预览中，此分组的条件变化后恢复自动变身。");
+ if(readOnly&&!preview){
+  ImGui::TextColored(accent,"变身正在控制当前组，可以点击预设临时预览。");
   if(Button("暂停变身并编辑")){s.data.transformsEnabled=false;ResetTransforms();Changed("变身已暂停，可以编辑基础显隐");}
  }
  const bool meshGroup=g->MeshScoped()&&!creating;
