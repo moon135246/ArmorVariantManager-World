@@ -5,7 +5,7 @@
 #include <sstream>
 namespace worlddiff::app {
 const char* ConditionName(ConditionKind kind){
- const char* names[]={"收刀与拔刀","太刀练气","双刀状态","操虫棍灯数","强化状态","猎人血量","武器种类","动作 LMT","弓蓄力等级","大锤蓄力等级","盾斧形态","斩斧形态"};
+ const char* names[]={"收刀与拔刀","太刀练气","双刀状态","操虫棍灯数","强化状态","猎人血量","武器种类","动作 LMT","弓蓄力等级","大锤蓄力等级","盾斧形态","斩斧形态","其他武器"};
  int n=(int)kind;return n>=0&&n<(int)ConditionKind::Count?names[n]:"未知条件";
 }
 const char* WeaponName(int weapon){
@@ -26,6 +26,7 @@ bool ValidCondition(const Condition& c){
  case ConditionKind::BowCharge:return c.state>=1&&c.state<=4;
  case ConditionKind::Health:return std::isfinite(c.healthMin)&&std::isfinite(c.healthMax)&&c.healthMin>=0&&c.healthMax<=100&&c.healthMin<=c.healthMax&&(!c.lowerOpen||c.healthMin<c.healthMax);
  case ConditionKind::WeaponType:return c.weapon>=0;
+ case ConditionKind::OtherWeapons:return c.weapon==-1&&c.state==0;
  case ConditionKind::ActionLmt:return c.minimum>=0&&c.maximum>=c.minimum&&c.maximum<=0x7fffffff;
  default:return false;
  }
@@ -35,20 +36,20 @@ bool Matches(const Condition& c,const PlayerSnapshot& p){
  switch(c.kind){
  // Confirmed by the live hub idle (LMT 1) and reference combat motion 49265.
  // The reference README inverts its prose for ID30/31; use motion semantics.
- case ConditionKind::WeaponState:return p.lmt>=0&&(c.state==0?p.lmt<0x8000:p.lmt>=0x8000);
- case ConditionKind::LongSword:return p.weapon==3&&p.spirit>=0&&p.spirit<=3&&(c.state<4?p.spirit==c.state:p.spirit>=c.state-3);
+ case ConditionKind::WeaponState:return p.savePreview?c.state==0:p.lmt>=0&&(c.state==0?p.lmt<0x8000:p.lmt>=0x8000);
+ case ConditionKind::LongSword:return UsesWeaponState(p,3)&&p.spirit>=0&&p.spirit<=3&&(c.state<4?p.spirit==c.state:p.spirit>=c.state-3);
  case ConditionKind::DualBlades:
-  if(p.weapon!=2)return false;
+  if(!UsesWeaponState(p,2))return false;
   if(c.state==1)return p.demon==1;
   if(c.state==2)return p.demon==0&&p.archdemon==1;
   return p.demon==0&&p.archdemon==0;
- case ConditionKind::InsectGlaive:return p.weapon==10&&ExtractCount(p.extracts)==c.state;
- case ConditionKind::BowCharge:return p.weapon==11&&p.bowCharge==c.state;
- case ConditionKind::HammerCharge:return p.weapon==4&&p.hammerCharge==c.state;
+ case ConditionKind::InsectGlaive:return UsesWeaponState(p,10)&&ExtractCount(p.extracts)==c.state;
+ case ConditionKind::BowCharge:return UsesWeaponState(p,11)&&p.bowCharge==c.state;
+ case ConditionKind::HammerCharge:return UsesWeaponState(p,4)&&p.hammerCharge==c.state;
  // Base form bindings remain a per-group fallback for 1.1.0 presets. A
  // configured enhanced state is sorted before the base at equal priority.
- case ConditionKind::ChargeBlade:return p.weapon==9&&(c.state<2?p.chargeBladeMode==c.state:ChargeBladeState(p)==c.state);
- case ConditionKind::SwitchAxe:return p.weapon==8&&(c.state<2?p.switchAxeMode==c.state:SwitchAxeState(p)==c.state);
+ case ConditionKind::ChargeBlade:return UsesWeaponState(p,9)&&(c.state<2?p.chargeBladeMode==c.state:ChargeBladeState(p)==c.state);
+ case ConditionKind::SwitchAxe:return UsesWeaponState(p,8)&&(c.state<2?p.switchAxeMode==c.state:SwitchAxeState(p)==c.state);
  case ConditionKind::Enhanced:{
   if(p.weapon==3&&p.spirit>=0&&p.spirit<=3)return (p.spirit==3)==(c.state==1);
   if(p.weapon==2&&p.archdemon>=0&&p.archdemon<=1)return (p.archdemon==1)==(c.state==1);
@@ -56,11 +57,13 @@ bool Matches(const Condition& c,const PlayerSnapshot& p){
  }
  case ConditionKind::Health:return std::isfinite(p.healthPercent)&&p.healthPercent>=0&&p.healthPercent<=100&&(c.lowerOpen?p.healthPercent>c.healthMin:p.healthPercent>=c.healthMin)&&p.healthPercent<=c.healthMax&&(!c.latch||p.healthPercent>0);
  case ConditionKind::WeaponType:return p.weapon==c.weapon;
+ case ConditionKind::OtherWeapons:return p.weapon>=0&&p.weapon<=13&&p.weapon!=3&&p.weapon!=10;
  case ConditionKind::ActionLmt:return p.lmt>=c.minimum&&p.lmt<=c.maximum;
  default:return false;
  }
 }
 std::string DescribeCondition(const Condition& c){
+ if(c.kind==ConditionKind::OtherWeapons)return ConditionName(c.kind);
  std::ostringstream s;s<<ConditionName(c.kind)<<" · ";
  switch(c.kind){
  case ConditionKind::WeaponState:s<<(c.state?"拔刀":"收刀");break;
@@ -89,7 +92,10 @@ bool ValidateTransform(const TransformRule& r,const Document& d,std::string* rea
   if(!seen.insert(target.group).second)return fail("同一规则内，每个分组只能选择一个预设");
   const Group* g=nullptr;for(auto& x:d.groups)if(x.id==target.group&&x.scope==r.scope)g=&x;
   if(!g)return fail("目标分组已不存在");
-  if(target.preset&&std::none_of(g->presets.begin(),g->presets.end(),[&](auto& p){return p.id==target.preset;}))return fail("请选择有效的目标预设");
+  if(target.stockBase&&(!g->main||!target.preset))return fail("基础预设必须来自主列表");
+  if(target.preset&&std::none_of(g->presets.begin(),g->presets.end(),[&](auto& p){
+   return p.id==target.preset&&(!target.stockBase||p.stockMotionBase);
+  }))return fail("请选择有效的目标预设");
  }
  return true;
 }
@@ -97,27 +103,52 @@ namespace {
 uint64_t Signature(const TransformRule& r){
  std::ostringstream s;auto& c=r.condition;
  s<<r.scope<<' '<<r.enabled<<' '<<(int)c.kind<<' '<<c.state<<' '<<c.weapon<<' '<<c.minimum<<' '<<c.maximum<<' '<<c.healthMin<<' '<<c.healthMax<<' '<<c.lowerOpen<<' '<<c.latch;
- for(auto& t:r.targets)s<<' '<<t.group<<' '<<t.preset;
+ for(auto& t:r.targets)s<<' '<<t.group<<' '<<t.preset<<' '<<t.stockBase;
  uint64_t h=1469598103934665603ull;for(unsigned char ch:s.str())h=(h^ch)*1099511628211ull;return h;
+}
+bool TransformAutomation(const Document& d){return d.enabled&&d.transformsEnabled&&!d.hotkeysEnabled;}
+bool EnabledRule(const Document& d,const TransformRule& rule){
+ const int category=TransformCategory(rule.condition.kind);
+ const bool fallback=rule.condition.kind==ConditionKind::OtherWeapons;
+ if(category<0||!rule.enabled)return false;
+ if(auto mode=d.transformModes.find(rule.scope);mode!=d.transformModes.end()){
+  const auto& setting=mode->second;
+  auto selected=[&](int value){return setting.parallel?setting.categories[value]:setting.selected==value;};
+  if(!setting.enabled||(!selected(category)&&
+      !(fallback&&selected(TransformCategory(ConditionKind::InsectGlaive)))))return false;
+ }
+ return ValidateTransform(rule,d);
+}
+TransformWinner Winner(const TransformRuntime& rt,uint64_t group){
+ auto found=rt.activePresets.find(group);
+ return found==rt.activePresets.end()?TransformWinner{}:found->second;
 }
 }
 void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnapshot& p){
- rt.player=p;rt.activePresets.clear();rt.activeRules.clear();
- bool reset=!p.entity||p.entity!=rt.previousEntity||(p.map>=0&&rt.previousMap>=0&&p.map!=rt.previousMap)||(p.weapon>=0&&rt.previousWeapon>=0&&p.weapon!=rt.previousWeapon)||(p.healthPercent==0&&!rt.wasZero);
- if(reset)rt.latched.clear();rt.previousEntity=p.entity;if(p.map>=0)rt.previousMap=p.map;if(p.weapon>=0)rt.previousWeapon=p.weapon;
+ const bool sceneChanged=p.savePreview!=rt.player.savePreview;
+ rt.player=p;rt.activePresets.clear();rt.activeStockBases.clear();rt.activeRules.clear();
+ const bool contextChanged=sceneChanged||!p.entity||p.entity!=rt.previousEntity||
+     (p.map>=0&&rt.previousMap>=0&&p.map!=rt.previousMap)||(p.healthPercent==0&&!rt.wasZero);
+ if(contextChanged||(p.weapon>=0&&rt.previousWeapon>=0&&p.weapon!=rt.previousWeapon))rt.latched.clear();
+ rt.previousEntity=p.entity;
+ if(p.map>=0)rt.previousMap=p.map;
+ if(p.weapon>=0)rt.previousWeapon=p.weapon;
  if(p.healthPercent>=0)rt.wasZero=p.healthPercent==0;
- if(!d.enabled||!d.transformsEnabled||d.hotkeysEnabled||!p.entity){rt.latched.clear();rt.signatures.clear();return;}
+ if(!TransformAutomation(d)||!p.entity){rt.latched.clear();rt.signatures.clear();return;}
+ std::set<uint64_t> stockGroups;
+ for(auto& group:d.groups)if(group.MeshScoped())stockGroups.insert(group.id);
  std::vector<const TransformRule*> ordered;std::set<uint64_t> ids;
  for(auto& r:d.transforms){
   if(TransformCategory(r.condition.kind)<0)continue;
   ids.insert(r.id);uint64_t sig=Signature(r);auto it=rt.signatures.find(r.id);if(it==rt.signatures.end()||it->second!=sig)rt.latched.erase(r.id);rt.signatures[r.id]=sig;
-  auto mode=d.transformModes.find(r.scope);bool allowed=true;
-  if(mode!=d.transformModes.end()){int category=TransformCategory(r.condition.kind);auto& setting=mode->second;allowed=setting.enabled&&(setting.parallel?setting.categories[category]:setting.selected==category);}
-  if(!allowed||!r.enabled||!ValidateTransform(r,d)){rt.latched.erase(r.id);continue;}ordered.push_back(&r);
+  if(!EnabledRule(d,r)){rt.latched.erase(r.id);continue;}
+  ordered.push_back(&r);
  }
  std::erase_if(rt.latched,[&](auto id){return !ids.count(id);});std::erase_if(rt.signatures,[&](auto& item){return !ids.count(item.first);});
  auto priority=[&](const TransformRule& r){auto it=d.transformModes.find(r.scope);int category=TransformCategory(r.condition.kind);int value=it!=d.transformModes.end()&&category>=0?it->second.priorities[category]*100+r.priority:r.priority;bool base=(r.condition.kind==ConditionKind::ChargeBlade||r.condition.kind==ConditionKind::SwitchAxe)&&r.condition.state<2;return value*2+(base?1:0);};
  std::stable_sort(ordered.begin(),ordered.end(),[&](auto* a,auto* b){
+  const bool fallbackA=a->condition.kind==ConditionKind::OtherWeapons,fallbackB=b->condition.kind==ConditionKind::OtherWeapons;
+  if(fallbackA!=fallbackB)return !fallbackA;
   int ap=priority(*a),bp=priority(*b);if(ap!=bp)return ap<bp;
   if(a->condition.kind==ConditionKind::Health&&b->condition.kind==ConditionKind::Health){if(a->condition.healthMax!=b->condition.healthMax)return a->condition.healthMax<b->condition.healthMax;if(a->condition.healthMin!=b->condition.healthMin)return a->condition.healthMin>b->condition.healthMin;}
   if(a->condition.kind==ConditionKind::LongSword&&b->condition.kind==ConditionKind::LongSword){bool exactA=a->condition.state<4,exactB=b->condition.state<4;if(exactA!=exactB)return exactA;}
@@ -125,13 +156,38 @@ void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnaps
  });
  for(auto* rule:ordered){
   bool matched=Matches(rule->condition,p);
-  if(rule->condition.latch){if(matched)rt.latched.insert(rule->id);matched=(matched||rt.latched.count(rule->id))&&p.healthPercent>0&&(rule->condition.weapon<0||rule->condition.weapon==p.weapon);}
-  if(!matched)continue;bool won=false;
-  for(auto& target:rule->targets)if(target.preset&&rt.activePresets.emplace(target.group,target.preset).second)won=true;
-  if(won)rt.activeRules.insert(rule->id);
+  if(rule->condition.latch&&!p.savePreview){if(matched)rt.latched.insert(rule->id);matched=(matched||rt.latched.count(rule->id))&&p.healthPercent>0&&(rule->condition.weapon<0||rule->condition.weapon==p.weapon);}
+  if(!matched)continue;
+  bool wonStockGroup=false;
+  const TransformTarget* base=nullptr;
+  for(auto& target:rule->targets)if(target.preset){
+   if(target.stockBase){base=&target;continue;}
+   if(rt.activePresets.try_emplace(target.group,TransformWinner{rule->id,target.preset}).second)
+    wonStockGroup|=stockGroups.contains(target.group);
+  }
+  // A shared base follows its motion group without claiming the main preset slot.
+  if(base&&wonStockGroup)rt.activeStockBases.emplace(base->group,base->preset);
  }
+ for(auto& [group,winner]:rt.activePresets)rt.activeRules.insert(winner.rule);
 }
-void UpdateTransforms(){auto& s=Get();EvaluateTransforms(s.data,s.transform,ReadPlayerSnapshot());}
+PlayerSnapshot SavePreviewPlayerSnapshot(uintptr_t entity,int weapon){
+ PlayerSnapshot player;
+ if(!entity)return player;
+ player.entity=entity;
+ player.savePreview=true;
+ player.weapon=weapon>=0&&weapon<=13?weapon:-1;
+ player.spirit=player.extracts=0;
+ player.extractTimers.fill(0);
+ return player;
+}
+void UpdateTransforms(){
+ auto& s=Get();
+ PlayerSnapshot player;
+ if(s.outfit.ready&&s.outfit.savePreview&&!s.outfitChanging)
+  player=SavePreviewPlayerSnapshot(s.outfit.entity,s.outfit.previewWeapon);
+ else if(!s.trackingPlayer||(s.outfit.ready&&!s.outfitChanging))player=ReadPlayerSnapshot();
+ EvaluateTransforms(s.data,s.transform,player);
+}
 void ResetTransforms(){auto& s=Get();s.transform={};s.transformEpoch++;}
 uint64_t AddHealthNode(const std::string& scope){
  auto& s=Get();if(scope.empty()||scope.size()>128||s.data.transforms.size()>=2048)return 0;
@@ -141,6 +197,27 @@ bool DeleteHealthNode(uint64_t id,const std::string& scope){
  auto& s=Get();auto it=std::find_if(s.data.transforms.begin(),s.data.transforms.end(),[&](auto& r){return r.id==id&&r.scope==scope&&r.condition.kind==ConditionKind::Health;});
  if(it==s.data.transforms.end())return false;s.data.transforms.erase(it);ResetTransforms();Changed("血量节点已删除");return true;
 }
-uint64_t ActivePreset(const Group& g){auto& s=Get();if(!s.data.enabled||!s.data.transformsEnabled||s.data.hotkeysEnabled)return 0;auto at=s.transform.activePresets.find(g.id);return at==s.transform.activePresets.end()?0:at->second;}
-const Rules& EffectiveRules(const Group& g){uint64_t id=ActivePreset(g);if(id)for(auto& p:g.presets)if(p.id==id)return p.rules;return g.working;}
+uint64_t ActivePreset(const Group& g){
+ auto& s=Get();
+ return TransformAutomation(s.data)?Winner(s.transform,g.id).preset:0;
+}
+const Rules& EffectiveRules(const Group& g,const TransformRuntime& rt){
+ const auto id=Winner(rt,g.id).preset;
+ if(id)for(auto& preset:g.presets)if(preset.id==id)return preset.rules;
+ return g.working;
+}
+const Rules& EffectiveRules(const Group& g){
+ auto& s=Get();
+ return TransformAutomation(s.data)?EffectiveRules(g,s.transform):g.working;
+}
+bool StockBaseHidden(const Group& g,const TransformRuntime& rt,const std::string& path,uint32_t mesh,uint32_t material,uint16_t groupId){
+ if(!g.main||groupId!=0||rt.activePresets.contains(g.id))return false;
+ auto active=rt.activeStockBases.find(g.id);
+ if(active==rt.activeStockBases.end()||g.selected)return false;
+ const Target target{path,mesh,true};
+ if(g.working.shown.contains(target))return false;
+ for(auto& preset:g.presets)if(preset.id==active->second&&preset.stockMotionBase)
+  return RuleHidden(preset.rules,path,mesh,material);
+ return false;
+}
 }

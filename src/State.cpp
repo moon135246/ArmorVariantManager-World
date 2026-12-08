@@ -41,10 +41,47 @@ EquipmentHeight WornEquipmentHeight(const OutfitSnapshot& outfit){
 }
 void Changed(const std::string& text){auto& s=Get();s.dirty=true;s.dirtyAt=GetTickCount();if(!text.empty())s.notice=text;}
 static void ClearMaterialMeshOverrides(Rules& r,const Target& material){auto& s=Get();for(auto& m:s.models)if(Normalize(m.relativePath)==material.model)for(auto& mesh:m.meshes)if(mesh.materialId<m.materials.size()&&m.materials[mesh.materialId].hash==material.value){r.hidden.erase({material.model,mesh.index,true});r.shown.erase({material.model,mesh.index,true});}}
+static void SetMeshVisible(Rules& rules,const Target& target,bool visible){
+ (visible?rules.hidden:rules.shown).erase(target);
+ (visible?rules.shown:rules.hidden).insert(target);
+}
+static bool EditUnclaimedMeshes(Group& group,const Target& target,bool visible){
+ if(group.global||group.MeshScoped())return false;
+ auto& models=Get().models;
+ auto model=std::find_if(models.begin(),models.end(),[&](const auto& item){return item.relativePath==target.model;});
+ if(model==models.end())return false;
+ const auto groups=StockMotionGroups(Get().data,*model);
+ if(groups.empty())return false;
+ if(target.mesh)return StockMotionOwner(groups,target)!=nullptr;
+
+ bool hasClaimed=false;
+ std::vector<Target> editable;
+ for(auto& mesh:model->meshes){
+  if(mesh.materialId>=model->materials.size()||model->materials[mesh.materialId].hash!=target.value)continue;
+  Target row{target.model,mesh.index,true};
+  if(StockMotionOwner(groups,row))hasClaimed=true;
+  else editable.push_back(std::move(row));
+ }
+ if(!hasClaimed)return false;
+ for(auto& row:editable)SetMeshVisible(group.working,row,visible);
+ if(!editable.empty())Changed();
+ return true;
+}
 void SetVisible(Group& g,const Target& t,bool visible){
- if(!CanEditScope(g.scope))return;
- auto& r=g.working;if(t.mesh){if(visible){r.hidden.erase(t);r.shown.insert(t);}else{r.shown.erase(t);r.hidden.insert(t);}}
- else{ClearMaterialMeshOverrides(r,t);if(visible)r.hidden.erase(t);else r.hidden.insert(t);}
+ if(!CanEditScope(g.scope)||(g.MeshScoped()&&!g.members.contains(t))||EditUnclaimedMeshes(g,t,visible))return;
+ auto& r=g.working;if(t.mesh)SetMeshVisible(r,t,visible);
+ else{
+  ClearMaterialMeshOverrides(r,t);
+  if(visible){
+   r.hidden.erase(t);
+   auto& s=Get();
+   if(s.data.enabled&&s.data.transformsEnabled&&!s.data.hotkeysEnabled&&g.main&&s.transform.activeStockBases.contains(g.id))
+    for(auto& model:s.models)if(model.relativePath==t.model)for(auto& mesh:model.meshes)
+     if(mesh.materialId<model.materials.size()&&model.materials[mesh.materialId].hash==t.value&&
+        StockBaseHidden(g,s.transform,t.model,mesh.index,t.value,mesh.groupId))
+      r.shown.insert({t.model,mesh.index,true});
+  }else r.hidden.insert(t);
+ }
  Changed();
 }
 const MeshDisplay* MeshView(const Model& model,uint32_t index){
@@ -93,7 +130,7 @@ bool CreateGroup(const std::string& name,const std::string& scope,bool global,co
  s.data.groups.push_back(std::move(g));Changed("分组已创建");return true;
 }
 static void RemoveTransformTargets(uint64_t group,uint64_t preset=0){auto& s=Get();for(auto& r:s.data.transforms)std::erase_if(r.targets,[&](auto& t){return t.group==group&&(!preset||t.preset==preset);});for(auto& h:s.data.hotkeys){auto size=h.targets.size();std::erase_if(h.targets,[&](auto& t){return t.group==group&&(!preset||t.preset==preset);});if(size!=h.targets.size())h.enabled=false;}std::erase_if(s.data.transforms,[](auto& r){return r.targets.empty()&&r.condition.kind!=ConditionKind::Health;});ResetTransforms();}
-bool DeleteGroup(uint64_t id){auto& s=Get();auto it=std::find_if(s.data.groups.begin(),s.data.groups.end(),[&](auto& g){return g.id==id;});if(it==s.data.groups.end()||it->main||!CanEditScope(it->scope))return false;s.data.groups.erase(it);RemoveTransformTargets(id);Changed("分组已删除，材质控制权已归还主列表");return true;}
+bool DeleteGroup(uint64_t id){auto& s=Get();auto it=std::find_if(s.data.groups.begin(),s.data.groups.end(),[&](auto& g){return g.id==id;});if(it==s.data.groups.end()||it->main||!CanEditScope(it->scope))return false;const bool motion=it->MeshScoped();s.data.groups.erase(it);RemoveTransformTargets(id);Changed(motion?"变身分组和相关绑定已删除":"分组已删除，材质控制权已归还主列表");return true;}
 bool RenameGroup(uint64_t id,const std::string& name){auto* g=Find(id);if(!g||g->main||!GoodName(name)||!CanEditScope(g->scope))return false;for(auto& x:Get().data.groups)if(x.id!=id&&x.scope==g->scope&&x.name==name)return false;g->name=name;Changed("分组已重命名");return true;}
 template<class T,class Predicate>static bool InsertById(std::vector<T>& all,uint64_t source,uint64_t before,Predicate allowed){
  std::vector<size_t> slots;std::vector<uint64_t> keys;std::map<uint64_t,size_t> positions;
@@ -121,17 +158,42 @@ void Restore(Group& g){if(!CanEditScope(g.scope))return;g.working={};g.selected=
 void RestoreAll(){auto& s=Get();for(auto& g:s.data.groups){g.working={};g.selected=0;}s.data.enabled=false;ResetTransforms();Changed("已暂停全部控制，游戏显隐已恢复；预设仍然保留");}
 static void WriteRules(std::ostream& f,const Rules& r,uint64_t gid,uint64_t pid){for(auto& t:r.hidden)f<<"RULE "<<gid<<' '<<pid<<" 0 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';for(auto& t:r.shown)f<<"RULE "<<gid<<' '<<pid<<" 1 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';}
 #include "Hotkeys.inl"
+unsigned MotionProfileVersion(const Document& d){
+ bool meshGroups=false;
+ for(auto& g:d.groups){
+  meshGroups|=g.MeshScoped();
+  if(g.main&&std::any_of(g.presets.begin(),g.presets.end(),[](const auto& p){return p.stockMotionBase;}))return 143;
+ }
+ return meshGroups?142:0;
+}
 void WriteDocument(std::ostream& f,const Document& d,bool equipment){
- if(equipment)f<<"WorldDiffEquipment 122\nNEXTID "<<d.nextId<<'\n';
- else{f<<"WorldDiffInternal 128\nSET "<<d.enabled<<' '<<d.autoDefault<<' '<<d.autoOpen<<' '<<d.menuKey<<' '<<d.scale<<' '<<d.nextId<<' '<<d.hideDragHint<<'\n';
+ const auto motionVersion=MotionProfileVersion(d);
+ if(equipment)f<<"WorldDiffEquipment "<<(motionVersion?motionVersion:122)<<"\nNEXTID "<<d.nextId<<'\n';
+ else{f<<"WorldDiffInternal "<<(motionVersion?motionVersion:128)<<"\nSET "<<d.enabled<<' '<<d.autoDefault<<' '<<d.autoOpen<<' '<<d.menuKey<<' '<<d.scale<<' '<<d.nextId<<' '<<d.hideDragHint<<'\n';
  f<<"AUTOFIND "<<d.autoFind<<'\n';for(const auto& [scope,file]:d.bindings)f<<"BINDING "<<std::quoted(scope)<<' '<<std::quoted(file)<<'\n';}
- for(const auto& g:d.groups){f<<"GROUP "<<g.id<<' '<<std::quoted(g.name)<<' '<<std::quoted(g.scope)<<' '<<g.main<<' '<<g.global<<' '<<g.selected<<' '<<g.defaultPreset<<'\n';for(const auto& t:g.members)f<<"MEMBER "<<g.id<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';WriteRules(f,g.working,g.id,0);for(const auto& p:g.presets){f<<"PRESET "<<g.id<<' '<<p.id<<' '<<std::quoted(p.name)<<'\n';WriteRules(f,p.rules,g.id,p.id);}}
+ for(const auto& g:d.groups){
+  f<<"GROUP "<<g.id<<' '<<std::quoted(g.name)<<' '<<std::quoted(g.scope)<<' '<<g.main<<' '<<g.global<<' '<<g.selected<<' '<<g.defaultPreset;
+  if(motionVersion)f<<' '<<int(g.motionKind);
+  f<<'\n';
+  for(const auto& [model,stamp]:g.meshStamps)f<<"MESHSTAMP "<<g.id<<' '<<std::quoted(model)<<' '<<stamp<<'\n';
+  for(const auto& t:g.members){
+   f<<"MEMBER "<<g.id<<' '<<std::quoted(t.model)<<' '<<t.value;
+   if(motionVersion)f<<' '<<t.mesh;
+   f<<'\n';
+  }
+  WriteRules(f,g.working,g.id,0);
+  for(const auto& p:g.presets){
+   f<<"PRESET "<<g.id<<' '<<p.id<<' '<<std::quoted(p.name)<<'\n';
+   if(p.stockMotionBase)f<<"BASEPRESET "<<g.id<<' '<<p.id<<'\n';
+   WriteRules(f,p.rules,g.id,p.id);
+  }
+ }
  for(auto& [t,v]:d.meshDisplay)f<<"MESHVIEW "<<std::quoted(t.model)<<' '<<t.value<<' '<<v.signature<<' '<<v.material<<' '<<v.order<<' '<<std::quoted(v.note)<<'\n';
  if(!equipment)f<<"TRANSFORMS "<<d.transformsEnabled<<'\n';
  if(!equipment&&d.hotkeysEnabled)f<<"HOTKEYS 1\n";
  for(auto& h:d.hotkeys){f<<"HOTKEY "<<h.id<<' '<<std::quoted(h.name)<<' '<<std::quoted(h.scope)<<' '<<h.enabled<<' '<<h.key<<' '<<h.modifiers<<'\n';for(auto& t:h.targets)f<<"HKTARGET "<<h.id<<' '<<t.group<<' '<<t.preset<<'\n';}
  for(auto& [scope,m]:d.transformModes){f<<"TRMODE "<<std::quoted(scope)<<' '<<m.enabled<<' '<<m.parallel<<' '<<m.selected;for(int i=0;i<kTransformCategories;i++)f<<' '<<m.categories[i]<<' '<<m.priorities[i];f<<'\n';}
- for(auto& r:d.transforms){auto& c=r.condition;f<<"TRANSFORM "<<r.id<<' '<<std::quoted(r.name)<<' '<<std::quoted(r.scope)<<' '<<r.enabled<<' '<<r.priority<<' '<<(int)c.kind<<' '<<c.state<<' '<<c.weapon<<' '<<c.minimum<<' '<<c.maximum<<' '<<c.healthMin<<' '<<c.healthMax<<' '<<c.lowerOpen<<' '<<c.latch<<'\n';for(auto& t:r.targets)f<<"TRTARGET "<<r.id<<' '<<t.group<<' '<<t.preset<<'\n';}
+ for(auto& r:d.transforms){auto& c=r.condition;f<<"TRANSFORM "<<r.id<<' '<<std::quoted(r.name)<<' '<<std::quoted(r.scope)<<' '<<r.enabled<<' '<<r.priority<<' '<<(int)c.kind<<' '<<c.state<<' '<<c.weapon<<' '<<c.minimum<<' '<<c.maximum<<' '<<c.healthMin<<' '<<c.healthMax<<' '<<c.lowerOpen<<' '<<c.latch<<'\n';for(auto& t:r.targets){f<<"TRTARGET "<<r.id<<' '<<t.group<<' '<<t.preset;if(t.stockBase)f<<" 1";f<<'\n';}}
 }
 bool Save(){
  auto& s=Get();if(!s.storageReady)return false;
@@ -139,7 +201,7 @@ bool Save(){
 }
 bool ReadDocument(std::istream& f,Document& result){
  std::string magic;unsigned version=0;f>>magic>>version;bool equipment=magic=="WorldDiffEquipment";
- if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128)||(equipment&&version!=117&&version!=122))return false;
+ if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128&&version!=142&&version!=143)||(equipment&&version!=117&&version!=122&&version!=142&&version!=143))return false;
  Document d;std::string line;std::getline(f,line);bool valid=true;size_t records=0;
  while(std::getline(f,line)&&valid){if(++records>200000){valid=false;break;}std::istringstream in(line);std::string tag;in>>tag;if(tag.empty())continue;
   if(equipment&&(tag=="SET"||tag=="AUTOFIND"||tag=="TRANSFORMS"||tag=="HOTKEYS"||tag=="BINDING")){valid=false;break;}
@@ -158,7 +220,9 @@ bool ReadDocument(std::istream& f,Document& result){
    for(auto& old:d.transforms)if(old.id==r.id)valid=false;d.transforms.push_back(std::move(r));
   }
   else if(tag=="TRTARGET"){
-   uint64_t id=0;TransformTarget t;in>>id>>t.group>>t.preset;auto it=std::find_if(d.transforms.begin(),d.transforms.end(),[&](auto& r){return r.id==id;});
+   uint64_t id=0;TransformTarget t;in>>id>>t.group>>t.preset;
+   if(version>=143&&!in.eof()){in>>std::ws;if(!in.eof())in>>t.stockBase;}
+   auto it=std::find_if(d.transforms.begin(),d.transforms.end(),[&](auto& r){return r.id==id;});
    if(it==d.transforms.end()||it->targets.size()>=64)valid=false;else it->targets.push_back(t);
   }
   else if(tag=="MESHVIEW"){
@@ -167,24 +231,68 @@ bool ReadDocument(std::istream& f,Document& result){
    else d.meshDisplay[t]=std::move(v);
   }
   else if(tag=="BINDING"){std::string scope,file;in>>std::quoted(scope)>>std::quoted(file);if(scope.empty()||scope.size()>128||file.size()>240)valid=false;d.bindings[scope]=file;}
-  else if(tag=="GROUP"){Group g;in>>g.id>>std::quoted(g.name)>>std::quoted(g.scope)>>g.main>>g.global>>g.selected>>g.defaultPreset;if(!GoodName(g.name)||g.scope.empty()||g.scope.size()>128||!g.id||d.groups.size()>=2048)valid=false;for(auto& x:d.groups)if(x.id==g.id||(x.main&&g.main&&x.scope==g.scope))valid=false;d.groups.push_back(std::move(g));}
-  else if(tag=="MEMBER"||tag=="PRESET"||tag=="RULE"){
+  else if(tag=="GROUP"){
+   Group g;
+   in>>g.id>>std::quoted(g.name)>>std::quoted(g.scope)>>g.main>>g.global>>g.selected>>g.defaultPreset;
+   if(version>=142){
+    int kind=0;in>>kind;
+    if(kind<0||kind>int(MotionGroupKind::WeaponTier))valid=false;
+    else g.motionKind=static_cast<MotionGroupKind>(kind);
+   }
+   if(!GoodName(g.name)||g.scope.empty()||g.scope.size()>128||!g.id||d.groups.size()>=2048||
+      (g.MeshScoped()&&(g.main||g.global)))valid=false;
+   for(auto& x:d.groups)if(x.id==g.id||(x.main&&g.main&&x.scope==g.scope)||
+       (g.MeshScoped()&&x.motionKind==g.motionKind&&x.scope==g.scope))valid=false;
+   d.groups.push_back(std::move(g));
+  }
+  else if(tag=="MEMBER"||tag=="PRESET"||tag=="RULE"||(tag=="MESHSTAMP"&&version>=142)||(tag=="BASEPRESET"&&version>=143)){
    uint64_t gid=0;in>>gid;Group* g=nullptr;for(auto& x:d.groups)if(x.id==gid)g=&x;if(!g){valid=false;break;}
-   if(tag=="MEMBER"){Target t;in>>std::quoted(t.model)>>t.value;t.model=Normalize(t.model);if(t.model.size()>255||Equip(t.model)!=g->scope)valid=false;g->members.insert(t);}
+   if(tag=="MEMBER"){
+    Target t;in>>std::quoted(t.model)>>t.value;if(version>=142)in>>t.mesh;
+    t.model=Normalize(t.model);
+    if(t.model.size()>255||Equip(t.model)!=g->scope||t.mesh!=g->MeshScoped()||(t.mesh&&t.value>=65536))valid=false;
+    g->members.insert(std::move(t));
+   }
+   else if(tag=="MESHSTAMP"){
+    std::string model;uint64_t stamp=0;in>>std::quoted(model)>>stamp;
+    model=Normalize(model);
+    if(!g->MeshScoped()||!stamp||model.size()>255||Equip(model)!=g->scope||!g->meshStamps.emplace(model,stamp).second)valid=false;
+   }
    else if(tag=="PRESET"){Preset p;in>>p.id>>std::quoted(p.name);if(!p.id||!GoodName(p.name)||g->presets.size()>2048)valid=false;for(auto& x:g->presets)if(x.id==p.id||x.name==p.name)valid=false;g->presets.push_back(std::move(p));}
+   else if(tag=="BASEPRESET"){
+    uint64_t pid=0;in>>pid;
+    auto p=std::find_if(g->presets.begin(),g->presets.end(),[&](const auto& item){return item.id==pid;});
+    if(!g->main||g->global||p==g->presets.end()||
+       std::any_of(g->presets.begin(),g->presets.end(),[](const auto& item){return item.stockMotionBase;}))valid=false;
+    else p->stockMotionBase=true;
+   }
    else{uint64_t pid=0;bool shown=false;Target t;in>>pid>>shown>>t.mesh>>std::quoted(t.model)>>t.value;t.model=Normalize(t.model);Rules* r=pid==0?&g->working:nullptr;for(auto& p:g->presets)if(p.id==pid)r=&p.rules;if(!r||t.model.size()>255||Equip(t.model)!=g->scope){valid=false;break;}(shown?r->shown:r->hidden).insert(t);}
   }else valid=false;
   if(in.fail())valid=false;
  }
  if(!equipment&&version<128&&d.menuKey==VK_F9)d.menuKey=0;
  if(!valid||!ValidMenuKey(d.menuKey)||d.scale<0.65f||d.scale>1.7f)return false;
+ for(auto& g:d.groups)if(g.MeshScoped()){
+  if(g.members.empty()||g.meshStamps.empty())return false;
+  for(auto& member:g.members)if(!g.meshStamps.contains(member.model))return false;
+  auto checkRules=[&](const Rules& rules){
+   auto subset=[&](const auto& targets){return std::includes(g.members.begin(),g.members.end(),targets.begin(),targets.end());};
+   return subset(rules.hidden)&&subset(rules.shown);
+  };
+  if(!checkRules(g.working))return false;
+  for(auto& preset:g.presets)if(!checkRules(preset.rules))return false;
+ }
  uint64_t highest=0;for(auto& g:d.groups){highest=std::max(highest,g.id);for(auto& p:g.presets)highest=std::max(highest,p.id);if(g.defaultPreset)for(auto& p:g.presets)if(p.id==g.defaultPreset){g.working=p.rules;g.selected=p.id;}}
  for(auto& r:d.transforms)highest=std::max(highest,r.id);
  for(auto& h:d.hotkeys){if(!ValidateHotkey(h,d))return false;for(auto& g:d.groups){if(g.id==h.id)return false;for(auto& p:g.presets)if(p.id==h.id)return false;}for(auto& r:d.transforms)if(r.id==h.id)return false;highest=std::max(highest,h.id);}
  if(!equipment&&d.hotkeysEnabled&&d.transformsEnabled)return false;
  UpgradeTransformDocument(d,version);
  for(auto& r:d.transforms)if(!ValidateTransform(r,d))return false;
- if(highest>1000000000||d.nextId>1000000001)return false;d.nextId=std::max(d.nextId,highest+1);if(version<108)InferTransformModes(d);result=std::move(d);return true;
+ if(highest>1000000000||d.nextId>1000000001)return false;
+ d.nextId=std::max(d.nextId,highest+1);
+ if(version<108)InferTransformModes(d);
+ result=std::move(d);
+ return true;
 }
 bool Load(){auto& s=Get();if(!LoadSettings())return false;auto scopes=s.loadedScopes;if(scopes.empty())for(auto& g:s.data.groups)scopes.insert(g.scope);bool okay=true;for(auto& scope:scopes)if(!LoadEquipmentProfile(scope))okay=false;ResetTransforms();return okay;}
 void Import102(const std::filesystem::path& file){
@@ -197,6 +305,8 @@ void Initialize(SharedState* live,const std::filesystem::path& dir,const std::fi
  auto& s=Get();std::lock_guard lock(s.mutex);ResetPlayerPolicies();s.live=live;s.directory=dir/L"WorldDiff";s.gameRoot=root;s.configPath=s.directory/L"Settings.cfg";s.trackingPlayer=true;
  std::vector<std::string> errors;s.models=LoadCatalog(root,&errors);for(auto& m:s.models)m.relativePath=Normalize(m.relativePath);
  s.storageReady=std::filesystem::exists(s.configPath)?LoadSettings():MigrateStorage();if(!s.storageReady)s.notice="配置迁移或读取失败，已暂停编辑；原文件保留。";
+ s.declinedStockMotion.clear();s.stockMotionChoicesReady=ReadStockMotionChoices();
+ if(!s.stockMotionChoicesReady&&s.storageReady)s.notice="收拔刀提示记录无法读取，原文件已保留。";
  s.loaded=true;
 }
 void Tick(){

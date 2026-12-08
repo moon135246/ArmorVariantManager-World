@@ -11,17 +11,22 @@ Document ScopeDocument(const Document& d,const std::string& scope){
  return out;
 }
 std::string Revision(const Document& d){std::ostringstream text;WriteDocument(text,d,true);return text.str();}
-const Rules& ActorRules(const Group& g,const TransformRuntime& rt){
- auto id=rt.activePresets.find(g.id);if(id!=rt.activePresets.end())for(auto& p:g.presets)if(p.id==id->second)return p.rules;return g.working;
-}
-bool ActorHidden(const Document& d,const TransformRuntime& rt,const std::string& path,uint32_t index,uint32_t material){
+bool ActorHidden(const Document& d,const TransformRuntime& rt,const Model& model,const Mesh& mesh,bool local,bool stockOwned){
+ const auto& path=model.relativePath;
+ const auto material=model.materials[mesh.materialId].hash;
+ const Target member{path,material,false};
  const Group* owner=nullptr;const Group* main=nullptr;
- for(auto& g:d.groups){if(g.scope!=Equip(path))continue;if(g.main)main=&g;
-  bool member=std::any_of(g.members.begin(),g.members.end(),[&](auto& t){return t.model==path&&t.value==material&&!t.mesh;});
-  if(g.global&&member&&RuleHidden(ActorRules(g,rt),path,index,material))return true;
-  if(!g.global&&!g.main&&member)owner=&g;
+ for(auto& g:d.groups){
+  if(g.scope!=model.equip||g.MeshScoped())continue;
+  if(g.main)main=&g;
+  else if(g.global){
+   if(g.members.contains(member)&&RuleHidden(EffectiveRules(g,rt),path,mesh.index,material))return true;
+  }else if(!stockOwned&&g.members.contains(member))owner=&g;
  }
- return owner?RuleHidden(ActorRules(*owner,rt),path,index,material):main&&RuleHidden(ActorRules(*main,rt),path,index,material);
+ if(stockOwned)return false;
+ if(owner)return RuleHidden(EffectiveRules(*owner,rt),path,mesh.index,material);
+ return main&&(RuleHidden(EffectiveRules(*main,rt),path,mesh.index,material)||
+     (local&&StockBaseHidden(*main,rt,path,mesh.index,material,mesh.groupId)));
 }
 using ResourceKey=std::pair<uintptr_t,std::string>;
 struct CachedModel {ActorModel value;DWORD checked=0;};
@@ -54,6 +59,7 @@ static void UpdateDissolves(RenderPolicies& next,const RenderPolicies* previous)
   }
   after.observations=before->observations;
   for(uint32_t i=0;i<after.hidden.size();++i) {
+   if(after.HasStockMotion(i)||before->HasStockMotion(i))continue;
    const auto* last=before->TransitionFor(i);
    if(after.hidden[i]==before->hidden[i]) {
     if(last && !last->Finished(next.tick))after.transitions.push_back(*last);
@@ -105,6 +111,20 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
    EvaluateTransforms(doc->second,runtime.transform,frame.player);runtimes[scope]=&runtime.transform;
   }
   if(actor)std::erase_if(actor->scopes,[&](auto& value){return !documents.count(value.first);});
+  std::array<std::vector<const Group*>,5> meshGroups;
+  std::set<uint64_t> motionConflicts;
+  if(isLocal&&document.enabled)for(size_t part=0;part<5;part++){
+   auto& model=frame.models[part].model;
+   if(!model)continue;
+   auto doc=documents.find(model->equip);
+   if(doc==documents.end())continue;
+   meshGroups[part]=StockMotionGroups(doc->second,*model);
+   const auto& runtime=*runtimes.at(model->equip);
+   for(auto* group:meshGroups[part]){
+    if(runtime.activePresets.contains(group->id)&&!motionConflicts.contains(group->id)&&
+       !StockMotionConflicts(doc->second,*model,group->members).empty())motionConflicts.insert(group->id);
+   }
+  }
   bool any=false;
   for(size_t part=0;part<5;part++){
    auto& source=frame.models[part];if(!source.model||!outfit.contexts[part]||owners[outfit.contexts[part]]!=1||!contexts.insert(outfit.contexts[part]).second)continue;
@@ -112,8 +132,29 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
    ModelPolicy policy;policy.context=outfit.contexts[part];policy.resource=outfit.resources[part];policy.actor=outfit.entity;policy.record=instance.record;policy.token=instance.token;policy.container=instance.container;policy.local=isLocal;policy.preview=outfit.savePreview;policy.meshes=source.meshes;policy.names=source.names;policy.materialCount=(uint32_t)model.materials.size();policy.part=(uint32_t)part;policy.path=model.relativePath;
    policy.geometrySignature=model.signature;
    policy.materials.resize(model.meshes.size(),UINT16_MAX);policy.groups.resize(model.meshes.size(),UINT16_MAX);policy.hidden.resize(model.meshes.size());
+   const auto& runtime=*runtimes.at(scope);
+   auto& groups=meshGroups[part];
+   std::erase_if(groups,[&](auto* group){return motionConflicts.contains(group->id);});
+   if(!groups.empty())policy.stockMotion.resize(policy.hidden.size());
    for(auto& mesh:model.meshes)if(mesh.index<policy.materials.size()&&mesh.materialId<model.materials.size()){
-    policy.materials[mesh.index]=mesh.materialId;policy.groups[mesh.index]=mesh.groupId;policy.hidden[mesh.index]=doc->second.enabled&&ActorHidden(doc->second,*runtimes.at(scope),model.relativePath,mesh.index,model.materials[mesh.materialId].hash)?1:0;
+    const auto index=mesh.index;
+    policy.materials[index]=mesh.materialId;
+    policy.groups[index]=mesh.groupId;
+    Target target;
+    const Group* stockOwner=nullptr;
+    if(!groups.empty()){
+     target={model.relativePath,index,true};
+     stockOwner=StockMotionOwner(groups,target);
+    }
+    bool hidden=doc->second.enabled&&ActorHidden(doc->second,runtime,model,mesh,isLocal,stockOwner!=nullptr);
+    if(stockOwner){
+     const auto& rules=EffectiveRules(*stockOwner,runtime);
+     const bool shown=rules.shown.contains(target);
+     const bool hiddenByPreset=!shown&&rules.hidden.contains(target);
+     policy.stockMotion[index]=shown||hiddenByPreset;
+     hidden|=hiddenByPreset;
+    }
+    policy.hidden[index]=hidden;
    }
    result->models.push_back(std::move(policy));any=true;
   }

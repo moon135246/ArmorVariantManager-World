@@ -25,8 +25,8 @@ void DrawTransformTarget(uint64_t& id,const TransformSlot& slot,size_t index,Tra
   }
   ImGui::TableNextColumn();group=Find(target.group);const char* preset="不切换";if(group)for(auto& p:group->presets)if(p.id==target.preset)preset=p.name.c_str();ImGui::SetNextItemWidth(-1);ImGui::BeginDisabled(!group);
   if(SidebarCombo("##选择预设",preset)){
-   if(ImGui::Selectable("不切换",!target.preset)){target.preset=0;if(!placeholder)id=StoreTransformTarget(id,slot,index,target);}
-   if(group)for(auto& p:group->presets)if(ImGui::Selectable(p.name.c_str(),p.id==target.preset)){target.preset=p.id;id=StoreTransformTarget(id,slot,index,target);}ImGui::EndCombo();
+   if(ImGui::Selectable("不切换",!target.preset)){target.preset=0;target.stockBase=false;if(!placeholder)id=StoreTransformTarget(id,slot,index,target);}
+   if(group)for(auto& p:group->presets)if(ImGui::Selectable(p.name.c_str(),p.id==target.preset)){target.preset=p.id;if(!p.stockMotionBase)target.stockBase=false;id=StoreTransformTarget(id,slot,index,target);}ImGui::EndCombo();
   }ImGui::EndDisabled();ImGui::TableNextColumn();
   if(!placeholder&&ImGui::SmallButton("x")){if(auto* rule=TransformById(id);rule&&index<rule->targets.size()){rule->targets.erase(rule->targets.begin()+index);TransformChanged();}}
   ImGui::EndTable();
@@ -47,7 +47,14 @@ void DrawTransformBindings(uint64_t& id,const TransformSlot& slot){
  }
 }
 void DrawTransformState(const TransformSlot& slot,uint64_t id,int key,bool editableHealth=false){
- ImGui::PushID(key);auto& s=Get();bool current=Matches(slot.condition,s.transform.player);if(slot.condition.kind==ConditionKind::ChargeBlade)current=ChargeBladeState(s.transform.player)==slot.condition.state;else if(slot.condition.kind==ConditionKind::SwitchAxe)current=SwitchAxeState(s.transform.player)==slot.condition.state;auto* rule=TransformById(id);bool applied=rule&&s.transform.activeRules.count(id);auto label=slot.name+(applied?"  [生效]":current?"  [当前]":"");
+ ImGui::PushID(key);
+ auto& s=Get();
+ bool current=Matches(slot.condition,s.transform.player);
+ if(slot.condition.kind==ConditionKind::ChargeBlade)current=ChargeBladeState(s.transform.player)==slot.condition.state;
+ else if(slot.condition.kind==ConditionKind::SwitchAxe)current=SwitchAxeState(s.transform.player)==slot.condition.state;
+ auto* rule=TransformById(id);
+ bool applied=rule&&s.transform.activeRules.count(id);
+ auto label=slot.name+(applied?"  [生效]":current?"  [当前]":"");
  if(current&&!paper::active)ImGui::PushStyleColor(ImGuiCol_Header,ImVec4(.1f,.36f,.43f,1));
  bool expanded=false,removed=false;
  if(editableHealth&&rule){
@@ -67,14 +74,14 @@ void DrawTransformState(const TransformSlot& slot,uint64_t id,int key,bool edita
 }
 std::string CurrentTransformState(int category){
  auto& p=Get().transform.player;if(!p.entity)return "等待猎人进入场景";
- if(category==0)return p.lmt<0?"读取中":p.lmt<0x8000?"收刀":"拔刀";
- if(category==1){if(p.weapon!=3)return "当前未装备太刀";const char* n[]={"无刃","白刃","黄刃","红刃"};return p.spirit>=0&&p.spirit<=3?n[p.spirit]:"读取中";}
- if(category==2){if(p.weapon!=2)return "当前未装备双刀";if(p.demon==1)return "鬼人化";if(p.demon==0&&p.archdemon==1)return "鬼人强化";if(p.demon==0&&p.archdemon==0)return "普通";return "读取中";}
- if(category==3){if(p.weapon!=10)return "当前未装备操虫棍";const char* n[]={"无精华","一灯","二灯","三灯齐全"};int count=ExtractCount(p.extracts);return count>=0?n[count]:"读取中";}
- if(category==5){if(p.weapon!=11)return "当前未装备弓";return BowChargeName(p.bowCharge);}
- if(category==6){if(p.weapon!=4)return "当前未装备大锤";return p.hammerCharge>=0&&p.hammerCharge<=3?(p.hammerCharge?std::to_string(p.hammerCharge)+" 段蓄力":"未蓄力"):"读取中";}
- if(category==7){if(p.weapon!=9)return "当前未装备盾斧";int state=ChargeBladeState(p);return state>=0?TransformSlots(7)[state].name:"读取中";}
- if(category==8){if(p.weapon!=8)return "当前未装备斩斧";int state=SwitchAxeState(p);return state>=0?TransformSlots(8)[state].name:"读取中";}
+ if(category==0)return p.savePreview?"收刀":p.lmt<0?"读取中":p.lmt<0x8000?"收刀":"拔刀";
+ if(category==1){if(!UsesWeaponState(p,3))return "当前未装备太刀";const char* n[]={"无刃","白刃","黄刃","红刃"};return p.spirit>=0&&p.spirit<=3?n[p.spirit]:"读取中";}
+ if(category==2){if(!UsesWeaponState(p,2))return "当前未装备双刀";if(p.demon==1)return "鬼人化";if(p.demon==0&&p.archdemon==1)return "鬼人强化";if(p.demon==0&&p.archdemon==0)return "普通";return "读取中";}
+ if(category==3){if(!UsesWeaponState(p,10))return "当前未装备操虫棍";const char* n[]={"无精华","一灯","二灯","三灯齐全"};int count=ExtractCount(p.extracts);return count>=0?n[count]:"读取中";}
+ if(category==5){if(!UsesWeaponState(p,11))return "当前未装备弓";return BowChargeName(p.bowCharge);}
+ if(category==6){if(!UsesWeaponState(p,4))return "当前未装备大锤";return p.hammerCharge>=0&&p.hammerCharge<=3?(p.hammerCharge?std::to_string(p.hammerCharge)+" 段蓄力":"未蓄力"):"读取中";}
+ if(category==7){if(!UsesWeaponState(p,9))return "当前未装备盾斧";int state=ChargeBladeState(p);return state>=0?TransformSlots(7)[state].name:"读取中";}
+ if(category==8){if(!UsesWeaponState(p,8))return "当前未装备斩斧";int state=SwitchAxeState(p);return state>=0?TransformSlots(8)[state].name:"读取中";}
  if(p.healthPercent<0)return "读取中";char value[96];sprintf_s(value,"%.0f / %.0f（%.1f%%）",p.health,p.maxHealth,p.healthPercent);return value;
 }
 void DrawTransformCategory(int category){
@@ -97,7 +104,9 @@ void DrawTransformCategory(int category){
 }
 void TransformPanel(){
  PaperKicker("//  CONDITIONS",14);
- auto& s=Get();auto& mode=EnsureTransformMode(s.data,outfit);AutomationSwitch("启用变身功能",false);SidebarInline(S(34)+ImGui::CalcTextSize("当前装备启用变身").x,22);bool enabled=mode.enabled;
+ auto& s=Get();auto& mode=EnsureTransformMode(s.data,outfit);
+ AutomationSwitch("启用变身功能",false);
+ SidebarInline(S(34)+ImGui::CalcTextSize("当前装备启用变身").x,22);bool enabled=mode.enabled;
  if(SidebarCheckbox("当前装备启用变身",&enabled)){mode.enabled=enabled;TransformChanged(enabled?"当前装备的变身已启用":"当前装备的变身已暂停");}
  if(Button("复位保持状态")){ResetTransforms();s.notice="保持状态已复位；条件仍满足时会再次触发";}SidebarInline(SidebarRadioWidth("选择模式"),12);
  if(SidebarRadio("选择模式",!mode.parallel)){mode.parallel=false;TransformChanged();}SidebarInline(SidebarRadioWidth("并行模式"),22);if(SidebarRadio("并行模式",mode.parallel)){mode.parallel=true;TransformChanged();}

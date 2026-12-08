@@ -30,9 +30,26 @@ void AddModel(File& file,const Model& model){
  auto ordered=model.meshes;std::sort(ordered.begin(),ordered.end(),[](auto& a,auto& b){return a.index<b.index;});
  for(auto& m:ordered){if(m.materialId>=model.materials.size())continue;auto hash=model.materials[m.materialId].hash;file.materialNames[hash]=model.materials[m.materialId].name;file.materials.insert(hash);file.meshes.push_back({Normalize(model.relativePath),m.index,hash,ordinals[hash]++,m.vertexCount,m.indexCount,m.lod});}
 }
+bool ReadStockMotion(std::istringstream& row,StockMotionPresets& presets){
+ std::string path;
+ StockMotionPreset preset;
+ size_t count=0;
+ if(!(row>>std::quoted(path)>>preset.stamp>>preset.enabled>>count)||path.empty()||path.size()>255||
+    path!=Normalize(path)||!preset.stamp||!count||count>65536)return false;
+ for(size_t i=0;i<count;i++){
+  uint32_t index=0;
+  uint16_t group=0;
+  if(!(row>>index>>group)||index>=65536||(group!=30&&group!=31)||!preset.meshes.emplace(index,group).second)return false;
+ }
+ std::string extra;
+ return !(row>>extra)&&presets.emplace(std::move(path),std::move(preset)).second;
+}
 bool ReadFile(const std::filesystem::path& path,File& file,bool allowCatalogFallback=true){
- std::error_code ec;if(std::filesystem::file_size(path,ec)>8*1024*1024||ec)return false;std::ifstream input(path,std::ios::binary);if(!input)return false;std::string raw((std::istreambuf_iterator<char>(input)),{});file={};file.fingerprint=Fingerprint(raw);std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;
- if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="HEIGHT"&&version==140){
+ std::error_code ec;if(std::filesystem::file_size(path,ec)>8*1024*1024||ec)return false;std::ifstream input(path,std::ios::binary);if(!input)return false;std::string raw((std::istreambuf_iterator<char>(input)),{});file={};file.fingerprint=Fingerprint(raw);std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;StockMotionPresets legacyMotion;
+ if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
+  if(!ReadStockMotion(row,legacyMotion))return false;
+  continue;
+ }else if(tag=="HEIGHT"&&version>=140){
   EquipmentHeight height;
   if(file.source.empty()||!(row>>height.enabled>>height.tenthsCm)||height.tenthsCm< -100||height.tenthsCm>500||storedHeight.has_value())return false;
   std::string extra;if(row>>extra)return false;storedHeight=height;
@@ -41,10 +58,12 @@ bool ReadFile(const std::filesystem::path& path,File& file,bool allowCatalogFall
  else{std::istringstream legacy(raw);if(!ReadDocument(legacy,file.document))return false;if(file.document.groups.empty())return false;file.source=file.document.groups.front().scope;}
  if(!EquipmentId(file.source))return false;
  if(std::count_if(file.document.groups.begin(),file.document.groups.end(),[](auto& g){return g.main;})!=1)return false;
- for(auto& g:file.document.groups){if(g.scope!=file.source)return false;auto collect=[&](const Rules& r){for(auto* set:{&r.hidden,&r.shown})for(auto& t:*set)if(!t.mesh)file.materials.insert(t.value);};for(auto& t:g.members)file.materials.insert(t.value);collect(g.working);for(auto& p:g.presets)collect(p.rules);}
- std::set<Target> owners;for(auto& g:file.document.groups)if(!g.main&&!g.global)for(auto& t:g.members)if(!owners.insert(t).second)return false;
+ for(auto& g:file.document.groups){if(g.scope!=file.source)return false;auto collect=[&](const Rules& r){for(auto* set:{&r.hidden,&r.shown})for(auto& t:*set)if(!t.mesh)file.materials.insert(t.value);};for(auto& t:g.members)if(!t.mesh)file.materials.insert(t.value);collect(g.working);for(auto& p:g.presets)collect(p.rules);}
+ std::set<Target> owners;for(auto& g:file.document.groups)if(!g.main&&!g.global&&!g.MeshScoped())for(auto& t:g.members)if(!owners.insert(t).second)return false;
  for(auto& r:file.document.transforms)if(r.scope!=file.source)return false;for(auto& h:file.document.hotkeys)if(h.scope!=file.source)return false;for(auto& [scope,mode]:file.document.transformModes)if(scope!=file.source)return false;
  for(auto& [target,view]:file.document.meshDisplay)if(Equip(target.model)!=file.source)return false;
+ for(auto& [model,preset]:legacyMotion)if(Equip(model)!=file.source)return false;
+ if(!legacyMotion.empty()&&!BuildStockMotionGroup(file.document,file.source,MotionGroupKind::SheatheDraw,legacyMotion))return false;
  for(auto& [model,stamp]:file.stamps)if(Equip(model)!=file.source)return false;
  for(auto& mesh:file.meshes){if(Equip(mesh.model)!=file.source)return false;file.materials.insert(mesh.material);if(InactiveModel(mesh.model))file.document.inactiveMeshes.push_back(mesh);}
  if(allowCatalogFallback&&file.meshes.empty()){file.catalogFallback=true;for(auto& m:Get().models)if(m.equip==file.source)AddModel(file,m);}
@@ -59,9 +78,9 @@ std::set<uint32_t> CurrentMaterials(const std::string& scope){std::set<uint32_t>
 bool AtomicText(const std::filesystem::path& file,const std::string& data,bool replace=true){std::error_code ec;std::filesystem::create_directories(file.parent_path(),ec);if(ec)return false;auto temp=file;temp+=L".tmp";std::ofstream out(temp,std::ios::binary|std::ios::trunc);out.write(data.data(),(std::streamsize)data.size());out.flush();if(!out)return false;out.close();return MoveFileExW(temp.c_str(),file.c_str(),(replace?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH)!=FALSE;}
 bool ReadText(const std::filesystem::path& path,std::string& text){std::error_code ec;if(!std::filesystem::exists(path,ec))return !ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>16*1024*1024)return false;std::ifstream in(path,std::ios::binary);if(!in)return false;text.assign((std::istreambuf_iterator<char>(in)),{});return !in.bad();}
 std::filesystem::path BackupFolder(const std::string& key){return Get().directory/L"Backups"/PathUtf8(key);}
-bool Backup(const std::string& key,const std::string& text,const char* reason){
+bool Backup(const std::string& key,const std::string& text,const char* reason,bool deduplicate=true){
  if(text.empty())return true;auto folder=BackupFolder(key);std::error_code ec;std::filesystem::create_directories(folder,ec);if(ec)return false;
- auto stamp=Fingerprint(text);for(std::filesystem::directory_iterator it(folder,ec),end;it!=end&&!ec;it.increment(ec)){if(!it->is_regular_file(ec)||it->path().extension()!=L".wdp")continue;std::string old;if(!ReadText(it->path(),old))return false;if(old==text)return true;}if(ec)return false;
+ auto stamp=Fingerprint(text);if(deduplicate)for(std::filesystem::directory_iterator it(folder,ec),end;it!=end&&!ec;it.increment(ec)){if(!it->is_regular_file(ec)||it->path().extension()!=L".wdp")continue;std::string old;if(!ReadText(it->path(),old))return false;if(old==text)return true;}if(ec)return false;
  SYSTEMTIME time{};GetSystemTime(&time);char prefix[64];sprintf_s(prefix,"%04u%02u%02u-%02u%02u%02u%03uZ-",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond,time.wMilliseconds);
  return AtomicText(folder/PathUtf8(std::string(prefix)+reason+"-"+stamp+".wdp"),text);
 }
@@ -97,7 +116,8 @@ static std::string ProfileText(const std::string& scope,bool freshIdentity=false
  const auto height=GetEquipmentHeight(scope);
  const bool hasHeight=height!=EquipmentHeight{};
  const bool inactive=std::any_of(referenced.begin(),referenced.end(),[](auto& t){return InactiveModel(t.model);});
- std::ostringstream text;text<<"WorldDiffProfile "<<(hasHeight?140:inactive?128:122)<<"\nSOURCE "<<std::quoted(scope)<<'\n';
+ const auto motionVersion=MotionProfileVersion(part);
+ std::ostringstream text;text<<"WorldDiffProfile "<<(motionVersion?motionVersion:hasHeight?140:inactive?128:122)<<"\nSOURCE "<<std::quoted(scope)<<'\n';
  if(hasHeight)text<<"HEIGHT "<<height.enabled<<' '<<height.tenthsCm<<'\n';
  std::set<std::pair<std::string,uint32_t>> signatures;
  File metadata;if(!freshIdentity)ReadFile(Folder()/PathUtf8(scope+".wdp"),metadata);if(metadata.source!=scope)metadata={};
@@ -137,12 +157,12 @@ std::vector<std::string> ListExportTemplates(){
  return names;
 }
 // Supplying existingFile requests create-only export and returns the conflicting filename.
-static bool WriteProfile(const std::string& scope,const std::string& requested,std::string* existingFile,bool freshIdentity){
+static bool WriteProfile(const std::string& scope,const std::string& requested,std::string* existingFile,bool freshIdentity,const char* requiredBackup=nullptr){
  if(existingFile){existingFile->clear();if(requested.empty())return false;}
  auto& s=Get();if(!s.storageReady||!EquipmentId(scope)||(!requested.empty()&&!s.migrating&&!CanEditScope(scope)))return false;std::string name=requested;if(name.empty())name=scope+".wdp";else if(PathUtf8(name).extension().empty())name+=".wdp";
  if(!SafeFile(name)){s.notice="预设文件名无效，请不要使用路径分隔符或 Windows 保留字符";return false;}
  std::string content=ProfileText(scope,freshIdentity);if(content.empty())return false;auto fingerprint=Fingerprint(content);
- if(requested.empty()&&s.profileSnapshots[scope]==fingerprint)return true;
+ if(requested.empty()&&!requiredBackup&&s.profileSnapshots[scope]==fingerprint)return true;
  auto path=(requested.empty()?Folder():Templates())/PathUtf8(name);
  auto reportCollision=[&]{
   if(!existingFile)return false;
@@ -157,8 +177,8 @@ static bool WriteProfile(const std::string& scope,const std::string& requested,s
  std::string before;if(!ReadText(path,before)){s.notice="预设文件读取失败，已停止保存："+name;return false;}
  if(requested.empty()&&!s.migrating&&before.empty()&&s.loadedFingerprints.count(scope)){s.notice="装备预设已被外部删除，请导出预设保留编辑，或重新读取当前装备文件";return false;}
  if(requested.empty()&&!s.migrating&&!before.empty()&&(!s.loadedFingerprints.count(scope)||s.loadedFingerprints[scope]!=Fingerprint(before))){s.notice="装备预设已被外部修改，请重新载入后再编辑："+name;return false;}
- auto key=requested.empty()?scope:"Template-"+Utf8(path.stem().wstring());bool backup=!existingFile&&!before.empty()&&content!=before&&(!requested.empty()||!s.backedUpScopes.count(scope)||s.mismatchedScopes.count(scope));
- if(backup&&!Backup(key,before,requested.empty()?"edit":"export")){s.notice="备份失败，未替换预设文件";return false;}
+ auto key=requested.empty()?scope:"Template-"+Utf8(path.stem().wstring());bool backup=!existingFile&&!before.empty()&&content!=before&&(requiredBackup||!requested.empty()||!s.backedUpScopes.count(scope)||s.mismatchedScopes.count(scope));
+ if(backup&&!Backup(key,before,requiredBackup?requiredBackup:requested.empty()?"edit":"export",!requiredBackup)){s.notice="备份失败，未替换预设文件";return false;}
  if((existingFile||content!=before)&&!AtomicText(path,content,!existingFile)){
   if(reportCollision())return false;
   s.notice="预设文件保存失败："+name;return false;}
@@ -189,11 +209,26 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  if(!activeMatch){s.notice="模板与当前实际穿着的部位没有匹配，未导入";return false;}
  VariantMapping plan(file,CurrentModels(scope,true));
  PendingTargets pending(file,scope);
+ const auto worn=CurrentModels(scope,true);
  size_t skipped=0,mapped=0;std::vector<Group> groups;uint64_t next=s.data.nextId;std::map<uint64_t,uint64_t> groupIds;std::map<std::pair<uint64_t,uint64_t>,uint64_t> allPresets;
  for(const auto& original:file.document.groups){Group g=original;g.id=next++;g.scope=scope;g.members.clear();g.presets.clear();std::map<uint64_t,uint64_t> presetIds;
+  if(g.MeshScoped()){
+   // Generated mesh groups use exact model identity, never a material-based guess.
+   if(file.source!=scope){skipped++;continue;}
+   std::erase_if(g.meshStamps,[&](const auto& entry){
+    auto model=std::find_if(worn.begin(),worn.end(),[&](const auto* item){return item->relativePath==entry.first;});
+    return model!=worn.end()&&ModelStamp(**model)!=entry.second;
+   });
+   if(g.meshStamps.empty()){skipped++;continue;}
+  }
   auto mapSet=[&](const std::set<Target>& from){
    std::set<Target> to;
    for(auto& target:from){
+    if(g.MeshScoped()){
+     if(g.meshStamps.contains(target.model)){to.insert(target);mapped++;}
+     else skipped++;
+     continue;
+    }
     if(auto dest=plan.resolve(target)){to.insert(*dest);mapped++;}
     else{to.insert(pending.park(target));skipped++;}
    }
@@ -214,9 +249,9 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  }
  bool needsMapping=!file.document.meshDisplay.empty();for(auto& g:file.document.groups){if(!g.members.empty()||!g.working.hidden.empty()||!g.working.shown.empty())needsMapping=true;for(auto& p:g.presets)if(!p.rules.hidden.empty()||!p.rules.shown.empty())needsMapping=true;}
  if(groups.empty()||(needsMapping&&!mapped&&!plan.sameFamily())){s.notice="未能将预设绑定到当前装备，当前设置保持不变";return false;}
- std::set<Target> owners;for(auto& g:groups)if(!g.main&&!g.global)for(auto& t:g.members)if(!owners.insert(t).second){s.notice="预设含有重复的普通分组归属，已取消载入";return false;}
+ std::set<Target> owners;for(auto& g:groups)if(!g.main&&!g.global&&!g.MeshScoped())for(auto& t:g.members)if(!owners.insert(t).second){s.notice="预设含有重复的普通分组归属，已取消载入";return false;}
  std::vector<TransformRule> transforms;
- for(auto& original:file.document.transforms){TransformRule r=original;r.id=next++;r.scope=scope;r.targets.clear();for(auto& t:original.targets){auto g=groupIds.find(t.group);auto p=allPresets.find({t.group,t.preset});if(g!=groupIds.end()&&(!t.preset||p!=allPresets.end()))r.targets.push_back({g->second,t.preset?p->second:0});else skipped++;}if(original.targets.empty()||!r.targets.empty())transforms.push_back(std::move(r));}
+ for(auto& original:file.document.transforms){TransformRule r=original;r.id=next++;r.scope=scope;r.targets.clear();for(auto& t:original.targets){auto g=groupIds.find(t.group);auto p=allPresets.find({t.group,t.preset});if(g!=groupIds.end()&&(!t.preset||p!=allPresets.end()))r.targets.push_back({g->second,t.preset?p->second:0,t.stockBase});else skipped++;}if(original.targets.empty()||!r.targets.empty())transforms.push_back(std::move(r));}
  std::vector<PresetHotkey> hotkeys;
  for(auto& old:file.document.hotkeys){auto h=old;h.id=next++;h.scope=scope;h.targets.clear();for(auto& target:old.targets){auto g=groupIds.find(target.group);auto p=allPresets.find({target.group,target.preset});if(g!=groupIds.end()&&(!target.preset||p!=allPresets.end()))h.targets.push_back({g->second,target.preset?p->second:0});else{h.enabled=false;skipped++;}}hotkeys.push_back(std::move(h));}
  if(!s.blockedScopes.count(scope)&&HasConfiguration(scope)){auto working=ProfileText(scope);if((!s.profileSnapshots.count(scope)||s.profileSnapshots[scope]!=Fingerprint(working))&&!Backup(scope,working,"draft")){s.notice="当前编辑备份失败，已取消导入";return false;}}
@@ -255,6 +290,7 @@ void TickProfiles(){
  }
 }
 #include "Storage.inl"
+#include "StockMotion.inl"
 uint64_t StableModelStamp(const Model& model){return ModelStamp(model);}
 bool ReadPeerProfile(const std::string& scope,const std::vector<const Model*>& models,Document& document,std::string& revision){
  // Canonical files only: no template search, import, backup, migration or save.

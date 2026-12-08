@@ -116,7 +116,11 @@ LiveRow* FindRow(uintptr_t ctx,uintptr_t q){
 bool PolicyOwnerMatches(const ModelPolicy& p,uintptr_t localEntity){
  __try{
   const auto base=(uintptr_t)GetModuleHandleW(nullptr);auto manager=*(uintptr_t*)(base+0x50139A0);auto local=manager?*(uintptr_t*)(manager+0x50):0;
-  if(p.preview){if(local)return false;}else if(local!=localEntity||!local)return false;
+  if(p.preview){
+   if(local)return false;
+   const auto previews=*(uintptr_t*)(base+0x500ECA0);
+   if(!previews||*(uintptr_t*)previews!=base+0x33FE5B0||*(uintptr_t*)(previews+0x58)!=p.actor)return false;
+  }else if(local!=localEntity||!local)return false;
   if(p.record){
    if(*(uintptr_t*)(base+0x500ECA0)!=p.container||*(uintptr_t*)p.container!=base+0x33FE5B0||*(uintptr_t*)p.record!=base+0x33FE588||*(uintptr_t*)(p.record+0x18)!=p.actor||*(uintptr_t*)(p.record+8)!=p.token||*(uintptr_t*)p.actor!=base+0x34A6D18)return false;
   }else if(!p.local)return false;
@@ -133,8 +137,9 @@ bool FilterVisibility(uintptr_t ctx,uintptr_t q,[[maybe_unused]] uintptr_t drawC
  const bool active=policies->enabled&&shared->enabled&&(DWORD)(now-(DWORD)shared->heartbeat)<5000&&PolicyMatches(*policy,id.resource,id.index,id.material,id.count)&&id.index<policy->groups.size()&&policy->groups[id.index]==id.group&&PathMatches(id.resource,policy->path.c_str());
  const bool hidden=active&&policy->hidden[id.index]!=0;
  const bool handled=controllerHandled&&visualControllerLoaded.load(std::memory_order_relaxed);
- bool resolved=active?ResolveVisibility(visible,hidden,handled,policies->worldDiffPriority):visible;
- if(active && policy->local && !policy->preview) {
+ const bool stockMotion=active&&policy->HasStockMotion(id.index);
+ bool resolved=active?ResolveVisibility(visible,hidden,handled,policies->worldDiffPriority,stockMotion):visible;
+ if(active && !stockMotion && policy->local && !policy->preview) {
   const bool shown=ResolveVisibility(visible,false,handled,policies->worldDiffPriority);
 #ifdef WORLDDIFF_HANDOFF_TRIAL
   if(scene_handoff::Requested()) {

@@ -25,7 +25,8 @@ struct ModelPolicy {
  std::string path;
  std::vector<uint16_t> materials;
  std::vector<uint16_t> groups;
- std::vector<uint8_t> hidden;
+ std::vector<uint8_t> hidden,stockMotion;
+ bool HasStockMotion(uint32_t index)const{return index<stockMotion.size()&&stockMotion[index]!=0;}
  uint64_t geometrySignature=0;
  std::shared_ptr<MeshObservation[]> observations;
  std::vector<dissolve::Transition> transitions;
@@ -62,8 +63,9 @@ inline bool PolicyMatches(const ModelPolicy& p,uintptr_t resource,uint32_t index
 inline bool PolicyHides(const ModelPolicy& p,uintptr_t resource,uint32_t index,uint32_t material,uint32_t count){
  return PolicyMatches(p,resource,index,material,count)&&p.hidden[index]!=0;
 }
-inline bool ResolveVisibility(bool original,bool hidden,bool controllerHandled,bool worldDiffPriority){
- if(controllerHandled)return worldDiffPriority?!hidden:original;
+inline bool ResolveVisibility(bool original,bool hidden,bool controllerHandled,bool worldDiffPriority,bool stockMotion=false){
+ if(controllerHandled&&!worldDiffPriority)return original;
+ if(controllerHandled||stockMotion)return !hidden;
  return original&&!hidden;
 }
 }

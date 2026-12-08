@@ -40,7 +40,7 @@ struct VariantMapping {
    sourceMaterials[{b.model,b.material,false}].push_back(row);oldHashes.insert(b.material);
   }
   std::set<Target> targets;
-  for(auto& g:file.document.groups){
+  for(auto& g:file.document.groups)if(!g.MeshScoped()){
    targets.insert(g.members.begin(),g.members.end());
    auto collect=[&](const Rules& r){targets.insert(r.hidden.begin(),r.hidden.end());targets.insert(r.shown.begin(),r.shown.end());};
    collect(g.working);for(auto& preset:g.presets)collect(preset.rules);
@@ -106,7 +106,7 @@ struct VariantMapping {
    }
   }
   std::map<Target,std::map<uint64_t,std::set<Target>>> owners;
-  for(auto& g:file.document.groups)if(!g.main&&!g.global)
+  for(auto& g:file.document.groups)if(!g.main&&!g.global&&!g.MeshScoped())
    for(auto& member:g.members)if(auto dest=resolve(member))owners[*dest][g.id].insert(member);
   for(auto& [dest,groups]:owners)if(groups.size()>1)
    for(auto& [id,members]:groups)conflictingMembers.insert(members.begin(),members.end());

@@ -4,6 +4,7 @@
 #include "DissolveStyle.h"
 #include "ModelCatalog.h"
 #include "Transform.h"
+#include "StockMotion.h"
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -20,7 +21,7 @@ struct Rules {std::set<Target> hidden,shown;};
 struct MeshDisplay {
  uint64_t signature=0;uint32_t material=0;int order=-1;std::string note;
 };
-struct Preset {uint64_t id=0;std::string name;Rules rules;};
+struct Preset {uint64_t id=0;std::string name;Rules rules;bool stockMotionBase=false;};
 struct PresetHotkey {
  uint64_t id=0;std::string name,scope;bool enabled=true;int key=0,modifiers=0;
  std::vector<TransformTarget> targets;
@@ -29,6 +30,9 @@ struct Group {
  uint64_t id=0;std::string name,scope;bool main=false,global=false;
  std::set<Target> members;Rules working;std::vector<Preset> presets;
  uint64_t selected=0,defaultPreset=0;
+ MotionGroupKind motionKind=MotionGroupKind::None;
+ std::map<std::string,uint64_t> meshStamps;
+ bool MeshScoped() const{return motionKind!=MotionGroupKind::None;}
 };
 struct MeshBinding {
  std::string model;
@@ -64,6 +68,7 @@ struct OutfitSnapshot {
  std::array<std::string,5> paths{}; // helm, body, arm, waist, legs
  bool ready=false;
  bool savePreview=false; // Current save-selection avatar; never serialized.
+ int previewWeapon=-1;
 };
 using MemoryReader=bool(*)(uintptr_t,void*,size_t);
 struct PlayerInstance {
@@ -101,6 +106,8 @@ struct State {
  std::map<std::string,std::string> profileStatus;
  std::map<std::string,uintptr_t> modelResources;
  TransformRuntime transform;
+ std::set<std::string> declinedStockMotion;
+ bool stockMotionChoicesReady=true;
  uint64_t transformEpoch=0;size_t peerCount=0,matchedPeers=0;
  PresetHotkey hotkeyDraft; // Empty scope means the scheme list is open.
  bool captureHotkey=false;std::array<bool,256> previousKeys{};bool keysPrimed=false,keysAllowed=false;
@@ -123,6 +130,7 @@ bool RuleHidden(const Rules&,const std::string& model,uint32_t mesh,uint32_t mat
 bool Hidden(const std::string& model,uint32_t mesh,uint32_t material);
 bool GlobalHidden(const std::string& model,uint32_t mesh,uint32_t material);
 void SetVisible(Group&,const Target&,bool visible);
+unsigned MotionProfileVersion(const Document&);
 const MeshDisplay* MeshView(const Model&,uint32_t index);
 std::vector<const Mesh*> OrderedMeshes(const Model&,bool manual=true);
 bool MoveMeshBefore(const Model&,uint32_t source,uint32_t before);

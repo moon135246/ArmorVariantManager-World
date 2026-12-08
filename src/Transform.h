@@ -6,7 +6,7 @@
 #include <vector>
 #include <array>
 namespace worlddiff::app {
-enum class ConditionKind : int { WeaponState, LongSword, DualBlades, InsectGlaive, Enhanced, Health, WeaponType, ActionLmt, BowCharge, HammerCharge, ChargeBlade, SwitchAxe, Count };
+enum class ConditionKind : int { WeaponState, LongSword, DualBlades, InsectGlaive, Enhanced, Health, WeaponType, ActionLmt, BowCharge, HammerCharge, ChargeBlade, SwitchAxe, OtherWeapons, Count };
 inline constexpr int kTransformCategories=9;
 struct Condition {
  ConditionKind kind=ConditionKind::WeaponState;
@@ -14,7 +14,7 @@ struct Condition {
  float healthMin=0,healthMax=50;
  bool lowerOpen=false,latch=false;
 };
-struct TransformTarget {uint64_t group=0,preset=0;};
+struct TransformTarget {uint64_t group=0,preset=0;bool stockBase=false;};
 struct TransformRule {
  uint64_t id=0;std::string name,scope;bool enabled=true;int priority=1;
  Condition condition;std::vector<TransformTarget> targets;
@@ -26,16 +26,25 @@ struct PlayerSnapshot {
  int extracts=-1;std::array<float,3> extractTimers{{-1,-1,-1}};
  int bowCharge=-1,hammerCharge=-1,chargeBladeMode=-1,switchAxeMode=-1;
  int chargeBladeBuffs=-1,switchAxePowered=-1,switchAxeAmped=-1;
+ bool savePreview=false;
 };
+inline bool UsesWeaponState(const PlayerSnapshot& player,int weapon){
+ return player.weapon==weapon||(player.savePreview&&player.weapon<0);
+}
 struct TransformMode {
  bool enabled=false,parallel=false;int selected=0;
  std::array<bool,kTransformCategories> categories{{true}};
  std::array<int,kTransformCategories> priorities{{1,2,3,4,5,6,7,8,9}};
 };
 struct TransformSlot {std::string name;Condition condition;};
+struct TransformWinner {
+ uint64_t rule=0,preset=0;
+ bool operator==(const TransformWinner&) const = default;
+};
 struct TransformRuntime {
  PlayerSnapshot player;
- std::map<uint64_t,uint64_t> activePresets;
+ std::map<uint64_t,TransformWinner> activePresets;
+ std::map<uint64_t,uint64_t> activeStockBases;
  std::set<uint64_t> activeRules,latched;
  std::map<uint64_t,uint64_t> signatures;
  uintptr_t previousEntity=0;int previousMap=-1,previousWeapon=-1;
@@ -49,6 +58,7 @@ bool ValidCondition(const Condition&);
 bool Matches(const Condition&,const PlayerSnapshot&);
 bool ValidateTransform(const TransformRule&,const Document&,std::string* reason=nullptr);
 int TransformCategory(ConditionKind);
+TransformSlot OtherWeaponsSlot();
 const char* TransformCategoryName(int);
 std::vector<TransformSlot> TransformSlots(int);
 bool SameCondition(const Condition&,const Condition&);
@@ -64,9 +74,12 @@ uint64_t AddHealthNode(const std::string& scope);
 bool DeleteHealthNode(uint64_t id,const std::string& scope);
 void UpgradeTransformDocument(Document&,unsigned version);
 PlayerSnapshot ReadPlayerSnapshot();
+PlayerSnapshot SavePreviewPlayerSnapshot(uintptr_t entity,int weapon);
 void EvaluateTransforms(const Document&,TransformRuntime&,const PlayerSnapshot&);
 void UpdateTransforms();
 void ResetTransforms();
 const Rules& EffectiveRules(const Group&);
+const Rules& EffectiveRules(const Group&,const TransformRuntime&);
+bool StockBaseHidden(const Group&,const TransformRuntime&,const std::string& path,uint32_t mesh,uint32_t material,uint16_t groupId);
 uint64_t ActivePreset(const Group&);
 }

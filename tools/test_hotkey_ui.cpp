@@ -43,6 +43,175 @@ int main(int argc,char** argv){try{
  auto settle=[&]{for(int i=0;i<3;i++)draw();};auto click=[&](const char* label){auto it=keyui::items.find(label);if(it==keyui::items.end())throw std::runtime_error(std::string("missing widget: ")+label);auto point=it->second.GetCenter();io.AddMousePosEvent(point.x,point.y);io.AddMouseButtonEvent(0,true);draw();io.AddMouseButtonEvent(0,false);draw();draw();};
  auto modalActive=[&]{for(auto* window:ImGui::GetCurrentContext()->Windows)if(window->Active&&std::strstr(window->Name,"功能互斥提示"))return true;return false;};
  settle();check(keyui::items.count("预设快捷键")&&keyui::items.count("设置")&&keyui::items.count("关于"),"five tabs use the requested ordering and abbreviated names");check(keyui::items.at("预设快捷键").Min.x>keyui::items.at("变身与条件").Min.x&&keyui::items.at("设置").Min.x>keyui::items.at("预设快捷键").Min.x,"shortcut tab sits between transformation and settings at standard width");
+ {
+  const auto baseline=s.data;
+  const auto directory=s.directory;
+  s.directory=directory/L"stock-motion-ui";
+  const auto configPath=s.configPath;
+  s.configPath=s.directory/L"Settings.cfg";
+  s.gameRoot=s.directory;
+  s.trackingPlayer=true;
+  s.outfit.ready=true;
+  s.outfit.entity=500;
+  s.outfit.savePreview=true;
+  s.outfit.paths[1]=model.relativePath;
+  s.outfit.resources[1]=501;
+  s.models[0].materials={{"mod",1}};
+  s.models[0].meshes.resize(2);
+  s.models[0].meshes[0].groupId=30;
+  s.models[0].meshes[1].index=1;
+  const auto asset=s.gameRoot/L"nativePC"/PathUtf8(model.relativePath+".mod3");
+  std::filesystem::create_directories(asset.parent_path());
+  std::ofstream(asset).put('m');
+  {
+   auto ordinary=Find(main)->presets;
+   Find(main)->presets.clear();
+   settle();
+   check(keyui::items.count("生成并启用")&&keyui::items.count("不生成")&&!keyui::items.count("覆盖并启用"),
+       "first detection on the save selection screen offers generation without an equipment profile");
+   click("不生成");settle();
+   check(!keyui::items.count("生成并启用")&&keyui::items.count("检查变身预设"),
+       "declining at save selection closes the automatic popup and leaves its manual entry");
+   Find(main)->presets=std::move(ordinary);
+   s.models[0].meshes[0].vertexCount++;
+  }
+  settle();
+  check(keyui::items.count("追加并启用")&&keyui::items.count("覆盖并启用")&&keyui::items.count("不生成"),
+      "first save-preview detection with an existing regular preset offers append, overwrite, and decline");
+  auto captureMotion=[&](const char* name){
+   if(argc<2)return;
+   auto* window=ImGui::FindWindowByName("变身预设检测");
+   auto folder=std::string(argv[1])+"/motion-"+name;
+   SetEnvironmentVariableA("WORLDDIFF_QA_PREVIEW",folder.c_str());SaveCurrentFrame();SetEnvironmentVariableA("WORLDDIFF_QA_PREVIEW",nullptr);
+   std::ofstream bounds(PathUtf8(folder)/L"dialog.json");
+   bounds<<"["<<window->Pos.x<<','<<window->Pos.y<<','<<window->Size.x<<','<<window->Size.y<<"]\n";
+  };
+  auto* prompt=ImGui::FindWindowByName("变身预设检测");
+  check(prompt&&prompt->Active&&
+      std::find(keyui::text.begin(),keyui::text.end(),"当前外观可能使用了变身插件，")!=keyui::text.end()&&
+      std::find(keyui::text.begin(),keyui::text.end(),"是否生成变身预设／条件？")!=keyui::text.end(),
+      "the popup has the new title and specified body lines");
+  const auto titleBar=prompt->TitleBarRect();
+  const auto titleColor=ui::paper::PaletteFor(s.data.theme).onTitle;
+  check(std::any_of(prompt->DrawList->VtxBuffer.begin(),prompt->DrawList->VtxBuffer.end(),[&](const auto& vertex){
+   return titleBar.Contains(vertex.pos)&&vertex.col==titleColor;
+  }),"the popup draws the title in the theme's contrasting title color");
+  auto checkMotionActions=[&]{
+   const auto first=keyui::items.at("追加并启用");
+   const auto overwrite=keyui::items.at("覆盖并启用");
+   const auto decline=keyui::items.at("不生成");
+   auto* window=ImGui::FindWindowByName("变身预设检测");
+   const auto viewport=ImGui::GetMainViewport();
+   const ImRect work(viewport->WorkPos,{viewport->WorkPos.x+viewport->WorkSize.x,viewport->WorkPos.y+viewport->WorkSize.y});
+   check(work.Contains(window->Rect()),"motion dialog stays on-screen when the display shrinks");
+   for(auto button:{first,overwrite,decline})
+    check(window->Rect().Contains(button)&&work.Contains(button),"motion dialog buttons fit the window and display");
+   check(first.Min.y==overwrite.Min.y&&decline.Min.y>=overwrite.Min.y&&
+       (decline.Min.y>overwrite.Min.y||decline.Min.x-overwrite.Max.x>12*s.data.scale),
+       "decline stays visually separated from the two generation choices");
+  };
+  const auto standard=active;
+  const auto originalTheme=s.data.theme;
+  for(auto theme:{UiTheme::ClassicWhite,UiTheme::ClassicBlack,UiTheme::Glass,UiTheme::Basic}){
+   s.data.theme=theme;active=cases[0];settle();
+   checkMotionActions();
+   captureMotion(theme==UiTheme::ClassicWhite?"white":theme==UiTheme::ClassicBlack?"black":theme==UiTheme::Glass?"glass":"basic");
+  }
+  s.data.theme=originalTheme;active={375,585,1,355,545};settle();
+  checkMotionActions();
+  captureMotion("compact");
+  active=standard;settle();
+  click("不生成");settle();
+  check(!keyui::items.count("追加并启用")&&keyui::items.count("检查变身预设"),"decline suppresses the prompt and keeps the manual entry");
+  s.declinedStockMotion.clear();
+  check(ReadStockMotionChoices(),"read saved stock motion preference");
+  settle();
+  check(!keyui::items.count("追加并启用"),"reloaded preference keeps the prompt closed");
+  {
+   auto normal=Find(main)->presets;
+   Find(main)->presets.clear();
+   click("检查变身预设");settle();
+   check(keyui::items.count("生成并启用")&&keyui::items.count("不生成")&&!keyui::items.count("覆盖并启用"),
+       "without an existing preset the simpler dialog keeps generation and decline");
+   captureMotion("generate");
+   click("取消");settle();
+   Find(main)->presets=std::move(normal);
+  }
+
+  TransformRule conflict;
+  conflict.id=s.data.nextId++;
+  conflict.name="已有条件";
+  conflict.scope=model.equip;
+  conflict.targets={{main,p.id}};
+  s.data.transforms.push_back(conflict);
+  click("检查变身预设");settle();
+  captureMotion("manual");
+  click("追加并启用");settle();
+  captureMotion("conflict");
+  click("确认追加");
+  check(std::none_of(s.data.groups.begin(),s.data.groups.end(),[](const auto& g){return g.MeshScoped();})&&keyui::items.count("返回"),"conflicting append cannot be confirmed");
+  click("返回");settle();
+  click("覆盖并启用");settle();
+  captureMotion("overwrite");
+  check(std::none_of(s.data.groups.begin(),s.data.groups.end(),[](const auto& g){return g.MeshScoped();})&&keyui::items.count("确认覆盖"),"overwrite waits for whole-profile confirmation");
+  click("返回");settle();click("取消");settle();
+  s.data.transforms.clear();
+  s.data.hotkeysEnabled=true;s.data.transformsEnabled=false;
+  click("检查变身预设");settle();
+  click("追加并启用");settle();
+  click("确认追加");settle();
+  auto* generated=Find(ui::groupId);
+  check(generated&&generated->MeshScoped()&&generated->presets.size()==2&&
+      Find(main)->presets.size()==3&&!s.data.hotkeysEnabled&&s.data.transformsEnabled&&s.data.transformModes.at(model.equip).enabled,
+      "confirmed append selects its group and enables both the transform master and equipment switch");
+  s.data.hotkeysEnabled=true;s.data.transformsEnabled=false;
+  check(LoadSettings()&&!s.data.hotkeysEnabled&&s.data.transformsEnabled,"generating persists the switch away from shortcut mode");
+  check(s.data.transforms.size()==2&&s.data.transforms[0].targets[0].group==generated->id&&
+      s.data.transforms[1].targets[0].group==generated->id,
+      "the normal condition controls show both generated preset targets");
+  check(keyui::items.count("重新生成变身预设")&&!keyui::items.count("追加并启用"),
+      "generated appearance loads quietly with its regeneration entry in save selection");
+  click("重新生成变身预设");settle();
+  check(keyui::items.count("追加并启用")&&keyui::items.count("覆盖并启用"),"save selection can reopen the generation dialog");
+  click("覆盖并启用");settle();
+  check(keyui::items.count("确认覆盖"),"save selection reaches the usual overwrite confirmation");
+  s.outfit.entity++;
+  settle();
+  check(!keyui::items.count("确认覆盖")&&keyui::items.count("重新生成变身预设"),
+      "switching the selected character dismisses the previous confirmation");
+  check(std::find(keyui::text.begin(),keyui::text.end(),"收拔刀变身 · 预设")!=keyui::text.end()||
+      (Find(ui::groupId)&&Find(ui::groupId)->name=="收拔刀变身"),"generated group is available in the ordinary preset pane");
+  click("重新生成变身预设");settle();click("覆盖并启用");settle();click("确认覆盖");settle();
+  auto& overwritten=Main(model.equip);
+  check(ui::groupId==overwritten.id&&overwritten.presets.size()==1&&overwritten.presets.front().name=="基础预设"&&
+      overwritten.selected==overwritten.presets.front().id&&overwritten.defaultPreset==overwritten.selected,
+      "without an existing main preset the generation UI opens the newly selected and defaulted base");
+  page=0;
+  const Target neutral{model.relativePath,1,true},animated{model.relativePath,0,true};
+  for(bool byMesh:{true,false}){
+   ui::meshMode=byMesh;settle();
+   click("全隐藏");
+   check(overwritten.working.hidden.contains(neutral)&&!overwritten.working.hidden.contains(animated)&&
+       !overwritten.working.hidden.contains({model.relativePath,1,false}),"Main Hide All only changes the unclaimed mesh in both views");
+   click("全显示");
+   check(!overwritten.working.hidden.contains(neutral),"Main Show All restores the unclaimed mesh in both views");
+  }
+  ui::meshMode=true;
+  page=2;
+  s.directory=directory;
+  s.configPath=configPath;
+  s.gameRoot.clear();
+  s.trackingPlayer=false;
+  s.outfit={};
+  s.models={model};
+  s.loadedScopes.clear();
+  s.loadedFingerprints.clear();
+  s.profileSnapshots.clear();
+  s.profileStatus.clear();
+  s.declinedStockMotion.clear();
+  s.data=baseline;
+ }
+ settle();
  click("启用预设快捷键");check(modalActive()&&!s.data.hotkeysEnabled&&s.data.transformsEnabled,"conflicting enable opens a real modal and leaves both switches unchanged");click("知道了");check(!modalActive(),"acknowledging conflict closes the modal");
  page=1;settle();click("启用变身功能");check(!s.data.transformsEnabled,"real transform master can be explicitly disabled");page=2;settle();click("启用预设快捷键");check(s.data.hotkeysEnabled&&!s.data.transformsEnabled,"real shortcut master can then be enabled");
  page=1;settle();click("启用变身功能");check(modalActive()&&s.data.hotkeysEnabled&&!s.data.transformsEnabled,"reverse enable also opens conflict modal and preserves the active mode");click("知道了");page=2;settle();

@@ -48,9 +48,15 @@ void GlassButtonFace(ImDrawList* d,ImVec2 lo,ImVec2 hi,bool primary,bool hovered
  paper::GlassSurface(d,lo,hi,radius,top,bottom,primary?paper::rgb(0x2e6bc7):paper::glass.edge);
  d->AddLine({lo.x+radius,lo.y+S(1.5f)},{hi.x-radius,lo.y+S(1.5f)},ImGui::GetColorU32(IM_COL32(255,255,255,135)));
 }
-enum class ButtonTone { Normal, Primary, Selected, Delete };
+enum class ButtonTone { Normal, Primary, Selected, Delete, Quiet };
 bool PanelButton(const char* label,ImVec2 size,ButtonTone tone=ButtonTone::Normal){
- if(!paper::active)return ImGui::Button(label,size);
+ const bool quiet=tone==ButtonTone::Quiet;
+ if(!paper::active){
+  if(quiet)ImGui::PushStyleColor(ImGuiCol_Button,ImU32(0));
+  const bool hit=ImGui::Button(label,size);
+  if(quiet)ImGui::PopStyleColor();
+  return hit;
+ }
  ImGui::PushFont(PaperBold(),ImGui::GetFontSize());
  for(auto col:{ImGuiCol_Button,ImGuiCol_ButtonHovered,ImGuiCol_ButtonActive,ImGuiCol_Text})
   ImGui::PushStyleColor(col,ImU32(0));
@@ -63,10 +69,12 @@ bool PanelButton(const char* label,ImVec2 size,ButtonTone tone=ButtonTone::Norma
  ImU32 fill=selected?paper::colors->signal:primary?paper::colors->primary:paper::colors->button;
  if(ImGui::IsItemHovered())fill=selected?paper::colors->signalHover:primary?paper::colors->primaryHover:paper::colors->hover;
  if(ImGui::IsItemActive())fill=selected?paper::colors->signalHeld:primary?paper::colors->primaryHeld:paper::colors->held;
- if(paper::IsGlass())GlassButtonFace(draw,lo,hi,primary||selected,ImGui::IsItemHovered(),ImGui::IsItemActive(),S(10));
- else paper::CutRect(draw,lo,hi,fill,S(6));
+ if(!quiet||ImGui::IsItemHovered()||ImGui::IsItemActive()){
+  if(paper::IsGlass())GlassButtonFace(draw,lo,hi,primary||selected,ImGui::IsItemHovered(),ImGui::IsItemActive(),S(10));
+  else paper::CutRect(draw,lo,hi,fill,S(6));
+ }
  auto end=ImGui::FindRenderedTextEnd(label);auto text=ImGui::CalcTextSize(label,end);
- ImU32 fg=selected?paper::colors->onSignal:primary?paper::colors->onPrimary:tone==ButtonTone::Delete?paper::colors->danger:paper::colors->text;
+ ImU32 fg=selected?paper::colors->onSignal:primary?paper::colors->onPrimary:tone==ButtonTone::Delete?paper::colors->danger:quiet?paper::colors->muted:paper::colors->text;
  draw->PushClipRect(lo,hi,true);
  draw->AddText({lo.x+std::max(0.f,(hi.x-lo.x-text.x)*.5f),lo.y+(hi.y-lo.y-text.y)*.5f},ImGui::GetColorU32(fg),label,end);
  draw->PopClipRect();
@@ -188,11 +196,11 @@ bool PanelModal(const char* label,bool* open,ImGuiWindowFlags flags){
  if(paper::active)ImGui::PopStyleColor();
  return shown;
 }
-bool PresetFileModal(const char* title,const char* caption,float width){
+bool PresetFileModal(const char* title,const char* caption,float width,ImVec2 padding=ImVec2(18,12)){
  constexpr auto flags=ImGuiWindowFlags_AlwaysAutoResize;
  if(!paper::active)return PanelModal(title,nullptr,flags);
  ImGui::SetNextWindowSize({std::min(S(width),ImGui::GetIO().DisplaySize.x-S(24)),0});
- ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{S(18),S(12)});
+ ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{S(padding.x),S(padding.y)});
  ImGui::PushStyleColor(ImGuiCol_PopupBg,paper::colors->dialog);
  ImGui::PushStyleColor(ImGuiCol_Text,ImU32(0));
  bool open=ImGui::BeginPopupModal(title,nullptr,flags);
@@ -204,9 +212,11 @@ bool PresetFileModal(const char* title,const char* caption,float width){
   if(paper::IsGlass())GlassWindowTint(true,paper::glass.dialog);
   else d->AddRectFilled({bar.Min.x+S(10),y-S(8)},{bar.Min.x+S(15),y+S(8)},paper::colors->signal);
   d->AddText(PaperBold(),S(20),{bar.Min.x+S(paper::IsGlass()?18.f:25.f),y-S(10)},paper::colors->onTitle,title);
-  float captionSize=S(13),cw=PaperBold()->CalcTextSizeA(captionSize,FLT_MAX,0,caption).x;
-  if(!paper::IsGlass()&&bar.GetWidth()>S(40)+ImGui::CalcTextSize(title).x+cw)
-   d->AddText(PaperBold(),captionSize,{bar.Max.x-S(12)-cw,y-captionSize*.5f},paper::colors->caption,caption);
+  if(caption&&!paper::IsGlass()){
+   const float captionSize=S(13),cw=PaperBold()->CalcTextSizeA(captionSize,FLT_MAX,0,caption).x;
+   if(bar.GetWidth()>S(40)+ImGui::CalcTextSize(title).x+cw)
+    d->AddText(PaperBold(),captionSize,{bar.Max.x-S(12)-cw,y-captionSize*.5f},paper::colors->caption,caption);
+  }
   d->PopClipRect();
  }
  return open;

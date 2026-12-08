@@ -11,6 +11,18 @@ template<class T> bool Read(uintptr_t address,T& value){
  if(address<0x10000||address>0x00007FFFFFFEFFFFull)return false;
  SIZE_T got=0;return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),&value,sizeof(value),&got)&&got==sizeof(value);
 }
+
+int InspectWeaponType(uintptr_t entity,MemoryReader read){
+ auto pointer=[&](uintptr_t address){
+  uintptr_t value=0;
+  return read(address,&value,sizeof(value))&&value>=0x10000&&value<0x00007FFFFFFEFFFFull?value:uintptr_t{0};
+ };
+ auto weapon=pointer(entity+0xC0);
+ if(weapon)weapon=pointer(weapon+0x8);
+ if(weapon)weapon=pointer(weapon+0x78);
+ int type=-1;
+ return weapon&&read(weapon+0x2E8,&type,sizeof(type))&&type>=0&&type<=13?type:-1;
+}
 }
 OutfitSnapshot InspectPlayerOutfit(uintptr_t entity,MemoryReader read){
  OutfitSnapshot out;out.entity=entity;if(!entity||!read)return out;
@@ -47,6 +59,7 @@ OutfitSnapshot InspectSceneOutfit(uintptr_t base,MemoryReader read){
  if(!window)return {};
  auto players=pointer(base+0x500ECA0);if(!players||pointer(players)!=base+0x33FE5B0)return {};
  auto avatar=pointer(players+0x58);auto out=InspectPlayerOutfit(avatar,read);if(!out.ready)return {};
+ out.previewWeapon=InspectWeaponType(avatar,read);
  uint32_t finalFlags=0,finalCount=0,finalCapacity=0;auto finalManager=pointer(base+0x50139A0);
  if(finalManager!=manager||(manager&&pointer(manager+0x50))||pointer(base+0x51C4640)!=gui||pointer(gui+0x278)!=table||!read(gui+0x268,&finalCount,4)||!read(gui+0x26C,&finalCapacity,4)||finalCount!=count||finalCapacity!=capacity||pointer(table+windowIndex*8)!=window||pointer(window)!=base+0x3487740||!read(window+0x14,&finalFlags,sizeof(finalFlags))||!(finalFlags&0x10)||pointer(base+0x500ECA0)!=players||pointer(players+0x58)!=avatar)return {};
  out.savePreview=true;return out;
@@ -117,8 +130,7 @@ PlayerSnapshot InspectPlayerSnapshot(uintptr_t base,uintptr_t entity,MemoryReade
  // MHWI-VisualControllerExtended 1.4.0 reference; no additional hooks or writes.
  auto map=Pointer(base+0x500CDA0);if(map)map=Pointer(map+0x80);if(map)map=Pointer(map+0xEEC0);
  uint16_t mapId=0;if(map&&read(map+0x118,mapId))p.map=mapId;
- auto weapon=Pointer(p.entity+0xC0);if(weapon)weapon=Pointer(weapon+0x8);if(weapon)weapon=Pointer(weapon+0x78);
- if(weapon)p.weapon=Integer(weapon+0x2E8,0,13);
+ p.weapon=InspectWeaponType(entity,reader);
  auto state=Pointer(p.entity+0x76B0);
  if(state){if(p.weapon==3)p.spirit=Integer(state+0x2370,0,3);if(p.weapon==2){p.demon=Flag(state+0x2368);p.archdemon=Flag(state+0x2369);}}
  if(state&&p.weapon==10){bool valid=read(state+0x2368,p.extractTimers[0])&&read(state+0x236C,p.extractTimers[1])&&read(state+0x2370,p.extractTimers[2]);if(valid)p.extracts=ExtractMask(p.extractTimers);}

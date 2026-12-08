@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cfloat>
+#include <initializer_list>
 #include <set>
 #include <optional>
 namespace worlddiff::overlay {
@@ -161,7 +162,9 @@ void GroupsPane(float width,float height){
  if(!creating){
   ImGui::TextUnformatted("分组操作");float cell=(ImGui::GetContentRegionAvail().x-S(8))*.5f;
   if(ActionButton("新建分组",Icon::Plus,cell)){creating=true;editingMembers=0;globalGroup=false;staged.clear();groupName[0]=0;}
-  ImGui::SameLine(0,S(8));ImGui::BeginDisabled(!g||g->main);if(ActionButton("编辑成员",Icon::Members,cell)){creating=true;editingMembers=g->id;globalGroup=g->global;staged=g->members;strcpy_s(groupName,g->name.c_str());}
+  ImGui::SameLine(0,S(8));ImGui::BeginDisabled(!g||g->main||g->MeshScoped());if(ActionButton("编辑成员",Icon::Members,cell)){creating=true;editingMembers=g->id;globalGroup=g->global;staged=g->members;strcpy_s(groupName,g->name.c_str());}ImGui::EndDisabled();
+  if(g&&g->MeshScoped())Tip("此分组的网格由对应外观识别，可通过重新生成更新。");
+  ImGui::BeginDisabled(!g||g->main);
   if(ActionButton("重命名",Icon::Edit,cell)){renameGroup=g->id;strcpy_s(rename,g->name.c_str());ImGui::OpenPopup("重命名分组");}
   ImGui::SameLine(0,S(8));if(ActionButton("删除分组",Icon::Trash,cell)){confirmGroup=g->id;ImGui::OpenPopup("删除分组？");}ImGui::EndDisabled();
  }else{
@@ -175,7 +178,7 @@ void GroupsPane(float width,float height){
    if(ok){groupId=id;creating=false;staged.clear();}else s.notice="创建失败：检查重名、选择范围或普通组归属";
   }ImGui::EndDisabled();ImGui::SameLine();if(Button("取消")){creating=false;editingMembers=0;staged.clear();}
  }
- if(PanelModal("删除分组？",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ImGui::TextUnformatted("分组内的预设将一起删除，材质控制权归还主列表。");if(Button("删除")){DeleteGroup(confirmGroup);groupId=Main(outfit).id;ImGui::CloseCurrentPopup();}ImGui::SameLine();if(Button("取消##删除组"))ImGui::CloseCurrentPopup();ImGui::EndPopup();}
+ if(PanelModal("删除分组？",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){auto* removing=Find(confirmGroup);ImGui::TextUnformatted(removing&&removing->MeshScoped()?"分组内的预设和相关变身绑定将一起删除，网格控制权归还原材质分组。":"分组内的预设将一起删除，材质控制权归还主列表。");if(Button("删除")){DeleteGroup(confirmGroup);groupId=Main(outfit).id;ImGui::CloseCurrentPopup();}ImGui::SameLine();if(Button("取消##删除组"))ImGui::CloseCurrentPopup();ImGui::EndPopup();}
  if(PanelModal("重命名分组",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){TextField("名称","分组名称",rename,sizeof(rename));if(Button("保存")){if(RenameGroup(renameGroup,rename))ImGui::CloseCurrentPopup();else s.notice="分组名称为空或重复";}ImGui::SameLine();if(Button("取消##改组名"))ImGui::CloseCurrentPopup();ImGui::EndPopup();}
  EndActions();
  ImGui::EndChild();
@@ -187,7 +190,9 @@ void PresetsPane(float width,float height){
  PaperContours(g?g->presets.size():0);
  if(g){std::vector<uint64_t> keys;for(auto& p:g->presets)keys.push_back(p.id);ReorderList order("presets/"+std::to_string(g->id),keys,S(42),S(6));
   for(auto key:keys){auto it=std::find_if(g->presets.begin(),g->presets.end(),[&](auto& p){return p.id==key;});if(it==g->presets.end())continue;auto& p=*it;bool ghost=order.BeginRow(key);ImGui::PushID((int)p.id);auto label=p.name+(!paper::active&&g->defaultPreset==p.id?"  [默认]":"");
-   auto active=ActivePreset(*g);if(active==p.id)label+="  [变身]";if(ListRow(label.c_str(),(active?active:g->selected)==p.id,ghost,paper::active&&g->defaultPreset==p.id?"默认":nullptr)&&!order.Dragging())ApplyPreset(*g,p.id);
+   const auto active=ActivePreset(*g);
+   if(active==p.id)label+="  [变身]";
+   if(ListRow(label.c_str(),(active?active:g->selected)==p.id,ghost,paper::active&&g->defaultPreset==p.id?"默认":nullptr)&&!order.Dragging())ApplyPreset(*g,p.id);
    order.Source(label);ImGui::PopID();order.EndRow();
   }if(auto move=order.End())MovePresetBefore(*g,move->source,move->before);
  }
@@ -278,10 +283,17 @@ void HeightFooter(bool narrow) {
  ImGui::PopID();
 }
 void TargetsPanel(){
- auto& state=Get();auto* current=Find(groupId);if(current&&ActivePreset(*current)&&!creating){ImGui::TextColored(accent,"变身正在控制当前组；基础预设与默认项保持原样");if(Button("暂停变身并编辑")){state.data.transformsEnabled=false;ResetTransforms();Changed("变身已暂停，可以编辑基础显隐");}}
  auto& s=Get();auto* g=Find(groupId);if(!g){ImGui::TextDisabled("等待装备加载…");return;}
+ const bool readOnly=!creating&&ActivePreset(*g);
+ if(readOnly){
+  ImGui::TextColored(accent,"变身正在控制当前组；基础预设与默认项保持原样");
+  if(Button("暂停变身并编辑")){s.data.transformsEnabled=false;ResetTransforms();Changed("变身已暂停，可以编辑基础显隐");}
+ }
+ const bool meshGroup=g->MeshScoped()&&!creating;
  if(creating)ImGui::TextColored(accent,"分组选择模式：勾选要交给该组管理的材质");
- else{ImGui::BeginDisabled(creating);if(ImGui::RadioButton("按子网格",meshMode))meshMode=true;ImGui::SameLine();if(ImGui::RadioButton("按材质",!meshMode))meshMode=false;ImGui::EndDisabled();}
+ else if(meshGroup)ImGui::TextColored(accent,"此分组只控制对应的变身网格");
+ else{if(ImGui::RadioButton("按子网格",meshMode))meshMode=true;ImGui::SameLine();if(ImGui::RadioButton("按材质",!meshMode))meshMode=false;}
+ const bool byMesh=(meshGroup||meshMode)&&!creating;
  if(paper::IsGlass())ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(34),ImGui::GetStyle().FramePadding.y});
  ImGui::SetNextItemWidth(-1);TextField("##搜索材质","搜索材质、网格备注或模型名称",search,sizeof(search));
  if(paper::IsGlass()){
@@ -298,7 +310,12 @@ void TargetsPanel(){
  // At minimum window height, let the page scroll instead of collapsing all parts.
  ImGui::BeginChild("材质滚动区",ImVec2(0,std::max(S(120),ImGui::GetContentRegionAvail().y-footer)));
  std::string filter=Lower(search);DWORD now=GetTickCount();bool any=false;
- for(int slot=0;slot<6;slot++)for(auto& model:s.models){if(model.equip!=outfit||!IsCurrentModel(model.relativePath)||PartIndex(model.part)!=slot||(part!=-1&&part!=slot))continue;auto path=Normalize(model.relativePath);bool active=s.trackingPlayer||s.lastSeen.count(path)&&(DWORD)(now-s.lastSeen[path])<1800;std::string head=std::string(PartName(slot))+"  ·  "+model.display+(active?"  [已加载]":"  [待加载]");ImGui::PushID(path.c_str());
+ for(int slot=0;slot<6;slot++)for(auto& model:s.models){if(model.equip!=outfit||!IsCurrentModel(model.relativePath)||PartIndex(model.part)!=slot||(part!=-1&&part!=slot))continue;auto path=Normalize(model.relativePath);
+  if(meshGroup){
+   auto stamp=g->meshStamps.find(path);
+   if(stamp==g->meshStamps.end()||stamp->second!=StableModelStamp(model))continue;
+  }
+  bool active=s.trackingPlayer||s.lastSeen.count(path)&&(DWORD)(now-s.lastSeen[path])<1800;std::string head=std::string(PartName(slot))+"  ·  "+model.display+(active?"  [已加载]":"  [待加载]");ImGui::PushID(path.c_str());
   bool expanded;
   if(paper::active){
    auto title=std::string(PartName(slot))+"  |  "+model.display+"###model";
@@ -308,18 +325,37 @@ void TargetsPanel(){
     PaperBadge(ImGui::GetWindowDrawList(),{hi.x-S(8),(hi.y+lo.y)*.5f},S(20),active?"已加载":"待加载",paper::colors->onSelection);
   }else expanded=PanelHeader(head.c_str(),ImGuiTreeNodeFlags_DefaultOpen);
   if(expanded){
-   std::map<uint32_t,std::vector<const Mesh*>> targets;for(auto& m:model.meshes){if(m.materialId>=model.materials.size())continue;targets[meshMode&&!creating?m.index:model.materials[m.materialId].hash].push_back(&m);}
-   struct Item {Target target;const Material* mat;std::vector<const Mesh*> meshes;bool allowed,member;Group* owner;std::string label;};std::vector<Item> items;
-   for(auto& [key,meshes]:targets){auto* mat=&model.materials[meshes[0]->materialId];auto* view=meshMode&&!creating?MeshView(model,key):nullptr;std::string label=view&&!view->note.empty()?view->note+"  ·  "+mat->name:mat->name;if(!filter.empty()&&Lower(label+model.display).find(filter)==std::string::npos)continue;auto* owner=Owner(path,mat->hash);bool allowed=creating?(globalGroup||!owner||owner->id==editingMembers):InGroup(*g,path,mat->hash);Target t{path,key,meshMode&&!creating};items.push_back({t,mat,meshes,allowed,staged.count(t)!=0,owner,label});}
-   if(meshMode&&!creating){std::map<uint32_t,size_t> ranks;size_t rank=0;for(auto* mesh:OrderedMeshes(model))ranks[mesh->index]=rank++;std::stable_sort(items.begin(),items.end(),[&](const Item& a,const Item& b){return ranks.at(a.target.value)<ranks.at(b.target.value);});}
+   std::map<uint32_t,std::vector<const Mesh*>> targets;for(auto& m:model.meshes){if(m.materialId>=model.materials.size())continue;if(meshGroup&&!g->members.contains({path,m.index,true}))continue;targets[byMesh?m.index:model.materials[m.materialId].hash].push_back(&m);}
+   struct Item {Target target;const Material* mat;std::vector<const Mesh*> meshes;bool allowed;const Group* owner;std::string label;};
+   std::vector<Item> items;
+   const auto stockGroups=(creating?!globalGroup:!g->global&&!meshGroup)?StockMotionGroups(s.data,model):std::vector<const Group*>{};
+   for(auto& [key,meshes]:targets){
+    auto* mat=&model.materials[meshes[0]->materialId];
+    auto* view=byMesh?MeshView(model,key):nullptr;
+    std::string label=view&&!view->note.empty()?view->note+"  ·  "+mat->name:mat->name;
+    if(!filter.empty()&&Lower(label+model.display).find(filter)==std::string::npos)continue;
+    const Group* stockOwner=nullptr;
+    if(!stockGroups.empty()){
+     auto unclaimedEnd=std::stable_partition(meshes.begin(),meshes.end(),[&](auto* mesh){
+      return StockMotionOwner(stockGroups,{path,mesh->index,true})==nullptr;
+     });
+     if(unclaimedEnd==meshes.begin())stockOwner=StockMotionOwner(stockGroups,{path,meshes.front()->index,true});
+     else meshes.erase(unclaimedEnd,meshes.end());
+    }
+    auto* owner=Owner(path,mat->hash);
+    const bool allowed=!stockOwner&&(creating?(globalGroup||!owner||owner->id==editingMembers):
+        (meshGroup||InGroup(*g,path,mat->hash)));
+    items.push_back({{path,key,byMesh},mat,std::move(meshes),allowed,stockOwner?stockOwner:owner,std::move(label)});
+   }
+   if(byMesh){std::map<uint32_t,size_t> ranks;size_t rank=0;for(auto* mesh:OrderedMeshes(model))ranks[mesh->index]=rank++;std::stable_sort(items.begin(),items.end(),[&](const Item& a,const Item& b){return ranks.at(a.target.value)<ranks.at(b.target.value);});}
    else std::stable_sort(items.begin(),items.end(),[](const Item& a,const Item& b){return MaterialListOrder(*a.mat,a.meshes.front()->materialId)<MaterialListOrder(*b.mat,b.meshes.front()->materialId);});
-   ImGui::BeginDisabled(!creating&&ActivePreset(*g));if(Button(creating?"全选":"全显示")){for(auto& item:items)if(item.allowed){if(creating)staged.insert(item.target);else SetVisible(*g,item.target,true);}}
+   ImGui::BeginDisabled(readOnly);if(Button(creating?"全选":"全显示")){for(auto& item:items)if(item.allowed){if(creating)staged.insert(item.target);else SetVisible(*g,item.target,true);}}
    ImGui::SameLine();if(Button(creating?"清空选择":"全隐藏")){for(auto& item:items)if(item.allowed){if(creating)staged.erase(item.target);else SetVisible(*g,item.target,false);}}
    ImGui::EndDisabled();ImGui::SameLine();ImGui::TextDisabled("%zu 项",items.size());
-   if(meshMode&&!creating){if(ImGui::GetContentRegionAvail().x>S(420))ImGui::SameLine();if(Button("恢复材质顺序"))ResetMeshOrder(model);}
-   std::optional<ReorderList> order;if(meshMode&&!creating){std::vector<uint64_t> keys;for(auto& item:items)keys.push_back(item.target.value);order.emplace("meshes/"+path+"/"+std::to_string(model.signature),std::move(keys),ImGui::GetFrameHeight(),ImGui::GetStyle().ItemSpacing.y);}
-   for(auto& item:items){if(order)order->BeginRow(item.target.value);ImGui::PushID((int)item.target.value);bool shown=true;size_t hidden=0;bool locked=false;for(auto* mesh:item.meshes){if(RuleHidden(EffectiveRules(*g),path,mesh->index,item.mat->hash))hidden++;if(!g->global&&GlobalHidden(path,mesh->index,item.mat->hash))locked=true;}shown=hidden==0;if(creating)shown=staged.count(item.target)!=0;if(locked&&!creating)shown=false;
-    ImGui::BeginDisabled(!item.allowed||(!creating&&(locked||ActivePreset(*g))));if(PanelCheckbox("##可见",&shown)){if(creating){if(shown)staged.insert(item.target);else staged.erase(item.target);}else SetVisible(*g,item.target,shown);}ImGui::EndDisabled();
+   if(byMesh){if(ImGui::GetContentRegionAvail().x>S(420))ImGui::SameLine();if(Button("恢复材质顺序"))ResetMeshOrder(model);}
+   std::optional<ReorderList> order;if(byMesh){std::vector<uint64_t> keys;for(auto& item:items)keys.push_back(item.target.value);order.emplace("meshes/"+path+"/"+std::to_string(model.signature),std::move(keys),ImGui::GetFrameHeight(),ImGui::GetStyle().ItemSpacing.y);}
+   for(auto& item:items){if(order)order->BeginRow(item.target.value);ImGui::PushID((int)item.target.value);bool shown=true;size_t hidden=0;bool locked=false;for(auto* mesh:item.meshes){if(RuleHidden(EffectiveRules(*g),path,mesh->index,item.mat->hash)||(item.allowed&&s.data.enabled&&s.data.transformsEnabled&&!s.data.hotkeysEnabled&&StockBaseHidden(*g,s.transform,path,mesh->index,item.mat->hash,mesh->groupId)))hidden++;if(!g->global&&GlobalHidden(path,mesh->index,item.mat->hash))locked=true;}shown=hidden==0;if(creating)shown=staged.count(item.target)!=0;if(locked&&!creating)shown=false;
+    ImGui::BeginDisabled(!item.allowed||readOnly||(!creating&&locked));if(PanelCheckbox("##可见",&shown)){if(creating){if(shown)staged.insert(item.target);else staged.erase(item.target);}else SetVisible(*g,item.target,shown);}ImGui::EndDisabled();
     float trailingWidth=0;
     if(locked&&!creating)trailingWidth=ImGui::CalcTextSize("全局隐藏").x+ImGui::GetStyle().ItemSpacing.x;
     else if(!item.allowed&&item.owner){auto tag="["+item.owner->name+"]";trailingWidth=ImGui::CalcTextSize(tag.c_str()).x+ImGui::GetStyle().ItemSpacing.x;}
@@ -341,12 +377,13 @@ void TargetsPanel(){
  }
  if(!any)ImGui::TextColored(muted,"尚无匹配材质。\n请进入场景、选择装备，或清空搜索。");
  ImGui::TextColored(muted,creating?"勾选 = 加入分组；普通组不能重复占用成员":"勾选 = 显示；取消 = 隐藏；恢复时保留游戏自身显隐");
- if(meshMode&&!creating)ImGui::TextColored(muted,"拖动网格名称调整顺序；右键编辑备注");MeshNotePopup();
+ if(byMesh)ImGui::TextColored(muted,"拖动网格名称调整顺序；右键编辑备注");MeshNotePopup();
  ImGui::EndChild();
  HeightFooter(narrow);
 }
 #include "HotkeyPanel.inl"
 #include "TransformPanel.inl"
+#include "StockMotionPanel.inl"
 notes::Cache updateNotes;
 bool updateTabVisible=false;
 std::string updateNotice;
@@ -547,6 +584,8 @@ void DrawPanel(){
   if(Button("手动查找",0,ButtonTone::Primary)){profileFiles=FindProfiles(outfit);selectedProfileFile.clear();requestFind=true;}ImGui::SameLine();if(Button("自动查找")){if(AutoFindProfile(outfit)){groupId=Main(outfit).id;creating=false;staged.clear();}}
   ImGui::SameLine();ImGui::BeginDisabled(!CanEditScope(outfit));if(Button("导出预设")){profileName[0]=0;exportSelection.clear();exportConflict.clear();exportError.clear();requestExport=true;}ImGui::EndDisabled();ImGui::SameLine();if(PanelCheckbox("换装自动识别",&s.data.autoFind))Changed();
   if(headerTable){ImGui::TableNextColumn();DragHint();ImGui::EndTable();}if(requestFind)ImGui::OpenPopup("手动查找预设文件");if(requestExport)ImGui::OpenPopup("导出预设文件");
+  const auto stockMotion=PlanStockMotion(outfit);
+  DrawStockMotion(scopes,stockMotion);
   auto bound=s.data.bindings.find(outfit);
   const std::string profileStatus=s.profileStatus.count(outfit)?s.profileStatus[outfit]:(bound==s.data.bindings.end()?"当前装备尚无预设，可查找模板或直接编辑":bound->second);
   const std::string_view loadedPrefix="已载入装备预设：";

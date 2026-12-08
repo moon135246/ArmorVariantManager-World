@@ -2,20 +2,21 @@
 #include <cmath>
 #include <algorithm>
 namespace worlddiff::app {
-int TransformCategory(ConditionKind kind){switch(kind){case ConditionKind::WeaponState:return 0;case ConditionKind::LongSword:return 1;case ConditionKind::DualBlades:return 2;case ConditionKind::InsectGlaive:return 3;case ConditionKind::Health:return 4;case ConditionKind::BowCharge:return 5;case ConditionKind::HammerCharge:return 6;case ConditionKind::ChargeBlade:return 7;case ConditionKind::SwitchAxe:return 8;default:return -1;}}
+int TransformCategory(ConditionKind kind){switch(kind){case ConditionKind::WeaponState:return 0;case ConditionKind::LongSword:case ConditionKind::OtherWeapons:return 1;case ConditionKind::DualBlades:return 2;case ConditionKind::InsectGlaive:return 3;case ConditionKind::Health:return 4;case ConditionKind::BowCharge:return 5;case ConditionKind::HammerCharge:return 6;case ConditionKind::ChargeBlade:return 7;case ConditionKind::SwitchAxe:return 8;default:return -1;}}
 const char* TransformCategoryName(int category){const char* names[]={"收刀与拔刀","太刀气刃等级","双刀状态","操虫棍灯数","猎人血量","弓蓄力等级","大锤蓄力等级","盾斧形态","斩斧形态"};return category>=0&&category<kTransformCategories?names[category]:"";}
+TransformSlot OtherWeaponsSlot(){return {ConditionName(ConditionKind::OtherWeapons),{ConditionKind::OtherWeapons}};}
 int ExtractMask(const std::array<float,3>& timers){int mask=0;for(int i=0;i<3;i++){if(!std::isfinite(timers[i])||timers[i]<-3600||timers[i]>3600)return -1;if(timers[i]>0)mask|=1<<i;}return mask;}
 int ExtractCount(int mask){if(mask<0||mask>7)return -1;return (mask&1)+((mask>>1)&1)+((mask>>2)&1);}
 int TimerState(float seconds){return !std::isfinite(seconds)||seconds<-3600||seconds>3600?-1:seconds>0?1:0;}
 const char* BowChargeName(int level){const char* names[]={"未蓄力","一蓄","二蓄","三蓄"};return level>=1&&level<=4?names[level-1]:"读取中";}
 int ChargeBladeState(const PlayerSnapshot& p){
- if(p.weapon!=9||p.chargeBladeMode<0||p.chargeBladeMode>1||p.chargeBladeBuffs<0||p.chargeBladeBuffs>7)return -1;
+ if(!UsesWeaponState(p,9)||p.chargeBladeMode<0||p.chargeBladeMode>1||p.chargeBladeBuffs<0||p.chargeBladeBuffs>7)return -1;
  if(p.chargeBladeBuffs==7)return 6;
  if(p.chargeBladeMode==1)return (p.chargeBladeBuffs&4)?5:1;
  int sword=p.chargeBladeBuffs&3;return sword==3?4:sword==1?2:sword==2?3:0;
 }
 int SwitchAxeState(const PlayerSnapshot& p){
- if(p.weapon!=8)return -1;
+ if(!UsesWeaponState(p,8))return -1;
  if(p.switchAxeMode==0&&p.switchAxePowered>=0&&p.switchAxePowered<=1)return p.switchAxePowered?2:0;
  if(p.switchAxeMode==1&&p.switchAxeAmped>=0&&p.switchAxeAmped<=1)return p.switchAxeAmped?3:1;
  return -1;
@@ -45,7 +46,8 @@ TransformMode& EnsureTransformMode(Document& d,const std::string& scope){
  for(auto& rule:d.transforms)if(rule.scope==scope&&rule.enabled&&!rule.targets.empty()){
   int category=TransformCategory(rule.condition.kind);if(category>=0){if(!mode.categories[category]){mode.categories[category]=true;if(!count)mode.selected=category;count++;}mode.enabled=true;}
  }
- mode.parallel=count>1;if(!count)mode.categories[0]=true;
+ mode.parallel=count>1;
+ if(!count)mode.categories[0]=true;
  return mode;
 }
 void InferTransformModes(Document& d){for(auto& g:d.groups)EnsureTransformMode(d,g.scope);}

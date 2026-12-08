@@ -1,6 +1,7 @@
 #include "../src/Multiplayer.h"
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <functional>
 #include <thread>
 #include <cstring>
@@ -145,6 +146,520 @@ int main(){try{
  check(!ReadPeerProfile("pl108_0000",{other.get()},loaded,revision),"missing peer preset does not create one");
  std::filesystem::create_directories(temporary/L"Templates");std::filesystem::rename(temporary/L"Presets"/PathUtf8(other->equip+".wdp"),temporary/L"Templates"/L"search.wdp");check(!ReadPeerProfile(other->equip,{other.get()},loaded,revision),"templates are never auto-imported for peers");
  check(!ReadPeerProfile("../escape",{other.get()},loaded,revision),"peer scope cannot escape canonical folder");
+ // Stock motion generation works through the canonical WDP and backup paths.
+ {
+  auto& state=Get();
+  state.directory=temporary/L"stock-motion";
+  state.configPath=state.directory/L"Settings.cfg";
+  state.gameRoot=state.directory/L"game";
+  state.trackingPlayer=true;
+  state.data=Document{};
+  state.loadedScopes.clear();
+  state.profileSnapshots.clear();
+  state.loadedFingerprints.clear();
+  state.backedUpScopes.clear();
+  state.declinedStockMotion.clear();
+  state.stockMotionChoicesReady=true;
+  InitializeProfiles();
+  auto stock=std::make_shared<Model>(*TestModel("pl108_0000"));
+  stock->meshes[0].groupId=30;
+  stock->meshes[1].groupId=31;
+  auto neutral=stock->meshes[1];neutral.index=2;neutral.groupId=36;stock->meshes.push_back(neutral);
+  auto hunter=Frame(700,7000,true,stock),neighbor=Frame(800,8000,false,stock);
+  const auto& path=stock->relativePath;
+  const auto& scope=stock->equip;
+  state.outfit=hunter.instance.outfit;
+  state.models={*stock};
+  check(LoadEquipmentProfile(scope)&&PlanStockMotion(scope).groups.empty(),"unmodified game models do not prompt from ID alone");
+  auto asset=state.gameRoot/L"nativePC"/PathUtf8(path+".mod3");
+  std::filesystem::create_directories(asset.parent_path());
+  std::ofstream(asset).put('m');
+  state.outfit.savePreview=true;
+  auto plan=PlanStockMotion(scope);
+  check(plan.savePreview&&!plan.hasProfile&&plan.groups.at(MotionGroupKind::SheatheDraw).at(path).meshes.size()==2,
+      "new equipment detects groups 30/31 at save selection before there is a profile");
+  state.outfitChanging=true;
+  check(PlanStockMotion(scope).groups.empty(),"a preview in transition cannot trigger generation");
+  state.outfitChanging=false;
+  state.outfit.entity++;
+  check(PlanStockMotion(scope).appearance==plan.appearance&&!ApplyStockMotion(plan,StockMotionAction::Generate),
+      "switching characters invalidates a pending operation even when the outfit fingerprint is identical");
+  state.outfit.entity--;
+  state.outfit.savePreview=false;
+  check(PlanStockMotion(scope).appearance==plan.appearance&&!ApplyStockMotion(plan,StockMotionAction::Generate),
+      "a confirmation from save selection cannot be submitted after entering gameplay");
+  state.outfit.savePreview=true;
+  check(ApplyStockMotion(plan,StockMotionAction::Decline),"decline saves successfully");
+  const auto canonical=state.directory/L"Presets"/PathUtf8(scope+".wdp");
+  check(!std::filesystem::exists(canonical),"decline does not create an empty equipment profile");
+  state.declinedStockMotion.clear();
+  check(ReadStockMotionChoices()&&PlanStockMotion(scope).declined,"decline survives reload and keeps manual generation available");
+  state.outfit.savePreview=false;
+  check(PlanStockMotion(scope).declined,"decline in save selection also suppresses the same outfit's gameplay prompt");
+  state.outfit.savePreview=true;
+  {
+   auto replacement=*stock;replacement.meshes[0].vertexCount++;
+   state.models={replacement};
+   check(!PlanStockMotion(scope).declined,"different model geometry needs its own choice");
+   state.models={*stock};
+  }
+  check(ApplyStockMotion(PlanStockMotion(scope),StockMotionAction::Generate),"save selection generates a canonical profile");
+  check(PlanStockMotion(scope).generated,"the newly generated profile is immediately recognized in save selection");
+  check(plan.baseModels.empty()&&Main(scope).presets.empty()&&
+      std::all_of(state.data.transforms.begin(),state.data.transforms.end(),[](const auto& rule){return rule.targets.size()==1;}),
+      "an unrecognized Group ID does not create a base or add an empty condition target");
+  state.outfit.savePreview=false;
+  auto generatedGroup=[&]()->Group*{
+   auto at=std::find_if(state.data.groups.begin(),state.data.groups.end(),[&](const auto& item){
+    return item.scope==scope&&item.MeshScoped();
+   });
+   return at==state.data.groups.end()?nullptr:&*at;
+  };
+  check(generatedGroup()&&generatedGroup()->presets.size()==2&&generatedGroup()->members.size()==2&&state.data.transforms.size()==2,
+      "generation creates two ordinary presets and binds them through the existing conditions");
+  check(generatedGroup()->presets[0].name=="收刀"&&generatedGroup()->presets[1].name=="拔刀"&&
+      state.data.transforms[0].targets[0].group==generatedGroup()->id,
+      "sheathed and drawn rows are exposed as regular editable presets");
+  check(generatedGroup()->defaultPreset==generatedGroup()->presets[0].id&&generatedGroup()->selected==generatedGroup()->defaultPreset,
+      "new sheathe/draw group selects and defaults to sheathed");
+  state.data.groups.clear();state.data.transforms.clear();
+  check(LoadEquipmentProfile(scope)&&PlanStockMotion(scope).generated,"generated recognition comes from the saved profile");
+  check(ExportProfile(scope,"stock-template")&&ApplyProfile(scope,"stock-template.wdp")&&PlanStockMotion(scope).generated,
+      "exact-model template export and import retain the generated presets");
+
+  auto& g=Main(scope);
+  g.working.hidden.insert({path,2,true});
+  check(SavePreset(g,"原有搭配"),"create ordinary preset to preserve");
+  check(DeleteGroup(generatedGroup()->id)&&state.data.transforms.empty(),"group deletion cleans the generated transform bindings");
+  const auto hotkey=CreateHotkey(scope,"常用搭配");
+  check(hotkey&&ExportProfile(scope),"persist a conventional profile and its shortcut");
+  state.data.transformsEnabled=false;state.data.hotkeysEnabled=true;
+  check(SaveSettings(),"start in persisted shortcut mode");
+  auto blockedSettings=state.configPath;blockedSettings+=L".tmp";
+  std::filesystem::create_directory(blockedSettings);
+  const auto ordinaryId=Main(scope).presets[0].id;
+  auto& modeBefore=EnsureTransformMode(state.data,scope);
+  modeBefore.enabled=true;
+  modeBefore.selected=4;
+  auto existing=PlanStockMotion(scope);
+  check(existing.hasProfile&&existing.canAppend&&existing.conflicts.empty(),"ordinary preset permits append");
+  check(ApplyStockMotion(existing,StockMotionAction::Append)&&Main(scope).presets.size()==1&&
+      Main(scope).presets[0].id==ordinaryId&&Main(scope).working.hidden.contains({path,2,true}),
+      "append preserves existing groups, base rules and presets");
+  check(state.data.transformsEnabled&&!state.data.hotkeysEnabled&&FindHotkey(hotkey)&&state.dirty,
+      "generation turns on transforms immediately, preserves shortcuts, and queues a failed settings write");
+  std::filesystem::remove(blockedSettings);
+  check(Save(),"queued settings save succeeds after the write blocker clears");
+  state.data.transformsEnabled=false;state.data.hotkeysEnabled=true;
+  check(LoadSettings()&&state.data.transformsEnabled&&!state.data.hotkeysEnabled&&FindHotkey(hotkey),
+      "retry persists automatic activation without losing shortcut definitions");
+  const auto& modeAfter=state.data.transformModes.at(scope);
+  check(modeAfter.enabled&&modeAfter.parallel&&modeAfter.categories[0]&&modeAfter.categories[4]&&
+      !modeAfter.categories[1],"append preserves the existing condition category while adding sheathe/draw");
+  check(!ApplyStockMotion(existing,StockMotionAction::Append),"stale preview cannot be applied twice");
+  check(LoadEquipmentProfile(scope)&&PlanStockMotion(scope).generated,"appended generated records round trip with a conventional preset");
+
+  PlayerPolicyController imported;
+  auto update=[&](int lmt){
+   hunter.player.lmt=lmt;
+   EvaluateTransforms(state.data,state.transform,hunter.player);
+   return imported.Build({hunter,neighbor},hunter.instance.outfit,state.data,state.transform,{scope},0,100,true);
+  };
+  auto visible=[](const ModelPolicy& policy,uint32_t i,bool original=false){
+   return ResolveVisibility(original,policy.hidden[i]!=0,false,true,policy.HasStockMotion(i));
+  };
+  auto sheathed=update(1),drawn=update(32768);
+  const auto& aPolicy=*sheathed->Find(7000);
+  const auto& bPolicy=*drawn->Find(7000);
+  check(visible(aPolicy,0)&&!visible(aPolicy,1,true)&&!visible(bPolicy,0,true)&&visible(bPolicy,1),"30/31 match the sheathed/drawn states even when native visibility differs");
+  check(!aPolicy.HasStockMotion(2)&&!visible(aPolicy,2,true)&&!sheathed->Find(8000)->HasStockMotion(0),"existing hides, other groups, and teammates remain independent");
+  check(bPolicy.transitions.empty(),"generated pair switches without a dissolve overlap");
+  check(!ResolveVisibility(false,false,true,false,true)&&ResolveVisibility(false,false,true,true,true),"existing external controller priority is respected");
+  SetVisible(Main(scope),{path,0,true},false);
+  check(!Main(scope).working.hidden.contains({path,0,true})&&visible(*update(1)->Find(7000),0),
+      "a main-list mesh edit is rejected for a claimed motion mesh");
+  state.data.transformModes.at(scope).enabled=false;
+  auto pausedAtDefault=update(32768);
+  check(visible(*pausedAtDefault->Find(7000),0)&&!visible(*pausedAtDefault->Find(7000),1,true)&&
+      !state.transform.activePresets.contains(generatedGroup()->id),
+      "pausing automatic switching falls back to the selected sheathed preset");
+  auto* generated=generatedGroup();
+  check(ApplyPreset(*generated,generated->presets[1].id)&&visible(*update(1)->Find(7000),1),
+      "clicking the ordinary drawn preset previews it with automatic transforms paused");
+  SetVisible(*generated,{path,2,true},false);
+  check(!generated->working.hidden.contains({path,2,true}),"another mesh sharing its material cannot be edited from the generated group");
+  SetVisible(*generated,{path,1,true},false);
+  check(!visible(*update(1)->Find(7000),1,true)&&SavePreset(*generated,"拔刀",true),"generated regular preset is editable through the existing workflow");
+  Restore(*generated);SetDefault(*generated,0);
+  state.data.transformModes.at(scope).enabled=true;
+  check(!visible(*update(32768)->Find(7000),1,true)&&update(1)->Find(7000)->HasStockMotion(0),
+      "the existing conditions apply edits to the generated preset");
+  Main(scope).working.hidden.erase({path,0,true});
+  state.data.hotkeysEnabled=true;
+  check(!update(1)->Find(7000)->HasStockMotion(0)&&state.transform.activePresets.empty(),"shortcut mode pauses the normal automatic bindings");
+  state.data.hotkeysEnabled=false;
+  check(!update(-1)->Find(7000)->HasStockMotion(0),"unreadable motion follows the underlying render policy");
+  state.outfit.savePreview=true;
+  check(PlanStockMotion(scope).generated,"save selection recognizes an existing generated profile without prompting");
+  state.outfit.savePreview=false;
+
+  auto& group=Main(scope);
+  group.presets[0].rules.hidden.insert({path,0,true});
+  TransformRule rule;
+  rule.id=state.data.nextId++;
+  rule.name="旧变身";
+  rule.scope=scope;
+  rule.targets={{group.id,group.presets[0].id}};
+  state.data.transforms.push_back(rule);
+  check(ExportProfile(scope),"save existing conflict for the backup test");
+  const auto conflicting=PlanStockMotion(scope);
+  const auto serialized=Snapshot();
+  check(conflicting.conflicts.at(path).contains(rule.name)&&!ApplyStockMotion(conflicting,StockMotionAction::Append)&&Snapshot()==serialized,
+      "append lists and refuses existing conflicting conditions");
+  auto afterConflict=update(1);
+  check(!afterConflict->Find(7000)->HasStockMotion(0)&&!afterConflict->Find(7000)->HasStockMotion(1),"a later conflict suspends the whole equipment pair");
+  auto read=[](const std::filesystem::path& file){
+   std::ifstream in(file,std::ios::binary);
+   return std::string((std::istreambuf_iterator<char>(in)),{});
+  };
+  const auto original=read(canonical);
+  const auto backups=state.directory/L"Backups"/PathUtf8(scope);
+  auto held=backups;held+=L".held";
+  std::filesystem::rename(backups,held);
+  std::ofstream(backups).put('x');
+  check(!ApplyStockMotion(conflicting,StockMotionAction::Overwrite)&&read(canonical)==original&&Snapshot()==serialized,
+      "failed whole-profile backup prevents overwrite and restores the draft");
+  std::filesystem::remove(backups);
+  std::filesystem::rename(held,backups);
+  check(ApplyStockMotion(conflicting,StockMotionAction::Overwrite),"explicit overwrite succeeds when the backup can be saved");
+  check(state.data.transforms.size()==2&&Main(scope).presets.empty()&&Main(scope).working.hidden.empty()&&PlanStockMotion(scope).generated,
+      "overwrite replaces the complete equipment profile");
+  bool backedUp=false;
+  for(auto& file:ProfileBackups(scope)){
+   if(file.find("stock-motion-overwrite")==std::string::npos||read(backups/PathUtf8(file))!=original)continue;
+   check(RestoreProfileBackup(scope,file)&&state.data.transforms.size()==3&&
+       std::any_of(state.data.transforms.begin(),state.data.transforms.end(),[&](auto& item){return item.name==rule.name;})&&Main(scope).presets.size()==1&&
+       Main(scope).working.hidden.contains({path,2,true})&&PlanStockMotion(scope).generated,
+       "exact pre-overwrite backup restores ordinary presets, old rules and generated records");
+   backedUp=true;
+   break;
+  }
+  check(backedUp,"backup must contain the latest whole WDP even after earlier autosaves");
+
+  // Build a previous-Beta 141 profile from the exact model metadata.
+  const auto raw=read(canonical);
+  auto header=raw.substr(0,raw.find("DOCUMENT\n"));
+  header.replace(header.find("142"),3,"141");
+  Document formerBeta;
+  formerBeta.groups.push_back(Main(scope));
+  formerBeta.nextId=state.data.nextId;
+  std::ostringstream legacy;
+  legacy<<header<<"MOTION "<<std::quoted(path)<<' '<<StableModelStamp(*stock)<<" 1 2 0 30 1 31\nDOCUMENT\n";
+  WriteDocument(legacy,formerBeta,true);
+  std::ofstream(canonical,std::ios::binary|std::ios::trunc)<<legacy.str();
+  check(LoadEquipmentProfile(scope)&&PlanStockMotion(scope).generated&&generatedGroup()->presets.size()==2&&
+      state.data.transforms.size()==2&&Main(scope).presets.size()==1,
+      "previous Beta 141 profiles migrate into normal presets without losing unrelated settings");
+  check(read(canonical)==legacy.str(),"reading a legacy profile does not rewrite it");
+ }
+ // The two stock families share no mesh targets; both can resolve on the same tick.
+ {
+  auto& state=Get();
+  auto mixed=std::make_shared<Model>(*TestModel("pl109_0000"));
+  mixed->meshes.clear();
+  for(uint16_t id=30;id<=35;id++){
+   Mesh mesh;
+   mesh.index=id-30;
+   mesh.groupId=id;
+   mesh.materialId=0; // The same material spans both generated families.
+   mesh.vertexCount=30;mesh.indexCount=60;
+   mixed->meshes.push_back(mesh);
+  }
+  const auto& scope=mixed->equip;
+  const auto& path=mixed->relativePath;
+  auto hunter=Frame(900,9000,true,mixed);
+  state.outfit=hunter.instance.outfit;
+  state.models={*mixed};
+  check(LoadEquipmentProfile(scope),"mixed outfit starts without a preset");
+  auto addAsset=[&](const auto& model){
+   auto asset=state.gameRoot/L"nativePC"/PathUtf8(model.relativePath+".mod3");
+   std::filesystem::create_directories(asset.parent_path());
+   std::ofstream(asset).put('m');
+  };
+  addAsset(*mixed);
+  const auto allControlled=PlanStockMotion(scope);
+  check(allControlled.groups.size()==2&&allControlled.baseModels.empty(),
+      "an outfit containing only Groups 30 through 35 can be generated with no base candidates");
+  auto unrelated=mixed->meshes.back();
+  unrelated.index=6;unrelated.groupId=36;
+  mixed->meshes.push_back(unrelated);
+  auto helm=TestModel(scope,"helm"),nativeArm=TestModel(scope,"arm");
+  addAsset(*helm);
+  hunter.instance.outfit.paths[0]=helm->relativePath;
+  hunter.instance.outfit.paths[2]=nativeArm->relativePath;
+  hunter.instance.outfit.contexts[0]=9001;
+  hunter.instance.outfit.contexts[2]=9002;
+  hunter.models[0]={helm,30001,40001};
+  hunter.models[2]={nativeArm,30002,40002};
+  state.outfit=hunter.instance.outfit;
+  state.models={*mixed,*helm,*nativeArm};
+  const Target baseMesh{helm->relativePath,0,true},plainMesh{helm->relativePath,1,true};
+
+  const auto plan=PlanStockMotion(scope);
+  check(plan.groups.size()==2&&plan.groups.at(MotionGroupKind::SheatheDraw).at(path).meshes.size()==2&&
+      plan.groups.at(MotionGroupKind::WeaponTier).at(path).meshes.size()==4,
+      "detection splits the two families even on a shared material");
+  check(plan.baseModels.size()==1&&plan.baseModels.at(helm->relativePath).meshes.size()==2,
+      "the neutral-only loose part contributes to the base; native and unknown meshes do not");
+  state.data.autoDefault=false;
+  check(ApplyStockMotion(plan,StockMotionAction::Generate)&&PlanStockMotion(scope).generated,
+      "one generation creates both families for a mixed appearance");
+  state.data.autoDefault=true;
+  check(LoadEquipmentProfile(scope)&&PlanStockMotion(scope).generated,"both families round-trip in one equipment profile");
+  auto& main=Main(scope);
+  check(main.presets.size()==1&&main.presets.front().name=="基础预设"&&main.presets.front().stockMotionBase&&
+      main.presets.front().rules.shown==std::set{baseMesh,plainMesh}&&main.working.shown==main.presets.front().rules.shown&&
+      main.selected==main.presets.front().id&&main.defaultPreset==main.selected,
+      "the initial neutral preset is selected and default after WDP reload even with automatic defaults disabled");
+  const auto baseId=main.presets.front().id;
+  size_t bindings=0;
+  for(auto& rule:state.data.transforms)if(rule.scope==scope){
+   const auto targets=std::count_if(rule.targets.begin(),rule.targets.end(),[&](const auto& target){
+    return target.group==main.id&&target.preset==baseId&&target.stockBase;
+   });
+   check(targets==1,"each generated condition references the same base exactly once");
+   bindings++;
+  }
+  check(bindings==11,"the two pose, eight weapon level, and other-weapon conditions all include the base");
+  check(ApplyStockMotion(PlanStockMotion(scope),StockMotionAction::Append)&&main.presets.size()==1&&
+      main.presets.front().id==baseId,"regeneration keeps one base preset and its ID");
+  auto groupFor=[&](MotionGroupKind kind)->Group&{
+   auto it=std::find_if(state.data.groups.begin(),state.data.groups.end(),[&](const auto& group){
+    return group.scope==scope&&group.motionKind==kind;
+   });
+   if(it==state.data.groups.end())throw std::runtime_error("generated family is missing");
+   return *it;
+  };
+  auto& sheatheGroup=groupFor(MotionGroupKind::SheatheDraw);
+  auto& tierGroup=groupFor(MotionGroupKind::WeaponTier);
+  check(sheatheGroup.presets.size()==2&&tierGroup.presets.size()==4&&sheatheGroup.id!=tierGroup.id,
+      "tier conditions use four regular presets in a separate group");
+  check(sheatheGroup.selected==sheatheGroup.presets[0].id&&sheatheGroup.defaultPreset==sheatheGroup.selected&&
+      tierGroup.selected==tierGroup.presets[0].id&&tierGroup.defaultPreset==tierGroup.selected,
+      "sheathed and zero tier are the selected defaults of their respective groups after reload");
+  const auto& mode=state.data.transformModes.at(scope);
+  check(mode.enabled&&mode.parallel&&mode.categories[0]&&mode.categories[1]&&mode.categories[3],
+      "generation enables the existing sheathe, longsword, and insect glaive categories in parallel");
+  for(int level=0;level<4;level++){
+   auto bound=[&](ConditionKind kind){
+    return std::any_of(state.data.transforms.begin(),state.data.transforms.end(),[&](const auto& rule){
+     return rule.scope==scope&&rule.condition.kind==kind&&rule.condition.state==level&&
+         std::any_of(rule.targets.begin(),rule.targets.end(),[&](const auto& target){
+          return target.group==tierGroup.id&&target.preset==tierGroup.presets[level].id;
+         });
+    });
+   };
+   check(bound(ConditionKind::LongSword)&&bound(ConditionKind::InsectGlaive),
+       "corresponding longsword and insect glaive conditions reference the same regular preset ID");
+  }
+
+  PlayerPolicyController importer;
+  auto update=[&](int weapon,int spirit,int extract,int lmt){
+   hunter.player.weapon=weapon;hunter.player.spirit=spirit;hunter.player.extracts=extract;hunter.player.lmt=lmt;
+   EvaluateTransforms(state.data,state.transform,hunter.player);
+   return importer.Build({hunter},hunter.instance.outfit,state.data,state.transform,{scope},0,100);
+  };
+  auto assertPhase=[&](const ModelPolicy& policy,int pose,int tier,bool hiddenUnclaimed=false){
+   for(uint32_t i=0;i<6;i++){
+    const bool shouldShow=i==static_cast<uint32_t>(pose)||i==static_cast<uint32_t>(2+tier);
+    check(policy.HasStockMotion(i)&&ResolveVisibility(!shouldShow,policy.hidden[i]!=0,false,true,true)==shouldShow,
+        "exactly the requested sheathe/draw and tier meshes win over native visibility");
+   }
+   check(!policy.HasStockMotion(6)&&(policy.hidden[6]!=0)==hiddenUnclaimed,"mesh with unrelated group ID remains independent");
+  };
+  for(int pose=0;pose<2;pose++){
+   const int lmt=pose?32768:1;
+   for(int level=0;level<4;level++)assertPhase(*update(3,level,-1,lmt)->Find(9000),pose,level);
+   for(int extract=0;extract<8;extract++)assertPhase(*update(10,-1,extract,lmt)->Find(9000),pose,ExtractCount(extract));
+   assertPhase(*update(0,-1,-1,lmt)->Find(9000),pose,0);
+  }
+  auto unreadable=update(3,-1,-1,1);
+  check(unreadable->Find(9000)->HasStockMotion(0)&&unreadable->Find(9000)->HasStockMotion(2)&&!unreadable->Find(9000)->hidden[2],
+      "unknown weapon level falls back to the saved tier-zero default without affecting the sheathe group");
+  state.data.transformModes.at(scope).categories[1]=false;
+  auto insectsOnly=update(0,-1,-1,1);
+  check(insectsOnly->Find(9000)->HasStockMotion(2)&&!insectsOnly->Find(9000)->hidden[2],
+      "other-weapon tier zero still applies when only the insect glaive tier category is selected");
+  state.data.transformModes.at(scope).categories[1]=true;
+  check(!update(3,3,-1,32768)->Find(9001)->hidden[0]&&state.transform.activeStockBases.at(main.id)==baseId&&
+      !state.transform.activePresets.contains(main.id),"the base follows both families without replacing the main working rules");
+  SetVisible(main,baseMesh,false);
+  check(update(3,3,-1,32768)->Find(9001)->hidden[0],"the selected base still allows a manual hide of a neutral mesh");
+  Restore(main);SetDefault(main,0);
+  auto& baseRules=main.presets.front().rules;
+  baseRules.shown.erase(baseMesh);
+  baseRules.hidden.insert({helm->relativePath,helm->materials[0].hash,false});
+  check(update(3,0,-1,1)->Find(9001)->hidden[0]&&update(10,-1,7,32768)->Find(9001)->hidden[0],
+      "edits to the shared base apply in both stances and on both weapon families");
+  SetVisible(main,{helm->relativePath,helm->materials[0].hash,false},true);
+  check(!update(3,0,-1,1)->Find(9001)->hidden[0],"a manual show can override an active supplemental hide");
+  main.working.shown.clear();
+  main.presets.push_back({state.data.nextId++,"玩家预设",{}});
+  auto userPreset=main.presets.back().id;
+  check(ApplyPreset(main,userPreset)&&!update(3,3,-1,32768)->Find(9001)->hidden[0],"a manually selected main preset remains authoritative");
+  SetDefault(main,0);
+  Restore(main);
+  const auto headControl=state.data.nextId++;
+  TransformRule custom;
+  custom.id=headControl;custom.name="玩家条件";custom.scope=scope;
+  custom.condition.kind=ConditionKind::Health;custom.condition.healthMax=100;
+  custom.targets.push_back({main.id,userPreset});
+  state.data.transforms.push_back(custom);
+  state.data.transformModes.at(scope).categories[4]=true;
+  check(!update(3,3,-1,32768)->Find(9001)->hidden[0]&&state.transform.activePresets.at(main.id).preset==userPreset,
+      "an explicit main-list transformation keeps priority over the generated base");
+  state.data.transforms.pop_back();
+  check(ApplyStockMotion(PlanStockMotion(scope),StockMotionAction::Append)&&update(3,0,-1,1)->Find(9001)->hidden[0],
+      "regeneration preserves a material-level hide saved in the base");
+  main.presets.front().rules.hidden.clear();
+  main.presets.front().rules.shown.insert(baseMesh);
+  const Target sharedMaterial{path,mixed->materials[0].hash,false},unclaimed{path,6,true};
+  SetVisible(main,sharedMaterial,false);
+  auto manuallyHidden=update(3,3,-1,32768);
+  check(main.working.hidden.contains(unclaimed)&&!main.working.hidden.contains(sharedMaterial)&&manuallyHidden->Find(9000)->hidden[6]&&
+      !manuallyHidden->Find(9000)->hidden[5]&&!manuallyHidden->Find(9000)->hidden[1],
+      "hiding a shared material from main only writes and applies an override for its unclaimed mesh");
+  main.working.hidden.insert(sharedMaterial);
+  auto fromPrevious=update(3,3,-1,32768);
+  check(fromPrevious->Find(9000)->hidden[6]&&!fromPrevious->Find(9000)->hidden[5]&&!fromPrevious->Find(9000)->hidden[1],
+      "an existing main material rule is preserved but cannot hide meshes owned by the two stock groups");
+  main.working.hidden.erase(sharedMaterial);
+  SetVisible(main,sharedMaterial,true);
+  check(!update(3,3,-1,32768)->Find(9000)->hidden[6],"showing the mixed material restores the unclaimed mesh");
+  SetVisible(main,unclaimed,false);
+  state.data.transformModes.at(scope).enabled=false;
+  auto paused=update(3,3,-1,32768);
+  check(!paused->Find(9000)->hidden[0]&&!paused->Find(9000)->hidden[2]&&paused->Find(9000)->hidden[1]&&
+      paused->Find(9000)->hidden[5]&&!state.transform.activePresets.contains(sheatheGroup.id)&&!state.transform.activePresets.contains(tierGroup.id),
+      "equipment pause retains the sheathed and zero-tier defaults without evaluating conditions");
+  state.data.transformModes.at(scope).enabled=true;
+
+  state.outfit.savePreview=true;
+  hunter.instance.outfit.savePreview=true;
+  auto saveView=[&](int weapon){
+   state.outfit.previewWeapon=weapon;
+   UpdateTransforms();
+   return importer.Build({hunter},state.outfit,state.data,state.transform,{scope},0,100);
+  };
+  assertPhase(*saveView(-1)->Find(9000),0,0,true);
+  assertPhase(*saveView(3)->Find(9000),0,0,true);
+  assertPhase(*saveView(10)->Find(9000),0,0,true);
+  state.data.transformsEnabled=false;
+  auto savedBase=saveView(-1);
+  check(savedBase->Find(9000)->hidden[5]&&savedBase->Find(9000)->hidden[6]&&!savedBase->Find(9000)->hidden[0],
+      "save selection still applies the group defaults and ordinary visibility with automatic transforms paused");
+  check(ApplyPreset(tierGroup,tierGroup.presets[1].id),"choose a generated ordinary preset in save selection");
+  auto manualPreview=saveView(-1);
+  check(manualPreview->Find(9000)->HasStockMotion(3)&&!manualPreview->Find(9000)->hidden[3],
+      "a manually selected generated preset also affects the save avatar");
+  Restore(tierGroup);SetDefault(tierGroup,0);
+  state.outfit.savePreview=false;
+  hunter.instance.outfit.savePreview=false;
+  state.data.transformsEnabled=true;
+  auto play=update(3,2,-1,32768);
+  check(!state.transform.player.savePreview&&!play->Find(9000)->hidden[1]&&!play->Find(9000)->hidden[4],
+      "gameplay resumes live drawn and yellow-spirit states instead of using preview defaults");
+
+  const auto sheatheId=sheatheGroup.id;
+  const auto originalPreset=sheatheGroup.presets[0].id;
+  const auto userDefault=sheatheGroup.presets[1].id;
+  check(SetDefault(sheatheGroup,userDefault),"the player can choose a different default");
+  check(DeleteGroup(tierGroup.id),"remove the tier family to simulate an earlier generated profile");
+  auto fallback=std::find_if(state.data.transforms.begin(),state.data.transforms.end(),[&](const auto& rule){
+   return rule.scope==scope&&rule.condition.kind==ConditionKind::OtherWeapons;
+  });
+  check(fallback!=state.data.transforms.end(),"generated profile uses the workspace's shared fallback row");
+  const auto fallbackId=fallback->id;
+  fallback->targets={{main.id,userPreset}};
+  Find(sheatheId)->presets[0].rules.shown.erase({path,0,true});
+  Find(sheatheId)->presets[0].rules.hidden.insert({path,0,true});
+  check(ExportProfile(scope),"persist an appearance with only a generated sheathe group");
+  auto pending=PlanStockMotion(scope);
+  check(!pending.generated&&pending.generatedGroups==std::set{MotionGroupKind::SheatheDraw},
+      "an existing sheathe group does not suppress detecting the new tier family");
+  check(ApplyStockMotion(pending,StockMotionAction::Append)&&PlanStockMotion(scope).generated&&
+      groupFor(MotionGroupKind::WeaponTier).presets.size()==4&&
+      Find(sheatheId)->defaultPreset==userDefault&&Find(sheatheId)->presets[0].id==originalPreset&&Find(sheatheId)->presets[0].rules.hidden.contains({path,0,true}),
+      "appending the missing tier family preserves edits to the earlier sheathe presets");
+  const auto findFallback=[&](const auto& rule){return rule.scope==scope&&rule.condition.kind==ConditionKind::OtherWeapons;};
+  const auto reused=std::find_if(state.data.transforms.begin(),state.data.transforms.end(),findFallback);
+  check(std::count_if(state.data.transforms.begin(),state.data.transforms.end(),findFallback)==1&&
+      reused->id==fallbackId&&reused->targets.size()==2&&reused->targets.front().preset==userPreset&&
+      reused->targets.back().preset==groupFor(MotionGroupKind::WeaponTier).presets.front().id,
+      "generation adds the zero-tier target to the same manually configured fallback without replacing previous targets");
+ }
+ // A completely animated outfit can run without a base preset.
+ {
+  auto& state=Get();
+  auto fullMotion=std::make_shared<Model>(*TestModel("pl110_0000"));
+  fullMotion->meshes[0].groupId=30;
+  fullMotion->meshes[1].groupId=31;
+  auto player=Frame(910,9100,true,fullMotion);
+  state.outfit=player.instance.outfit;
+  state.models={*fullMotion};
+  const auto& scope=fullMotion->equip;
+  auto asset=state.gameRoot/L"nativePC"/PathUtf8(fullMotion->relativePath+".mod3");
+  std::filesystem::create_directories(asset.parent_path());
+  std::ofstream(asset).put('m');
+  check(LoadEquipmentProfile(scope)&&ApplyStockMotion(PlanStockMotion(scope),StockMotionAction::Generate)&&
+      Main(scope).presets.empty(),"generation for a wholly animated outfit leaves its main list empty");
+  {
+   std::ifstream file(state.directory/L"Presets"/PathUtf8(scope+".wdp"),std::ios::binary);
+   std::string header;
+   std::getline(file,header);
+   check(header=="WorldDiffProfile 142","an outfit with no base keeps the existing WDP format");
+  }
+  PlayerPolicyController localController;
+  for(int stance=0;stance<2;stance++){
+   player.player.lmt=stance?32768:1;
+   EvaluateTransforms(state.data,state.transform,player.player);
+   auto result=localController.Build({player},state.outfit,state.data,state.transform,{scope},0,100);
+   auto* view=result->Find(9100);
+   check(view&&view->HasStockMotion(0)&&view->HasStockMotion(1)&&
+       view->hidden[0]==stance&&view->hidden[1]!=stance&&!state.transform.activeStockBases.contains(Main(scope).id),
+       "both stances still apply when there is no base");
+  }
+  const auto mainId=Main(scope).id;
+  auto& existing=Main(scope);
+  existing.presets.push_back({state.data.nextId++,"基础预设",{}});
+  const auto originalId=existing.presets.front().id;
+  check(ApplyPreset(existing,originalId)&&SetDefault(existing,originalId),"a player can set their own same-name main default");
+  auto waist=TestModel(scope,"wst");
+  auto waistFile=state.gameRoot/L"nativePC"/PathUtf8(waist->relativePath+".mod3");
+  std::filesystem::create_directories(waistFile.parent_path());
+  std::ofstream(waistFile).put('m');
+  state.outfit.paths[3]=waist->relativePath;
+  state.outfit.resources[3]=10001;
+  state.models.push_back(*waist);
+  uint64_t owned=0;
+  check(CreateGroup("保留分组",scope,false,{{waist->relativePath,waist->materials[1].hash,false}},owned),
+      "existing ordinary groups own their materials");
+  const auto existingPlan=PlanStockMotion(scope);
+  check(existingPlan.generated&&ApplyStockMotion(existingPlan,StockMotionAction::Append)&&Find(mainId)->presets.size()==2&&
+      Find(mainId)->defaultPreset==originalId&&Find(mainId)->selected==originalId&&
+      Find(mainId)->presets.front().id==originalId&&!Find(mainId)->presets.front().stockMotionBase&&
+      Find(mainId)->presets.back().stockMotionBase&&Find(mainId)->presets.back().rules.shown==std::set{Target{waist->relativePath,0,true}},
+      "append upgrades an earlier generated outfit without changing the player's same-name default or claiming their material");
+  const auto claimed=Target{fullMotion->relativePath,0,true};
+  check(StockMotionOwner(StockMotionGroups(state.data,*fullMotion),claimed)!=nullptr,"the exact worn model grants motion ownership");
+  auto replaced=*fullMotion;
+  replaced.meshes[0].vertexCount++;
+  check(StockMotionGroups(state.data,replaced).empty(),"changed model geometry does not inherit old motion ownership");
+  auto groups=StockMotionGroups(state.data,*fullMotion);
+  check(!groups.empty()&&DeleteGroup(groups.front()->id),"deleting the motion group releases its mesh membership");
+  SetVisible(*Find(mainId),claimed,false);
+  check(Find(mainId)->working.hidden.contains(claimed),"a released mesh can be edited from its original main list again");
+ }
  // Immutable publication remains valid while frames are being replaced.
  auto one=build({local,a}),two=build({local});std::atomic<bool> bad=false;std::thread reader([&]{for(int i=0;i<10000;i++){auto view=renderPolicies.load();if(view&&view->models.size()!=1&&view->models.size()!=2)bad=true;}});
  for(int i=0;i<10000;i++)renderPolicies.store(i%2?one:two);reader.join();check(!bad.load(),"render thread observes complete immutable frames");ResetPlayerPolicies();check(!renderPolicies.load(),"reset clears published policy");
