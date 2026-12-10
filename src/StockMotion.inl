@@ -383,13 +383,9 @@ bool ApplyStockMotion(const StockMotionPlan& plan,StockMotionAction action){
  }
 
  const auto& scope=plan.scope;
- if(overwrite&&HasConfiguration(scope)){
-  const auto draft=ProfileText(scope);
-  const auto saved=s.profileSnapshots.find(scope);
-  if((saved==s.profileSnapshots.end()||Fingerprint(draft)!=saved->second)&&!Backup(scope,draft,"stock-motion-draft")){
-   s.notice="当前编辑备份失败，未覆盖预设。";
-   return false;
-  }
+ if(overwrite&&HasConfiguration(scope)&&HasProfileEdits(scope)&&!Backup(scope,ProfileText(scope),"stock-motion-draft")){
+  s.notice="当前编辑备份失败，未覆盖预设。";
+  return false;
  }
  const auto snapshots=s.profileSnapshots;
  const auto mismatched=s.mismatchedScopes;

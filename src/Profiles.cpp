@@ -145,6 +145,16 @@ static std::string ProfileText(const std::string& scope,bool freshIdentity=false
  for(auto& b:metadata.meshes)text<<"MESH "<<std::quoted(b.model)<<' '<<b.index<<' '<<b.material<<' '<<b.ordinal<<' '<<b.vertices<<' '<<b.indices<<' '<<b.lod<<'\n';text<<"DOCUMENT\n";WriteDocument(text,part,true);
  return text.str();
 }
+static std::string ProfileSnapshot(const std::string& scope){
+ // The edit baseline uses the loaded outfit and rules. An external WDP can
+ // replace metadata for unworn parts while the player is still in a mixed set.
+ return Fingerprint(ProfileText(scope,true));
+}
+static bool HasProfileEdits(const std::string& scope){
+ const auto& snapshots=Get().profileSnapshots;
+ const auto saved=snapshots.find(scope);
+ return saved==snapshots.end()||saved->second!=ProfileSnapshot(scope);
+}
 std::vector<std::string> ListExportTemplates(){
  std::vector<std::string> names;
  std::error_code ec;
@@ -161,8 +171,8 @@ static bool WriteProfile(const std::string& scope,const std::string& requested,s
  if(existingFile){existingFile->clear();if(requested.empty())return false;}
  auto& s=Get();if(!s.storageReady||!EquipmentId(scope)||(!requested.empty()&&!s.migrating&&!CanEditScope(scope)))return false;std::string name=requested;if(name.empty())name=scope+".wdp";else if(PathUtf8(name).extension().empty())name+=".wdp";
  if(!SafeFile(name)){s.notice="预设文件名无效，请不要使用路径分隔符或 Windows 保留字符";return false;}
- std::string content=ProfileText(scope,freshIdentity);if(content.empty())return false;auto fingerprint=Fingerprint(content);
- if(requested.empty()&&!requiredBackup&&s.profileSnapshots[scope]==fingerprint)return true;
+ if(requested.empty()&&!requiredBackup&&!HasProfileEdits(scope))return true;
+ std::string content=ProfileText(scope,freshIdentity);if(content.empty())return false;
  auto path=(requested.empty()?Folder():Templates())/PathUtf8(name);
  auto reportCollision=[&]{
   if(!existingFile)return false;
@@ -183,7 +193,7 @@ static bool WriteProfile(const std::string& scope,const std::string& requested,s
   if(reportCollision())return false;
   s.notice="预设文件保存失败："+name;return false;}
  if(backup){TrimBackups(key);if(requested.empty())s.backedUpScopes.insert(scope);}
- if(requested.empty()){s.data.bindings[scope]=name;s.loadedScopes.insert(scope);s.loadedFingerprints[scope]=fingerprint;s.profileSnapshots[scope]=fingerprint;s.mismatchedScopes.erase(scope);s.profileStatus[scope]="已载入装备预设："+name;}
+ if(requested.empty()){s.data.bindings[scope]=name;s.loadedScopes.insert(scope);s.loadedFingerprints[scope]=Fingerprint(content);s.profileSnapshots[scope]=ProfileSnapshot(scope);s.mismatchedScopes.erase(scope);s.profileStatus[scope]="已载入装备预设："+name;}
  return true;
 }
 bool ExportProfile(const std::string& scope,const std::string& requested,std::string* existingFile){
@@ -254,7 +264,7 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  for(auto& original:file.document.transforms){TransformRule r=original;r.id=next++;r.scope=scope;r.targets.clear();for(auto& t:original.targets){auto g=groupIds.find(t.group);auto p=allPresets.find({t.group,t.preset});if(g!=groupIds.end()&&(!t.preset||p!=allPresets.end()))r.targets.push_back({g->second,t.preset?p->second:0,t.stockBase});else skipped++;}if(original.targets.empty()||!r.targets.empty())transforms.push_back(std::move(r));}
  std::vector<PresetHotkey> hotkeys;
  for(auto& old:file.document.hotkeys){auto h=old;h.id=next++;h.scope=scope;h.targets.clear();for(auto& target:old.targets){auto g=groupIds.find(target.group);auto p=allPresets.find({target.group,target.preset});if(g!=groupIds.end()&&(!target.preset||p!=allPresets.end()))h.targets.push_back({g->second,target.preset?p->second:0});else{h.enabled=false;skipped++;}}hotkeys.push_back(std::move(h));}
- if(!s.blockedScopes.count(scope)&&HasConfiguration(scope)){auto working=ProfileText(scope);if((!s.profileSnapshots.count(scope)||s.profileSnapshots[scope]!=Fingerprint(working))&&!Backup(scope,working,"draft")){s.notice="当前编辑备份失败，已取消导入";return false;}}
+ if(!s.blockedScopes.count(scope)&&HasConfiguration(scope)&&HasProfileEdits(scope)&&!Backup(scope,ProfileText(scope),"draft")){s.notice="当前编辑备份失败，已取消导入";return false;}
  auto original=s.data;auto snapshots=s.profileSnapshots,loaded=s.loadedFingerprints;auto blocked=s.blockedScopes;auto oldStatus=s.profileStatus;
  std::string before;if(!ReadText(Folder()/PathUtf8(scope+".wdp"),before)||(!before.empty()&&!Backup(scope,before,"import"))){s.notice="备份失败，已取消导入模板";return false;}
  std::erase_if(s.data.inactiveMeshes,[&](auto& m){return Equip(m.model)==scope;});
@@ -284,7 +294,7 @@ void SaveProfiles(){SaveEquipmentProfiles();}
 void TickProfiles(){
  auto& s=Get();DWORD now=GetTickCount();if(!s.data.autoFind||!s.storageReady)return;std::set<std::string> active;for(auto& p:s.outfit.paths)if(!p.empty())active.insert(Equip(p));
  for(auto& scope:active){auto& last=s.profileAttempts[scope];if(last&&(DWORD)(now-last)<1500)continue;last=now;
-  if(!s.blockedScopes.count(scope)&&HasConfiguration(scope)&&(!s.profileSnapshots.count(scope)||s.profileSnapshots[scope]!=Fingerprint(ProfileText(scope))))continue;
+  if(!s.blockedScopes.count(scope)&&HasConfiguration(scope)&&HasProfileEdits(scope))continue;
   File file;auto path=Folder()/PathUtf8(scope+".wdp");std::error_code ec;if(!std::filesystem::exists(path,ec)&&!ec){if(s.data.bindings.count(scope))LoadEquipmentProfile(scope);continue;}if(!ReadFile(path,file))continue;
   if(!s.loadedFingerprints.count(scope)||s.loadedFingerprints[scope]!=file.fingerprint)LoadEquipmentProfile(scope);
  }

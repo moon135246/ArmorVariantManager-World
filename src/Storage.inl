@@ -68,7 +68,7 @@ bool LoadEquipmentProfile(const std::string& scope){
    s.blockedScopes.erase(scope);s.mismatchedScopes.insert(scope);s.loadedFingerprints[scope]=file.fingerprint;
    EnsureTransformMode(s.data,scope); // Opening the conditions page must not change the draft.
    // The blank draft is a baseline, not a request to overwrite the old file.
-   s.profileSnapshots[scope]=Fingerprint(ProfileText(scope,true));
+   s.profileSnapshots[scope]=ProfileSnapshot(scope);
    s.profileStatus[scope]="当前预设与模型不匹配，可直接编辑当前模型";
   }else{
    s.blockedScopes.insert(scope);s.loadedFingerprints.erase(scope);
@@ -76,7 +76,7 @@ bool LoadEquipmentProfile(const std::string& scope){
   }
   ResetTransforms();return false;
  }
- StampCurrentViews(file.document);InstallDocument(scope,std::move(file.document));s.loadedFingerprints[scope]=file.fingerprint;s.profileSnapshots[scope]=Fingerprint(ProfileText(scope));s.profileStatus[scope]="已载入装备预设："+scope+".wdp";return true;
+ StampCurrentViews(file.document);InstallDocument(scope,std::move(file.document));s.loadedFingerprints[scope]=file.fingerprint;s.profileSnapshots[scope]=ProfileSnapshot(scope);s.profileStatus[scope]="已载入装备预设："+scope+".wdp";return true;
 }
 bool ReloadEquipmentProfile(const std::string& scope){auto& s=Get();if(!EquipmentId(scope))return false;if(HasConfiguration(scope)&&!Backup(scope,ProfileText(scope),"reload")){s.notice="当前编辑备份失败，未重新载入";return false;}bool okay=LoadEquipmentProfile(scope);TrimBackups(scope);return okay;}
 std::vector<std::string> ProfileBackups(const std::string& scope){

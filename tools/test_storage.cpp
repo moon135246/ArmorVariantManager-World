@@ -1,6 +1,7 @@
 #include "../src/State.h"
 #include <algorithm>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <iostream>
 #include <memory>
@@ -149,6 +150,40 @@ int main(int argc,char** argv){try{
  Follow(inspected);
  auto mixed=inspected;mixed.paths[0]=bathSnapshot.paths[0];mixed.resources[0]=bathSnapshot.resources[0];mixed.contexts[0]=bathSnapshot.contexts[0];Follow(mixed);check(s.loadedScopes.size()==2&&IsCurrentModel(mixed.paths[0])&&!IsCurrentModel(inspected.paths[0]),"mixed appearance includes only actually worn parts and scopes");
  FollowPlayerOutfit({});check(!CanEditScope(a.equip)&&!IsLocalModelContext(inspected.contexts[2]),"missing player disables editing and local visibility overrides");
+ {
+  Reset(root/L"external-outfit-update");s.trackingPlayer=true;
+  Follow(inspected);
+  const auto group=Configure(s.models[1]);
+  check(Save(),"save the original full outfit preset");
+  const auto path=s.directory/L"Presets/pl105_0000.wdp";
+  const auto original=Read(path);
+  auto updatedModels=ma;
+  auto& updatedLeg=updatedModels[4];
+  updatedLeg.meshes[0].vertexCount++;
+  memcpy(updatedLeg.meshes[0].raw.data()+2,&updatedLeg.meshes[0].vertexCount,2);
+  LiveFixture updated(updatedModels);
+  auto next=inspected;next.resources[4]=updated.snapshot.resources[4];
+  auto replacement=original;
+  std::ostringstream stampPrefix;
+  stampPrefix<<"STAMP "<<std::quoted(ma[4].relativePath)<<' ';
+  const auto oldStamp=stampPrefix.str()+std::to_string(StableModelStamp(ma[4]));
+  const auto stampPos=replacement.find(oldStamp);
+  check(stampPos!=std::string::npos,"the original preset includes the leg stamp");
+  replacement.replace(stampPos,oldStamp.size(),stampPrefix.str()+std::to_string(StableModelStamp(updatedLeg)));
+  replacement.replace(replacement.find("衣服"),std::string("衣服").size(),"Mod 新预设");
+
+  Follow(mixed);
+  Write(path,replacement);
+  Find(group)->name="未保存的本机编辑";Changed();
+  Follow(next);
+  check(!s.outfit.ready&&Find(group)&&Find(group)->name=="未保存的本机编辑"&&Read(path)==replacement,
+        "a real edit conflict preserves the draft and the externally replaced preset");
+  Find(group)->name="衣服";
+  Follow(next);
+  check(s.outfit.ready&&!s.outfitChanging&&IsLocalModelContext(next.contexts[4])&&Find(group)&&
+        Find(group)->name=="Mod 新预设"&&Read(path)==replacement,
+        "replacing unworn part metadata does not block activation of the updated outfit and preset");
+ }
  Reset(root/L"equipment-height");s.models={a,b};Main(a.equip);Main(b.equip);
  SetEquipmentHeight(a.equip,{true,105});SetEquipmentHeight(b.equip,{false,-32});
  check(SaveEquipmentProfiles(),"height alone creates equipment files");
