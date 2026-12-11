@@ -10,3 +10,5 @@
 *.md text eol=lf
 *.json text eol=lf
 *.yml text eol=lf
+**/nativePC/plugins/WorldDiff/LICENSE.txt text eol=lf
+**/nativePC/plugins/WorldDiff/licenses/* text eol=lf

@@ -126,5 +126,25 @@ int main(int argc,char** argv){try{
  Write(path,"invalid WDP");check(!LoadEquipmentProfile(old.equip)&&s.blockedScopes.count(old.equip)&&!s.mismatchedScopes.count(old.equip)&&!CanEditScope(old.equip)&&Save()&&Read(path)=="invalid WDP","corrupt files remain protected instead of being silently replaced");
  s.models={current};Write(path,before);check(!LoadEquipmentProfile(old.equip)&&CanEditScope(old.equip)&&!s.blockedScopes.count(old.equip),"replacing corrupt file with a valid mismatched file reopens editing");
  fs::remove(path);check(LoadEquipmentProfile(old.equip)&&CanEditScope(old.equip)&&!s.mismatchedScopes.count(old.equip)&&Save()&&!fs::exists(path),"removed unused old WDP becomes ordinary empty equipment without creating a file");
+ // Recover via the real waiting panel, without calling the actions directly.
+ s.trackingPlayer=true;s.outfit.ready=true;s.outfit.paths[1]=old.relativePath;
+ s.data.theme=UiTheme::ClassicWhite;panelSize={1050,620};io.DisplaySize={1280,720};
+ SetEquipmentHeight(old.equip,{true,30});check(Save(),"create profile for waiting panel");
+ const auto disk=Read(path)+"\n";
+ SetEquipmentHeight(old.equip,{true,70});Write(path,disk);
+ check(!Save()&&s.conflict,"local edit conflicts with external version");
+ FollowPlayerOutfit({});settle();
+ check(qa::widgets.contains("另存旧草稿")&&qa::widgets.contains("重试保存")&&
+       qa::widgets.contains("备份并读取磁盘版"),"waiting panel offers three recovery actions");
+ click("另存旧草稿");
+ auto names=ProfileBackups(old.equip);
+ check(std::any_of(names.begin(),names.end(),[&](const auto& name){
+  return name.find("-conflict-")!=std::string::npos&&Read(backupDir/PathUtf8(name)).find("HEIGHT 1 70")!=std::string::npos;
+ }),"save old draft button retains authored height");
+ click("重试保存");check(s.conflict&&Read(path)==disk,"retry cannot overwrite conflict");
+ click("备份并读取磁盘版");
+ check(!s.conflict&&Read(path)==disk,"waiting panel releases conflict with external file intact");
+ s.outfit.ready=true;s.outfitChanging=false;
+ check(LoadEquipmentProfile(old.equip)&&GetEquipmentHeight(old.equip).tenthsCm==30,"disk version usable after recovery");
  ImGui::DestroyContext();std::cout<<"PASS "<<checks<<" mismatch storage and real-panel checks\nArtifacts "<<s.directory.string()<<'\n';return 0;
  }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

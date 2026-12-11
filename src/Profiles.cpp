@@ -44,8 +44,11 @@ bool ReadStockMotion(std::istringstream& row,StockMotionPresets& presets){
  std::string extra;
  return !(row>>extra)&&presets.emplace(std::move(path),std::move(preset)).second;
 }
-bool ReadFile(const std::filesystem::path& path,File& file,bool allowCatalogFallback=true){
- std::error_code ec;if(std::filesystem::file_size(path,ec)>8*1024*1024||ec)return false;std::ifstream input(path,std::ios::binary);if(!input)return false;std::string raw((std::istreambuf_iterator<char>(input)),{});file={};file.fingerprint=Fingerprint(raw);std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;StockMotionPresets legacyMotion;
+constexpr size_t MaxProfileBytes=8u*1024u*1024u;
+bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback){
+ if(raw.empty()||raw.size()>MaxProfileBytes)return false;
+ file={};file.fingerprint=Fingerprint(raw);
+ std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;StockMotionPresets legacyMotion;
  if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143||version==144)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
   if(!ReadStockMotion(row,legacyMotion))return false;
   continue;
@@ -70,12 +73,43 @@ bool ReadFile(const std::filesystem::path& path,File& file,bool allowCatalogFall
  for(auto& [hash,name]:file.materialNames)file.document.materialNames[{file.source,hash}]=name;
  return true;
 }
+bool ReadProfileBytes(const std::filesystem::path& path,std::string& raw){
+ std::error_code ec;
+ const auto size=std::filesystem::file_size(path,ec);
+ if(ec||!size||size>MaxProfileBytes)return false;
+ std::ifstream in(path,std::ios::binary);
+ if(!in)return false;
+ raw.resize(static_cast<size_t>(size));
+ return in.read(raw.data(),static_cast<std::streamsize>(size))&&in.peek()==EOF&&!in.bad();
+}
+bool ReadFile(const std::filesystem::path& path,File& file,bool allowCatalogFallback=true){
+ std::string raw;
+ return ReadProfileBytes(path,raw)&&ParseProfile(raw,file,allowCatalogFallback);
+}
 std::vector<const Model*> CurrentModels(const std::string& scope,bool liveOnly){
  auto& s=Get();std::vector<const Model*> out;for(auto& m:s.models)if(m.equip==scope&&(!liveOnly||IsCurrentModel(m.relativePath)))out.push_back(&m);return out;
 }
 std::set<uint32_t> CurrentMaterials(const std::string& scope){std::set<uint32_t> hashes;for(auto* m:CurrentModels(scope,true))for(auto& mesh:m->meshes)if(mesh.materialId<m->materials.size())hashes.insert(m->materials[mesh.materialId].hash);return hashes;}
 #include "VariantMapping.inl"
-bool AtomicText(const std::filesystem::path& file,const std::string& data,bool replace=true){std::error_code ec;std::filesystem::create_directories(file.parent_path(),ec);if(ec)return false;auto temp=file;temp+=L".tmp";std::ofstream out(temp,std::ios::binary|std::ios::trunc);out.write(data.data(),(std::streamsize)data.size());out.flush();if(!out)return false;out.close();return MoveFileExW(temp.c_str(),file.c_str(),(replace?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH)!=FALSE;}
+bool ReadText(const std::filesystem::path& path,std::string& text);
+bool AtomicText(const std::filesystem::path& file,const std::string& data,bool replace=true,const std::string* expected=nullptr){
+ std::error_code ec;
+ std::filesystem::create_directories(file.parent_path(),ec);
+ if(ec)return false;
+ auto temp=file;temp+=L".tmp";
+ std::ofstream out(temp,std::ios::binary|std::ios::trunc);
+ if(!out)return false;
+ out.write(data.data(),static_cast<std::streamsize>(data.size()));
+ out.close();
+ bool ok=bool(out);
+ if(ok&&expected){
+  std::string current;
+  ok=ReadText(file,current)&&current==*expected;
+ }
+ if(ok&&MoveFileExW(temp.c_str(),file.c_str(),(replace?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH))return true;
+ std::filesystem::remove(temp,ec);
+ return false;
+}
 bool ReadText(const std::filesystem::path& path,std::string& text){std::error_code ec;if(!std::filesystem::exists(path,ec))return !ec;auto size=std::filesystem::file_size(path,ec);if(ec||size>16*1024*1024)return false;std::ifstream in(path,std::ios::binary);if(!in)return false;text.assign((std::istreambuf_iterator<char>(in)),{});return !in.bad();}
 std::filesystem::path BackupFolder(const std::string& key){return Get().directory/L"Backups"/PathUtf8(key);}
 bool Backup(const std::string& key,const std::string& text,const char* reason,bool deduplicate=true){
@@ -102,10 +136,31 @@ void InstallDocument(const std::string& scope,Document doc){
  Main(scope);s.data.bindings[scope]=scope+".wdp";s.loadedScopes.insert(scope);s.blockedScopes.erase(scope);ResetTransforms();
 }
 }
+// Compare only stored fields. Model identity, live pose, UI settings and
+// files on disk are not edits. Keep an immutable baseline for rollback too.
+static std::shared_ptr<const Document> ProfileSnapshot(const std::string& scope){
+ const auto& d=Get().data;
+ auto saved=std::make_shared<Document>();
+ for(const auto& g:d.groups)if(g.scope==scope)saved->groups.push_back(g);
+ for(const auto& h:d.hotkeys)if(h.scope==scope)saved->hotkeys.push_back(h);
+ for(const auto& r:d.transforms)if(r.scope==scope)saved->transforms.push_back(r);
+ for(const auto& item:d.meshDisplay)if(Equip(item.first.model)==scope)saved->meshDisplay.insert(item);
+ if(d.transformModes.contains(scope))saved->transformModes[scope]=d.transformModes.at(scope);
+ if(d.equipmentHeights.contains(scope))saved->equipmentHeights[scope]=d.equipmentHeights.at(scope);
+ for(const auto& h:saved->hotkeys)saved->nextId=std::max(saved->nextId,h.id+1);
+ for(const auto& r:saved->transforms)saved->nextId=std::max(saved->nextId,r.id+1);
+ for(const auto& g:saved->groups){
+  saved->nextId=std::max(saved->nextId,g.id+1);
+  for(const auto& p:g.presets)saved->nextId=std::max(saved->nextId,p.id+1);
+ }
+ return saved;
+}
 static std::string ProfileText(const std::string& scope,bool freshIdentity=false){
- freshIdentity=freshIdentity||Get().mismatchedScopes.count(scope)!=0;
- auto& s=Get();Document part;for(auto& h:s.data.hotkeys)if(h.scope==scope){part.hotkeys.push_back(h);part.nextId=std::max(part.nextId,h.id+1);}if(auto mode=s.data.transformModes.find(scope);mode!=s.data.transformModes.end())part.transformModes[scope]=mode->second;for(auto& r:s.data.transforms)if(r.scope==scope){part.transforms.push_back(r);part.nextId=std::max(part.nextId,r.id+1);}for(auto& g:s.data.groups)if(g.scope==scope){part.groups.push_back(g);part.nextId=std::max(part.nextId,g.id+1);for(auto& p:g.presets)part.nextId=std::max(part.nextId,p.id+1);}if(part.groups.empty())return {};
- for(auto& [target,view]:s.data.meshDisplay)if(Equip(target.model)==scope)part.meshDisplay[target]=view;
+ auto& s=Get();
+ freshIdentity=freshIdentity||s.mismatchedScopes.contains(scope);
+ const auto snapshot=ProfileSnapshot(scope);
+ const auto& part=*snapshot;
+ if(part.groups.empty())return {};
  std::set<Target> referenced;
  for(auto& g:part.groups){
   referenced.insert(g.members.begin(),g.members.end());
@@ -120,8 +175,13 @@ static std::string ProfileText(const std::string& scope,bool freshIdentity=false
  std::ostringstream text;text<<"WorldDiffProfile "<<(motionVersion?motionVersion:hasHeight?140:inactive?128:122)<<"\nSOURCE "<<std::quoted(scope)<<'\n';
  if(hasHeight)text<<"HEIGHT "<<height.enabled<<' '<<height.tenthsCm<<'\n';
  std::set<std::pair<std::string,uint32_t>> signatures;
- File metadata;if(!freshIdentity)ReadFile(Folder()/PathUtf8(scope+".wdp"),metadata);if(metadata.source!=scope)metadata={};
- if(!freshIdentity&&metadata.meshes.empty()){auto binding=s.data.bindings.find(scope);if(binding!=s.data.bindings.end())ReadFile(Folder()/PathUtf8(binding->second),metadata);if(metadata.source!=scope)metadata={};}
+ File metadata;if(!freshIdentity){
+  const auto accepted=s.acceptedProfiles.find(scope);
+  if(accepted!=s.acceptedProfiles.end()&&s.loadedFingerprints.contains(scope))ParseProfile(accepted->second,metadata,false);
+  else if(s.migrating)ReadFile(Folder()/PathUtf8(scope+".wdp"),metadata);
+ }
+ if(metadata.source!=scope)metadata={};
+ if(!freshIdentity&&s.migrating&&metadata.meshes.empty()){auto binding=s.data.bindings.find(scope);if(binding!=s.data.bindings.end())ReadFile(Folder()/PathUtf8(binding->second),metadata);if(metadata.source!=scope)metadata={};}
  // Flush against the last accepted outfit even when the actor is temporarily absent.
  // FollowPlayerOutfit replaces these paths/models only after pending edits are saved.
  auto savedModel=[&](const Model& m){return !s.trackingPlayer||std::find(s.outfit.paths.begin(),s.outfit.paths.end(),Normalize(m.relativePath))!=s.outfit.paths.end();};
@@ -142,18 +202,40 @@ static std::string ProfileText(const std::string& scope,bool freshIdentity=false
   auto name=metadata.materialNames.find(hash);
   if(name!=metadata.materialNames.end())text<<"MAT "<<std::quoted(partName)<<' '<<hash<<' '<<std::quoted(name->second)<<'\n';
  }
- for(auto& b:metadata.meshes)text<<"MESH "<<std::quoted(b.model)<<' '<<b.index<<' '<<b.material<<' '<<b.ordinal<<' '<<b.vertices<<' '<<b.indices<<' '<<b.lod<<'\n';text<<"DOCUMENT\n";WriteDocument(text,part,true);
+ for(auto& b:metadata.meshes)text<<"MESH "<<std::quoted(b.model)<<' '<<b.index<<' '<<b.material<<' '<<b.ordinal<<' '<<b.vertices<<' '<<b.indices<<' '<<b.lod<<'\n';text<<"DOCUMENT\n";
+ // Old readers ignore the remainder of the equipment header. Count complete
+ // records so even a cut exactly between two valid lines can be detected.
+ std::ostringstream document;
+ WriteDocument(document,part,true);
+ const auto raw=document.str();
+ const auto header=raw.find('\n');
+ if(header==std::string::npos)return {};
+ text<<raw.substr(0,header)<<" ROWS "<<(std::count(raw.begin(),raw.end(),'\n')-1)<<raw.substr(header);
  return text.str();
 }
-static std::string ProfileSnapshot(const std::string& scope){
- // The edit baseline uses the loaded outfit and rules. An external WDP can
- // replace metadata for unworn parts while the player is still in a mixed set.
- return Fingerprint(ProfileText(scope,true));
+template<class Range,class Filter>
+static bool SameEntries(const Range& current,const Range& saved,Filter belongs){
+ auto it=saved.begin();
+ for(const auto& entry:current)if(belongs(entry)){
+  if(it==saved.end()||!(*it==entry))return false;
+  ++it;
+ }
+ return it==saved.end();
 }
 static bool HasProfileEdits(const std::string& scope){
- const auto& snapshots=Get().profileSnapshots;
- const auto saved=snapshots.find(scope);
- return saved==snapshots.end()||saved->second!=ProfileSnapshot(scope);
+ const auto& s=Get();
+ const auto found=s.profileSnapshots.find(scope);
+ if(found==s.profileSnapshots.end())return HasConfiguration(scope);
+ const auto& d=s.data;
+ const auto& saved=*found->second;
+ const auto belongs=[&](const auto& item){return item.scope==scope;};
+ const auto key=[&](const auto& item){return item.first==scope;};
+ return !SameEntries(d.equipmentHeights,saved.equipmentHeights,key)||
+        !SameEntries(d.transformModes,saved.transformModes,key)||
+        !SameEntries(d.transforms,saved.transforms,belongs)||
+        !SameEntries(d.hotkeys,saved.hotkeys,belongs)||
+        !SameEntries(d.meshDisplay,saved.meshDisplay,[&](const auto& item){return Equip(item.first.model)==scope;})||
+        !SameEntries(d.groups,saved.groups,belongs);
 }
 std::vector<std::string> ListExportTemplates(){
  std::vector<std::string> names;
@@ -166,13 +248,27 @@ std::vector<std::string> ListExportTemplates(){
  std::sort(names.begin(),names.end());
  return names;
 }
+static bool DiskVersionMatches(const std::string& scope,bool exists,const std::string& bytes){
+ auto& s=Get();
+ auto previous=s.loadedFingerprints.find(scope);
+ if(exists==(previous!=s.loadedFingerprints.end())&&(!exists||previous->second==Fingerprint(bytes)))return true;
+ s.notice=std::string(exists?"装备预设已被外部修改：":"装备预设已被外部删除：")+scope+".wdp";
+ s.conflict={scope,s.notice};
+ return false;
+}
 // Supplying existingFile requests create-only export and returns the conflicting filename.
 static bool WriteProfile(const std::string& scope,const std::string& requested,std::string* existingFile,bool freshIdentity,const char* requiredBackup=nullptr){
  if(existingFile){existingFile->clear();if(requested.empty())return false;}
  auto& s=Get();if(!s.storageReady||!EquipmentId(scope)||(!requested.empty()&&!s.migrating&&!CanEditScope(scope)))return false;std::string name=requested;if(name.empty())name=scope+".wdp";else if(PathUtf8(name).extension().empty())name+=".wdp";
  if(!SafeFile(name)){s.notice="预设文件名无效，请不要使用路径分隔符或 Windows 保留字符";return false;}
- if(requested.empty()&&!requiredBackup&&!HasProfileEdits(scope))return true;
+ if(requested.empty()&&!requiredBackup&&s.profileSnapshots.contains(scope)&&!HasProfileEdits(scope))return true;
  std::string content=ProfileText(scope,freshIdentity);if(content.empty())return false;
+ File verified;
+ if(!ParseProfile(content,verified,false)||verified.source!=scope){
+  s.notice="预设超过容量限制或无法重新读取，原文件已保留："+name;
+  if(requested.empty()&&!s.migrating&&s.outfitChanging)s.conflict={scope,s.notice};
+  return false;
+ }
  auto path=(requested.empty()?Folder():Templates())/PathUtf8(name);
  auto reportCollision=[&]{
   if(!existingFile)return false;
@@ -185,38 +281,72 @@ static bool WriteProfile(const std::string& scope,const std::string& requested,s
  };
  if(reportCollision())return false;
  std::string before;if(!ReadText(path,before)){s.notice="预设文件读取失败，已停止保存："+name;return false;}
- if(requested.empty()&&!s.migrating&&before.empty()&&s.loadedFingerprints.count(scope)){s.notice="装备预设已被外部删除，请导出预设保留编辑，或重新读取当前装备文件";return false;}
- if(requested.empty()&&!s.migrating&&!before.empty()&&(!s.loadedFingerprints.count(scope)||s.loadedFingerprints[scope]!=Fingerprint(before))){s.notice="装备预设已被外部修改，请重新载入后再编辑："+name;return false;}
+ std::error_code existsError;
+ const bool exists=std::filesystem::exists(path,existsError);
+ if(existsError)return false;
+ if(requested.empty()&&!s.migrating&&!DiskVersionMatches(scope,exists,before))return false;
  auto key=requested.empty()?scope:"Template-"+Utf8(path.stem().wstring());bool backup=!existingFile&&!before.empty()&&content!=before&&(requiredBackup||!requested.empty()||!s.backedUpScopes.count(scope)||s.mismatchedScopes.count(scope));
  if(backup&&!Backup(key,before,requiredBackup?requiredBackup:requested.empty()?"edit":"export",!requiredBackup)){s.notice="备份失败，未替换预设文件";return false;}
- if((existingFile||content!=before)&&!AtomicText(path,content,!existingFile)){
+ if((existingFile||content!=before)&&!AtomicText(path,content,exists&&!existingFile,&before)){
   if(reportCollision())return false;
   s.notice="预设文件保存失败："+name;return false;}
  if(backup){TrimBackups(key);if(requested.empty())s.backedUpScopes.insert(scope);}
- if(requested.empty()){s.data.bindings[scope]=name;s.loadedScopes.insert(scope);s.loadedFingerprints[scope]=Fingerprint(content);s.profileSnapshots[scope]=ProfileSnapshot(scope);s.mismatchedScopes.erase(scope);s.profileStatus[scope]="已载入装备预设："+name;}
+ if(requested.empty()){s.data.bindings[scope]=name;s.loadedScopes.insert(scope);s.loadedFingerprints[scope]=verified.fingerprint;s.acceptedProfiles[scope]=content;
+  s.profileWatches.erase(scope);if(s.conflict.scope==scope)s.conflict={};s.profileSnapshots[scope]=ProfileSnapshot(scope);s.mismatchedScopes.erase(scope);s.profileStatus[scope]="已载入装备预设："+name;}
  return true;
 }
 bool ExportProfile(const std::string& scope,const std::string& requested,std::string* existingFile){
  return WriteProfile(scope,requested,existingFile,false);
 }
-std::vector<ProfileCandidate> FindProfiles(const std::string& scope){
- std::vector<ProfileCandidate> candidates;std::error_code ec;auto folder=Templates();if(!std::filesystem::exists(folder,ec))return candidates;
- size_t count=0;for(std::filesystem::directory_iterator it(folder,ec),end;it!=end&&!ec;it.increment(ec)){if(++count>1024)break;if(!it->is_regular_file(ec))continue;auto name=Utf8(it->path().filename().wstring());if(!SafeFile(name))continue;File f;if(!ReadFile(it->path(),f))continue;ProfileCandidate c;c.file=name;c.name=Utf8(it->path().stem().wstring());c.total=f.materials.size();auto lower=Lower(c.name);c.filenameMatch=lower==Lower(scope)||lower=="f_body"+Lower(scope.substr(2));
-  VariantMapping plan(f,CurrentModels(scope,true));
+// Generated groups bind to exact model revisions. A material match alone
+// cannot justify discarding the user's presets, rules or shortcut targets.
+static bool MotionCompatible(const File& file,const std::string& scope,const std::vector<const Model*>& worn){
+ for(const auto& group:file.document.groups)if(group.MeshScoped()){
+  if(file.source!=scope)return false;
+  for(const auto* model:worn){
+   const auto key=Normalize(model->relativePath);
+   auto saved=group.meshStamps.find(key);
+   if(saved!=group.meshStamps.end()&&saved->second!=ModelStamp(*model))return false;
+  }
+ }
+ return true;
+}
+static std::vector<ProfileCandidate> ScanProfiles(const std::string& scope,const std::filesystem::path& folder,
+                                                   const std::vector<const Model*>& worn){
+ std::vector<ProfileCandidate> candidates;std::error_code ec;if(!EquipmentId(scope)||!std::filesystem::exists(folder,ec))return candidates;
+ size_t count=0;for(std::filesystem::directory_iterator it(folder,ec),end;it!=end&&!ec;it.increment(ec)){if(++count>1024)break;if(!it->is_regular_file(ec))continue;auto name=Utf8(it->path().filename().wstring());if(!SafeFile(name))continue;File f;if(!ReadFile(it->path(),f,false))continue;
+  if(f.meshes.empty()){f.catalogFallback=true;for(auto* model:worn)if(model->equip==f.source)AddModel(f,*model);}
+  ProfileCandidate c;c.fingerprint=f.fingerprint;c.file=name;c.name=Utf8(it->path().stem().wstring());c.total=f.materials.size();auto lower=Lower(c.name);c.filenameMatch=lower==Lower(scope)||lower=="f_body"+Lower(scope.substr(2));
+  VariantMapping plan(f,worn);
   c.hits=plan.sharedNames;c.total=plan.oldNames;
   c.currentMaterials=plan.newNames;c.missingMaterials=plan.missingNames.size();
   c.addedMaterials=plan.newNames-plan.sharedNames;c.unknownMaterials=plan.unknownNames;
   c.missingNames=plan.missingNames;c.addedNames=plan.addedNames;
   c.materialCoverage=plan.similarity();c.controlled=plan.controlled;c.resolved=plan.resolved;
   c.parts=plan.parts.size();c.coverage=c.controlled?double(c.resolved)/c.controlled:0;
-  c.strong=plan.strong();candidates.push_back(c);
+  c.strong=plan.strong()&&MotionCompatible(f,scope,worn);candidates.push_back(std::move(c));
  }
  std::sort(candidates.begin(),candidates.end(),[](auto& a,auto& b){if(a.strong!=b.strong)return a.strong;if(a.materialCoverage!=b.materialCoverage)return a.materialCoverage>b.materialCoverage;if(a.coverage!=b.coverage)return a.coverage>b.coverage;if(a.hits!=b.hits)return a.hits>b.hits;return a.file<b.file;});return candidates;
 }
-static bool ApplyFile(const std::string& scope,const File& file,const std::string& name){
+std::vector<ProfileCandidate> FindProfiles(const std::string& scope){
+ return ScanProfiles(scope,Templates(),CurrentModels(scope,true));
+}
+std::future<std::vector<ProfileCandidate>> BeginProfileSearch(const std::string& scope){
+ std::vector<Model> snapshot;
+ for(auto* model:CurrentModels(scope,true))snapshot.push_back(*model);
+ return std::async(std::launch::async,[scope,folder=Templates(),models=std::move(snapshot)]{
+  std::vector<const Model*> worn;
+  for(const auto& model:models)worn.push_back(&model);
+  return ScanProfiles(scope,folder,worn);
+ });
+}
+static bool ApplyFile(const std::string& scope,const File& file,const std::string& name,bool fromRefresh=false){
  auto& s=Get();if(!s.storageReady||!EquipmentId(scope)||!SafeFile(name)||(s.trackingPlayer&&(!s.outfit.ready||s.outfitChanging||!std::any_of(s.outfit.paths.begin(),s.outfit.paths.end(),[&](auto& p){return !p.empty()&&Equip(p)==scope;}))))return false;
  bool activeMatch=false;for(auto* model:CurrentModels(scope,true))for(auto& mesh:model->meshes)if(mesh.materialId<model->materials.size()&&file.materials.count(model->materials[mesh.materialId].hash))activeMatch=true;
  if(!activeMatch){s.notice="模板与当前实际穿着的部位没有匹配，未导入";return false;}
+ if(!MotionCompatible(file,scope,CurrentModels(scope,true))){
+  s.notice="收拔刀变身组与当前模型不匹配，已保留原文件和当前编辑";return false;
+ }
  VariantMapping plan(file,CurrentModels(scope,true));
  PendingTargets pending(file,scope);
  const auto worn=CurrentModels(scope,true);
@@ -264,9 +394,22 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  for(auto& original:file.document.transforms){TransformRule r=original;r.id=next++;r.scope=scope;r.targets.clear();for(auto& t:original.targets){auto g=groupIds.find(t.group);auto p=allPresets.find({t.group,t.preset});if(g!=groupIds.end()&&(!t.preset||p!=allPresets.end()))r.targets.push_back({g->second,t.preset?p->second:0,t.stockBase});else skipped++;}if(original.targets.empty()||!r.targets.empty())transforms.push_back(std::move(r));}
  std::vector<PresetHotkey> hotkeys;
  for(auto& old:file.document.hotkeys){auto h=old;h.id=next++;h.scope=scope;h.targets.clear();for(auto& target:old.targets){auto g=groupIds.find(target.group);auto p=allPresets.find({target.group,target.preset});if(g!=groupIds.end()&&(!target.preset||p!=allPresets.end()))h.targets.push_back({g->second,target.preset?p->second:0});else{h.enabled=false;skipped++;}}hotkeys.push_back(std::move(h));}
- if(!s.blockedScopes.count(scope)&&HasConfiguration(scope)&&HasProfileEdits(scope)&&!Backup(scope,ProfileText(scope),"draft")){s.notice="当前编辑备份失败，已取消导入";return false;}
- auto original=s.data;auto snapshots=s.profileSnapshots,loaded=s.loadedFingerprints;auto blocked=s.blockedScopes;auto oldStatus=s.profileStatus;
- std::string before;if(!ReadText(Folder()/PathUtf8(scope+".wdp"),before)||(!before.empty()&&!Backup(scope,before,"import"))){s.notice="备份失败，已取消导入模板";return false;}
+ if(fromRefresh&&(groups.size()!=file.document.groups.size()||transforms.size()!=file.document.transforms.size()||
+    hotkeys.size()!=file.document.hotkeys.size()||meshDisplay.size()!=file.document.meshDisplay.size()))return false;
+ if(fromRefresh){
+  for(size_t i=0;i<groups.size();++i)if(groups[i].presets.size()!=file.document.groups[i].presets.size())return false;
+  for(size_t i=0;i<transforms.size();++i)if(transforms[i].targets.size()!=file.document.transforms[i].targets.size())return false;
+  for(size_t i=0;i<hotkeys.size();++i)if(hotkeys[i].targets.size()!=file.document.hotkeys[i].targets.size())return false;
+ }
+ if(!fromRefresh&&!s.blockedScopes.count(scope)&&HasProfileEdits(scope)&&!Backup(scope,ProfileText(scope),"draft")){s.notice="当前编辑备份失败，已取消导入";return false;}
+ auto original=s.data;auto snapshots=s.profileSnapshots;auto loaded=s.loadedFingerprints;auto blocked=s.blockedScopes;auto oldStatus=s.profileStatus;
+ const auto targetFile=Folder()/PathUtf8(scope+".wdp");
+ std::string before;std::error_code ec;
+ if(!ReadText(targetFile,before)){s.notice="读取装备预设失败，已取消导入模板";return false;}
+ const auto exists=std::filesystem::exists(targetFile,ec);
+ if(ec||(fromRefresh&&Fingerprint(before)!=file.fingerprint))return false;
+ if(!fromRefresh&&!s.blockedScopes.contains(scope)&&!DiskVersionMatches(scope,exists,before))return false;
+ if(!before.empty()&&!Backup(scope,before,"import")){s.notice="备份失败，已取消导入模板";return false;}
  std::erase_if(s.data.inactiveMeshes,[&](auto& m){return Equip(m.model)==scope;});
  std::erase_if(s.data.materialNames,[&](auto& entry){return entry.first.first==scope;});
  s.data.equipmentHeights.erase(scope);
@@ -276,27 +419,117 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  std::erase_if(s.data.hotkeys,[&](auto& h){return h.scope==scope;});s.data.hotkeys.insert(s.data.hotkeys.end(),hotkeys.begin(),hotkeys.end());if(s.hotkeyDraft.scope==scope)s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;
  s.data.transformModes.erase(scope);if(auto mode=file.document.transformModes.find(file.source);mode!=file.document.transformModes.end())s.data.transformModes[scope]=mode->second;std::erase_if(s.data.transforms,[&](auto& r){return r.scope==scope;});s.data.transforms.insert(s.data.transforms.end(),transforms.begin(),transforms.end());ResetTransforms();
  std::erase_if(s.data.meshDisplay,[&](auto& entry){return Equip(entry.first.model)==scope;});s.data.meshDisplay.insert(meshDisplay.begin(),meshDisplay.end());
- auto& all=s.data.groups;all.erase(std::remove_if(all.begin(),all.end(),[&](auto& g){return g.scope==scope;}),all.end());all.insert(all.end(),groups.begin(),groups.end());s.data.nextId=next;s.data.bindings[scope]=scope+".wdp";Main(scope);s.blockedScopes.erase(scope);s.profileSnapshots.erase(scope);if(before.empty())s.loadedFingerprints.erase(scope);else s.loadedFingerprints[scope]=Fingerprint(before);
+ auto& all=s.data.groups;all.erase(std::remove_if(all.begin(),all.end(),[&](auto& g){return g.scope==scope;}),all.end());all.insert(all.end(),groups.begin(),groups.end());s.data.nextId=next;s.data.bindings[scope]=scope+".wdp";Main(scope);EnsureTransformMode(s.data,scope);s.blockedScopes.erase(scope);s.profileSnapshots.erase(scope);if(before.empty())s.loadedFingerprints.erase(scope);else s.loadedFingerprints[scope]=Fingerprint(before);
  if(!WriteProfile(scope,{},nullptr,true)){s.data=std::move(original);s.profileSnapshots=std::move(snapshots);s.loadedFingerprints=std::move(loaded);s.blockedScopes=std::move(blocked);s.profileStatus=std::move(oldStatus);ResetTransforms();return false;}
  TrimBackups(scope);s.backedUpScopes.insert(scope);
  Changed("已从模板 "+name+" 导入 → "+EquipmentLabel(scope)+"，保存为 "+scope+".wdp"+(skipped?"；有 "+std::to_string(skipped)+" 条记录待匹配，已保留":""));return true;
 }
-bool ApplyProfile(const std::string& scope,const std::string& name){File file;if(!SafeFile(name)||!ReadFile(Templates()/PathUtf8(name),file)){Get().notice="无法读取模板文件："+name;return false;}return ApplyFile(scope,file,name);}
+bool ApplyProfile(const std::string& scope,const std::string& name,const std::string& expected){File file;if(!SafeFile(name)||!ReadFile(Templates()/PathUtf8(name),file)){Get().notice="无法读取模板文件："+name;return false;}if(Get().conflict||(!expected.empty()&&expected!=file.fingerprint)){Get().notice="存在保存冲突或模板已变化，请处理后刷新列表";return false;}
+ return ApplyFile(scope,file,name);
+}
 bool RebindEquipmentProfile(const std::string& scope){File file;if(!EquipmentId(scope)||!ReadFile(Folder()/PathUtf8(scope+".wdp"),file))return false;return ApplyFile(scope,file,scope+".wdp");}
 bool AutoFindProfile(const std::string& scope,bool automatic){
- auto& s=Get();auto candidates=FindProfiles(scope);std::vector<ProfileCandidate> strong;for(auto& c:candidates)if(c.strong)strong.push_back(c);
- if(strong.size()==1)return ApplyProfile(scope,strong[0].file);
+ return ApplyUniqueProfile(scope,FindProfiles(scope),automatic);
+}
+bool ApplyUniqueProfile(const std::string& scope,const std::vector<ProfileCandidate>& candidates,bool automatic){
+ auto& s=Get();std::vector<const ProfileCandidate*> strong;for(auto& c:candidates)if(c.strong)strong.push_back(&c);
+ if(strong.size()==1)return ApplyProfile(scope,strong[0]->file,strong[0]->fingerprint);
  if(!automatic)s.notice=strong.size()>1?"多个模板都匹配当前模型，请使用手动查找选择":"没有可自动应用的模板，请使用手动查找";return false;
 }
 void InitializeProfiles(){std::error_code ec;std::filesystem::create_directories(Folder(),ec);std::filesystem::create_directories(Templates(),ec);}
 bool SaveEquipmentProfiles(){auto& s=Get();if(!s.storageReady)return false;std::set<std::string> scopes;for(auto& g:s.data.groups)scopes.insert(g.scope);for(auto& scope:scopes)if(!s.blockedScopes.count(scope)&&(HasConfiguration(scope)||s.profileSnapshots.count(scope)))if(!ExportProfile(scope))return false;return true;}
 void SaveProfiles(){SaveEquipmentProfiles();}
+bool ArchiveConflictDraft(){
+ auto& s=Get();
+ if(!s.conflict)return false;
+ const auto scope=s.conflict.scope;
+ const auto draft=ProfileText(scope);
+ File verified;
+ if(!draft.empty()&&!ParseProfile(draft,verified,false)){
+  // Do not present an over-limit draft as an importable WDP.
+  const auto recovery=BackupFolder(scope)/PathUtf8("recovery-"+Fingerprint(draft)+".txt");
+  if(AtomicText(recovery,draft)){
+   s.notice="超限草稿已另存为恢复文本，请勿将其直接当作预设导入。";return true;
+  }
+  s.notice="无法另存恢复文本，编辑仍在内存中。";return false;
+ }
+ if(draft.empty()||!Backup(scope,draft,"conflict")){
+  s.notice="草稿备份失败，编辑仍在内存中。请检查备份目录。";return false;
+ }
+ s.notice="已保留旧外观草稿，位置为 Backups/"+scope;return true;
+}
+bool ResolveProfileConflict(bool acceptDisk){
+ auto& s=Get();
+ if(!s.conflict)return false;
+ const auto scope=s.conflict.scope;
+ if(!acceptDisk){
+  if(!ExportProfile(scope))return false;
+  s.conflict={};s.notice="保存检查通过，正在重新识别。";return true;
+ }
+ if(!ArchiveConflictDraft())return false;
+ const auto backupNotice=s.notice;
+ // Never replace the draft with an unfinished or unreadable external file.
+ auto path=Folder()/PathUtf8(scope+".wdp");
+ std::error_code ec;
+ File candidate;
+ if((std::filesystem::exists(path,ec)&&(!ReadFile(path,candidate,false)||candidate.source!=scope))||ec){
+  s.notice="外部预设尚未写完或无法读取，仍保留当前草稿。";return false;
+ }
+ s.conflict={};s.profileWatches.erase(scope);
+ if(s.outfitChanging||!s.outfit.ready){
+  EraseScope(scope);
+  s.loadedScopes.erase(scope);s.profileSnapshots.erase(scope);s.loadedFingerprints.erase(scope);
+  s.acceptedProfiles.erase(scope);s.blockedScopes.erase(scope);s.profileStatus.erase(scope);
+  ResetTransforms();
+ }else LoadEquipmentProfile(scope);
+ s.notice=backupNotice+"。已按磁盘文件重新识别。";return true;
+}
 void TickProfiles(){
- auto& s=Get();DWORD now=GetTickCount();if(!s.data.autoFind||!s.storageReady)return;std::set<std::string> active;for(auto& p:s.outfit.paths)if(!p.empty())active.insert(Equip(p));
- for(auto& scope:active){auto& last=s.profileAttempts[scope];if(last&&(DWORD)(now-last)<1500)continue;last=now;
-  if(!s.blockedScopes.count(scope)&&HasConfiguration(scope)&&HasProfileEdits(scope))continue;
-  File file;auto path=Folder()/PathUtf8(scope+".wdp");std::error_code ec;if(!std::filesystem::exists(path,ec)&&!ec){if(s.data.bindings.count(scope))LoadEquipmentProfile(scope);continue;}if(!ReadFile(path,file))continue;
-  if(!s.loadedFingerprints.count(scope)||s.loadedFingerprints[scope]!=file.fingerprint)LoadEquipmentProfile(scope);
+ auto& s=Get();
+ if(!s.data.autoFind||!s.storageReady||s.outfitChanging||s.conflict)return;
+ const DWORD now=GetTickCount();
+ std::set<std::string> active;
+ for(auto& p:s.outfit.paths)if(!p.empty())active.insert(Equip(p));
+ for(const auto& scope:active){
+  auto& last=s.profileAttempts[scope];
+  if(last&&now-last<1500)continue;
+  last=now;
+  auto& watch=s.profileWatches[scope];
+  auto path=Folder()/PathUtf8(scope+".wdp");
+  std::error_code ec;
+  const bool exists=std::filesystem::exists(path,ec);
+  if(ec)continue;
+  std::string fingerprint;
+  if(exists){
+   const auto size=std::filesystem::file_size(path,ec);
+   if(ec||!size||size>MaxProfileBytes){watch={};continue;}
+   const auto modified=std::filesystem::last_write_time(path,ec);
+   if(ec)continue;
+   // Metadata filters most polls. A periodic content check also catches
+   // same-size replacements that retained the original timestamp.
+   if(watch.pending.empty()&&watch.size==size&&watch.modified==modified&&watch.verified&&now-watch.verified<15000)continue;
+   std::string raw;
+   if(!ReadProfileBytes(path,raw))continue;
+   fingerprint=Fingerprint(raw);
+   watch.size=size;watch.modified=modified;watch.verified=now;
+   auto saved=s.loadedFingerprints.find(scope);
+   if(saved!=s.loadedFingerprints.end()&&saved->second==fingerprint){watch.pending.clear();continue;}
+  }else{
+   watch.verified=0;watch.size=0;
+   if(!s.loadedFingerprints.contains(scope)&&!s.blockedScopes.contains(scope)){watch.pending.clear();continue;}
+   fingerprint="missing";
+  }
+  if(!s.blockedScopes.contains(scope)&&HasProfileEdits(scope)){
+   watch.pending=fingerprint;continue;
+  }
+  // Observe an external replacement twice before installing it, including deletion.
+  if(watch.pending!=fingerprint){watch.pending=fingerprint;continue;}
+  if(exists){
+   File parsed;
+   if(!ReadFile(path,parsed,false)||parsed.fingerprint!=fingerprint)continue;
+  }
+  watch.pending.clear();
+  LoadEquipmentProfile(scope);
  }
 }
 #include "Storage.inl"

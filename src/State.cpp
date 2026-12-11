@@ -39,7 +39,7 @@ EquipmentHeight WornEquipmentHeight(const OutfitSnapshot& outfit){
  if(!Get().data.enabled||!CanEditScope(scope))return {};
  return GetEquipmentHeight(scope);
 }
-void Changed(const std::string& text){auto& s=Get();s.dirty=true;s.dirtyAt=GetTickCount();if(!text.empty())s.notice=text;}
+void Changed(const std::string& text){auto& s=Get();s.documentRevision++;s.retrySave=false;s.dirty=true;s.dirtyAt=GetTickCount();if(!text.empty())s.notice=text;}
 static void ClearMaterialMeshOverrides(Rules& r,const Target& material){auto& s=Get();for(auto& m:s.models)if(Normalize(m.relativePath)==material.model)for(auto& mesh:m.meshes)if(mesh.materialId<m.materials.size()&&m.materials[mesh.materialId].hash==material.value){r.hidden.erase({material.model,mesh.index,true});r.shown.erase({material.model,mesh.index,true});}}
 static void SetMeshVisible(Rules& rules,const Target& target,bool visible){
  (visible?rules.hidden:rules.shown).erase(target);
@@ -120,7 +120,7 @@ void ResetMeshOrder(const Model& model){
 }
 bool CreateGroup(const std::string& name,const std::string& scope,bool global,const std::set<Target>& members,uint64_t& id){
  if(!CanEditScope(scope))return false;
- auto& s=Get();if(!GoodName(name)||scope.empty()||members.empty())return false;
+ auto& s=Get();if(s.data.groups.size()>=2048||!GoodName(name)||scope.empty()||members.empty())return false;
  for(auto& g:s.data.groups)if(g.scope==scope&&g.name==name)return false;
  for(auto& t:members){if(t.mesh||Equip(t.model)!=scope)return false;if(!global&&Owner(t.model,t.value))return false;}
  Group g;g.id=s.data.nextId++;g.name=name;g.scope=scope;g.global=global;g.members=members;id=g.id;
@@ -149,6 +149,7 @@ bool MovePresetBefore(Group& group,uint64_t source,uint64_t before){
 }
 bool SavePreset(Group& g,const std::string& name,bool overwrite){
  if(!GoodName(name)||!CanEditScope(g.scope))return false;auto& s=Get();for(auto& p:g.presets)if(p.name==name){if(!overwrite)return false;p.rules=g.working;g.selected=p.id;Changed("预设已覆盖");return true;}
+ if(g.presets.size()>=MaxPresetsPerGroup||s.data.nextId>1000000000){s.notice="当前分组已达预设数量上限，请先整理或导出。";return false;}
  Preset p;p.id=s.data.nextId++;p.name=name;p.rules=g.working;g.selected=p.id;g.presets.push_back(std::move(p));if(s.data.autoDefault)g.defaultPreset=g.selected;Changed("预设已保存");return true;
 }
 bool ApplyPreset(Group& g,uint64_t id){if(!CanEditScope(g.scope))return false;for(auto& p:g.presets)if(p.id==id){EndPresetPreview(g);g.working=p.rules;g.selected=id;if(Get().data.autoDefault)g.defaultPreset=id;Changed("已应用："+p.name);return true;}return false;}
@@ -206,7 +207,15 @@ bool ReadDocument(std::istream& f,Document& result){
  std::string magic;unsigned version=0;f>>magic>>version;bool equipment=magic=="WorldDiffEquipment";
  if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128&&version!=142&&version!=143&&version!=144)||(equipment&&version!=117&&version!=122&&version!=142&&version!=143&&version!=144))return false;
  Document d;std::string line;std::getline(f,line);bool valid=true;size_t records=0;
+ size_t expected=0,entries=0;
+ if(equipment){
+  std::istringstream header(line);std::string marker,extra;
+  if(header>>marker){
+   if(marker!="ROWS"||!(header>>expected)||!expected||expected>200000||(header>>extra))return false;
+  }
+ }
  while(std::getline(f,line)&&valid){if(++records>200000){valid=false;break;}std::istringstream in(line);std::string tag;in>>tag;if(tag.empty())continue;
+  ++entries;if(expected&&f.eof())return false;
   if(equipment&&(tag=="SET"||tag=="AUTOFIND"||tag=="TRANSFORMS"||tag=="HOTKEYS"||tag=="BINDING")){valid=false;break;}
   if(tag=="NEXTID"&&equipment)in>>d.nextId;
   else if(tag=="SET"){in>>d.enabled>>d.autoDefault>>d.autoOpen>>d.menuKey>>d.scale>>d.nextId;if(in&&!in.eof()){in>>std::ws;if(!in.eof())in>>d.hideDragHint;}}
@@ -261,7 +270,15 @@ bool ReadDocument(std::istream& f,Document& result){
     model=Normalize(model);
     if(!g->MeshScoped()||!stamp||model.size()>255||Equip(model)!=g->scope||!g->meshStamps.emplace(model,stamp).second)valid=false;
    }
-   else if(tag=="PRESET"){Preset p;in>>p.id>>std::quoted(p.name);if(!p.id||!GoodName(p.name)||g->presets.size()>2048)valid=false;for(auto& x:g->presets)if(x.id==p.id||x.name==p.name)valid=false;g->presets.push_back(std::move(p));}
+   else if(tag=="PRESET"){
+    Preset p;in>>p.id>>std::quoted(p.name);
+    // Legacy files could contain one extra preset. Keep them readable,
+    // but require the new limit for files with an explicit record count.
+    const auto limit=MaxPresetsPerGroup+(expected?0u:1u);
+    if(!p.id||!GoodName(p.name)||g->presets.size()>=limit)valid=false;
+    for(auto& x:g->presets)if(x.id==p.id||x.name==p.name)valid=false;
+    g->presets.push_back(std::move(p));
+   }
    else if(tag=="BASEPRESET"){
     uint64_t pid=0;in>>pid;
     auto p=std::find_if(g->presets.begin(),g->presets.end(),[&](const auto& item){return item.id==pid;});
@@ -273,6 +290,7 @@ bool ReadDocument(std::istream& f,Document& result){
   }else valid=false;
   if(in.fail())valid=false;
  }
+ if(f.bad()||(expected&&entries!=expected))return false;
  if(!equipment&&version<128&&d.menuKey==VK_F9)d.menuKey=0;
  if(!valid||!ValidMenuKey(d.menuKey)||d.scale<0.65f||d.scale>1.7f)return false;
  for(auto& g:d.groups)if(g.MeshScoped()){
@@ -307,8 +325,21 @@ void Import102(const std::filesystem::path& file){
 }
 void Initialize(SharedState* live,const std::filesystem::path& dir,const std::filesystem::path& root){
  auto& s=Get();std::lock_guard lock(s.mutex);ResetPlayerPolicies();s.live=live;s.directory=dir/L"WorldDiff";s.gameRoot=root;s.configPath=s.directory/L"Settings.cfg";s.trackingPlayer=true;
- std::vector<std::string> errors;s.models=LoadCatalog(root,&errors);for(auto& m:s.models)m.relativePath=Normalize(m.relativePath);
- s.storageReady=std::filesystem::exists(s.configPath)?LoadSettings():MigrateStorage();if(!s.storageReady)s.notice="配置迁移或读取失败，已暂停编辑；原文件保留。";
+ // The live outfit provides its own validated models. Only legacy migration
+ // needs a full on-disk inventory before any avatar is available.
+ std::error_code ec;
+ const bool settings=std::filesystem::exists(s.configPath,ec);
+ if(!settings&&!ec){
+  for(auto name:{L"WorldDiff115.cfg",L"WorldDiff110.cfg",L"WorldDiff109.cfg",L"WorldDiff108.cfg",L"WorldDiff107.cfg",L"WorldDiff104.cfg",L"WorldDiff103.cfg"}){
+   if(std::filesystem::exists(s.directory/name,ec)){
+    s.models=LoadCatalog(root);
+    for(auto& m:s.models)m.relativePath=Normalize(m.relativePath);
+    break;
+   }
+   if(ec)break;
+  }
+ }
+ s.storageReady=!ec&&(settings?LoadSettings():MigrateStorage());if(!s.storageReady)s.notice="配置迁移或读取失败，已暂停编辑；原文件保留。";
  s.declinedStockMotion.clear();s.stockMotionChoicesReady=ReadStockMotionChoices();
  if(!s.stockMotionChoicesReady&&s.storageReady)s.notice="收拔刀提示记录无法读取，原文件已保留。";
  s.loaded=true;
@@ -333,6 +364,12 @@ void Tick(){
  if(s.panelSizeDirty&&(DWORD)(now-s.panelSizeChangedAt)>500){
   s.panelSizeDirty=!SaveSettings();s.panelSizeChangedAt=now;
  }
- if(s.dirty&&(DWORD)(now-s.dirtyAt)>450)Save();
+ // An actor may disappear permanently when returning to title. The last
+ // accepted model remains available for saving until the next handoff.
+ if(s.dirty&&!s.conflict&&static_cast<LONG>(now-s.dirtyAt)>450&&
+    (!s.retrySave||static_cast<LONG>(now-s.retrySaveAt)>=0)){
+  s.retrySave=!Save();
+  if(s.retrySave)s.retrySaveAt=GetTickCount()+2000;
+ }
 }
 }

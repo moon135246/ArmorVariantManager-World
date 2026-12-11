@@ -6,8 +6,10 @@
 #include "Transform.h"
 #include "StockMotion.h"
 #include <filesystem>
+#include <future>
 #include <map>
 #include <mutex>
+#include <memory>
 #include <set>
 #include <tuple>
 #include <iosfwd>
@@ -17,16 +19,25 @@ struct Target {
  bool operator<(const Target& b)const{return std::tie(model,mesh,value)<std::tie(b.model,b.mesh,b.value);}
  bool operator==(const Target& b)const{return model==b.model&&value==b.value&&mesh==b.mesh;}
 };
-struct Rules {std::set<Target> hidden,shown;};
+struct Rules {
+ bool operator==(const Rules&)const=default;
+ std::set<Target> hidden,shown;
+};
 struct MeshDisplay {
+ bool operator==(const MeshDisplay&)const=default;
  uint64_t signature=0;uint32_t material=0;int order=-1;std::string note;
 };
-struct Preset {uint64_t id=0;std::string name;Rules rules;bool stockMotionBase=false;};
+struct Preset {
+ bool operator==(const Preset&)const=default;
+ uint64_t id=0;std::string name;Rules rules;bool stockMotionBase=false;
+};
 struct PresetHotkey {
+ bool operator==(const PresetHotkey&)const=default;
  uint64_t id=0;std::string name,scope;bool enabled=true;int key=0,modifiers=0;
  std::vector<TransformTarget> targets;
 };
 struct Group {
+ bool operator==(const Group&)const=default;
  uint64_t id=0;std::string name,scope;bool main=false,global=false;
  std::set<Target> members;Rules working;std::vector<Preset> presets;
  uint64_t selected=0,defaultPreset=0;
@@ -35,6 +46,7 @@ struct Group {
  bool MeshScoped() const{return motionKind!=MotionGroupKind::None;}
 };
 struct MeshBinding {
+ bool operator==(const MeshBinding&)const=default;
  std::string model;
  uint32_t index=0,material=0,ordinal=0,vertices=0,indices=0,lod=0;
 };
@@ -81,18 +93,47 @@ PlayerSnapshot InspectPlayerSnapshot(uintptr_t moduleBase,uintptr_t entity,Memor
 std::vector<PlayerInstance> ReadPlayers(const OutfitSnapshot& local);
 PlayerSnapshot ReadActorSnapshot(uintptr_t entity,bool remote);
 OutfitSnapshot ReadPlayerOutfit();
-bool ReadRuntimeModel(uintptr_t resource,const std::string& path,Model&);
+struct ModelTables {
+ uintptr_t meshes=0,names=0;
+ uint32_t count=0,materials=0;
+ bool operator==(const ModelTables&)const=default;
+};
+struct AcceptedModel {
+ std::shared_ptr<const Model> model;
+ ModelTables tables;
+ uint64_t stamp=0;
+};
+bool ReadModelTables(uintptr_t resource,ModelTables&);
+bool ReadRuntimeModel(uintptr_t resource,const std::string& path,Model&,ModelTables* tables=nullptr);
 bool InspectTextInputActive(uintptr_t moduleBase,MemoryReader);
 bool GameTextInputActive();
 uint64_t StableModelStamp(const Model&);
 bool ReadPeerProfile(const std::string& scope,const std::vector<const Model*>& models,Document&,std::string& revision);
+inline constexpr size_t MaxPresetsPerGroup=2048;
+struct ProfileWatch {
+ std::filesystem::file_time_type modified{};
+ uintmax_t size=0;
+ DWORD verified=0;
+ std::string pending;
+};
+struct ProfileConflict {
+ std::string scope,reason;
+ explicit operator bool()const{return !scope.empty();}
+};
 struct State {
  std::recursive_mutex mutex;Document data;std::vector<Model> models;
  std::map<std::string,DWORD> lastSeen;std::filesystem::path directory,gameRoot,configPath;
  SharedState* live=nullptr;bool dirty=false,loaded=false;DWORD dirtyAt=0;std::string notice;
  std::map<std::string,DWORD> profileAttempts;
  std::map<std::string,std::string> loadedFingerprints;
- std::map<std::string,std::string> profileSnapshots;
+ std::map<std::string,std::shared_ptr<const Document>> profileSnapshots;
+ std::map<std::string,std::string> acceptedProfiles; // source metadata for the accepted draft, including unworn parts
+ std::map<std::string,ProfileWatch> profileWatches;
+ ProfileConflict conflict;
+ std::string switchError;
+ uint64_t documentRevision=1;
+ DWORD retrySaveAt=0;
+ bool retrySave=false;
  // Player-wide window preference, independent of equipment documents.
  int panelWidth=0,panelHeight=0;
  bool panelSizeDirty=false;
@@ -104,7 +145,9 @@ struct State {
  // Valid WDP for another model: edit a fresh draft, preserve disk until it changes.
  std::set<std::string> mismatchedScopes;
  std::map<std::string,std::string> profileStatus;
- std::map<std::string,uintptr_t> modelResources;
+ std::array<AcceptedModel,5> acceptedModels;
+ DWORD lastModelCheck=0;
+ uint64_t outfitRevision=0;
  TransformRuntime transform;
  std::set<std::string> declinedStockMotion;
  bool stockMotionChoicesReady=true;
@@ -166,7 +209,7 @@ bool ProcessPresetKeys(const std::array<bool,256>& keys,bool allowRuntime,bool a
 void Restore(Group&);void RestoreAll();
 void Import102(const std::filesystem::path&);
 struct ProfileCandidate {
- std::string file,name;size_t hits=0,total=0,parts=0;bool filenameMatch=false,backup=false;
+ std::string file,name,fingerprint;size_t hits=0,total=0,parts=0;bool filenameMatch=false,backup=false;
  bool strong=false;double coverage=0;
  double materialCoverage=0;
  size_t currentMaterials=0,missingMaterials=0,addedMaterials=0,unknownMaterials=0;
@@ -175,11 +218,15 @@ struct ProfileCandidate {
 };
 std::vector<ProfileCandidate> FindProfiles(const std::string& scope);
 bool AutoFindProfile(const std::string& scope,bool automatic=false);
-bool ApplyProfile(const std::string& scope,const std::string& file);
+std::future<std::vector<ProfileCandidate>> BeginProfileSearch(const std::string& scope);
+bool ApplyProfile(const std::string& scope,const std::string& file,const std::string& expected={});
+bool ApplyUniqueProfile(const std::string& scope,const std::vector<ProfileCandidate>& candidates,bool automatic=false);
 std::vector<std::string> ListExportTemplates();
 bool ExportProfile(const std::string& scope,const std::string& name={},std::string* existingFile=nullptr);
 void TickProfiles();
 void SaveProfiles();
+bool ArchiveConflictDraft();
+bool ResolveProfileConflict(bool acceptDisk);
 void InitializeProfiles();
 std::string ProfilePart(const std::string& model);
 std::string Utf8(const std::wstring&);

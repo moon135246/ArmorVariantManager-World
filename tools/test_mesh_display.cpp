@@ -1,5 +1,6 @@
 #include "../src/State.h"
 #include <fstream>
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -29,9 +30,17 @@ int main(){try{
  s.models[0].signature=0;check(!MeshView(s.models[0],1),"unverified live model cannot claim a saved disk signature");s.models[0].signature=123;
  Model target=s.models[0];target.equip="pl106_0000";target.relativePath="pl\\f_equip\\pl106_0000\\arm\\mod\\f_arm106_0000";target.signature=456;s.models.push_back(target);
  check(ExportProfile(model.equip,"显示布局测试"),"export manual layout with profile");check(ApplyProfile(target.equip,"显示布局测试.wdp"),"apply same MOD to different equipment");
+ check(!MeshView(s.models[1],1)&&!s.data.inactiveMeshes.empty(),"indistinguishable siblings must stay pending");
+ check(std::any_of(s.data.meshDisplay.begin(),s.data.meshDisplay.end(),[](const auto& item){
+   return item.first.model.starts_with("?variant")&&item.second.note=="共享材质的第二网格";
+ }),"pending note retained");
+ for(auto& m:s.models)for(auto& mesh:m.meshes){
+  mesh.vertexCount=static_cast<uint16_t>(100+mesh.index);mesh.indexCount=300+3*mesh.index;
+ }
+ check(ExportProfile(model.equip,"几何布局")&&ApplyProfile(target.equip,"几何布局.wdp"),"remap with distinct geometry");
  check(MeshView(s.models[1],1)&&MeshView(s.models[1],1)->note=="共享材质的第二网格","portable notes remap by individual mesh");check(indices(s.models[1])==std::vector<uint32_t>({1,2,0}),"portable manual order remaps to target equipment");
  for(auto& mesh:s.models[1].meshes)mesh.index+=100;s.models[1].signature++;
- check(ApplyProfile(target.equip,"显示布局测试.wdp"),"profile remaps after export changes mesh indices");check(MeshView(s.models[1],101)&&MeshView(s.models[1],101)->note=="共享材质的第二网格","note follows original geometry/material binding");
+ check(ApplyProfile(target.equip,"几何布局.wdp"),"profile remaps after export changes mesh indices");check(MeshView(s.models[1],101)&&MeshView(s.models[1],101)->note=="共享材质的第二网格","note follows original geometry/material binding");
  check(indices(s.models[1])==std::vector<uint32_t>({101,102,100}),"manual order follows remapped mesh IDs");check(Save(),"persist both equipment layouts");
  s.data={};check(Load()&&s.data.meshDisplay.size()==6,"all per-mesh presentation records round trip through separate equipment files");
  for(auto* text:{"WorldDiffInternal 115\nSET 1 1 0 120 1 1\nMESHVIEW \"pl\\f_equip\\pl105_0000\\arm\\mod\\x\" 0 1 2 -2 \"bad\"\n",

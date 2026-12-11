@@ -42,7 +42,7 @@ namespace {
 std::recursive_mutex renderMutex;
 std::atomic<bool> open{false},deviceLost{false},inputRequested{false},inputInstalled{false};
 thread_local bool ownInput=false;
-HWND window=nullptr;WNDPROC originalWnd=nullptr;IDXGISwapChain* bound=nullptr;
+std::atomic<HWND> window{};WNDPROC originalWnd=nullptr;IDXGISwapChain* bound=nullptr;
 fonts::FontChoice panelFont=fonts::Unavailable;
 bool commonReady=false,ready=false,is12=false;DWORD firstTick=0;
 bool autoOpened=false;std::atomic<DWORD> messageToggleAt{0};
@@ -58,36 +58,55 @@ thread_local ID3D12CommandQueue* callGameQueue=nullptr;
 thread_local bool callIs12=false;
 bool InstallResizeHook(IDXGISwapChain* swap);
 using AsyncFn=SHORT(WINAPI*)(int);using KeyboardFn=BOOL(WINAPI*)(PBYTE);using RawFn=UINT(WINAPI*)(HRAWINPUT,UINT,LPVOID,PUINT,UINT);
-AsyncFn originalAsync=nullptr;KeyboardFn originalKeyboard=nullptr;RawFn originalRaw=nullptr;
+std::atomic<AsyncFn> originalAsync=nullptr;std::atomic<KeyboardFn> originalKeyboard=nullptr;std::atomic<RawFn> originalRaw=nullptr;
 using CursorPosFn=BOOL(WINAPI*)(int,int);using ClipFn=BOOL(WINAPI*)(const RECT*);
-CursorPosFn originalCursorPos=nullptr,originalPhysicalCursor=nullptr;ClipFn originalClip=nullptr;
+std::atomic<CursorPosFn> originalCursorPos=nullptr,originalPhysicalCursor=nullptr;std::atomic<ClipFn> originalClip=nullptr;
 std::mutex clipMutex;RECT lastGameClip{};bool hasGameClip=false;std::atomic<uint64_t> blockedWarps{0};
 bool OwnInput(){return ownInput||NativeInputThread();}
-BOOL WINAPI CursorFilter(int x,int y){if(open&&!OwnInput()){blockedWarps++;return TRUE;}return originalCursorPos(x,y);}
-BOOL WINAPI PhysicalCursorFilter(int x,int y){if(open&&!OwnInput()){blockedWarps++;return TRUE;}return originalPhysicalCursor(x,y);}
-BOOL WINAPI ClipFilter(const RECT* rect){if(!OwnInput()){std::lock_guard lock(clipMutex);hasGameClip=rect!=nullptr;if(rect)lastGameClip=*rect;}if(open&&!OwnInput()){if(GetForegroundWindow()==window||NativeInputOwnWindow(GetForegroundWindow()))return originalClip(nullptr);return TRUE;}return originalClip(rect);}
+BOOL WINAPI CursorFilter(int x,int y){if(open&&!OwnInput()){blockedWarps++;return TRUE;}return originalCursorPos.load()(x,y);}
+BOOL WINAPI PhysicalCursorFilter(int x,int y){if(open&&!OwnInput()){blockedWarps++;return TRUE;}return originalPhysicalCursor.load()(x,y);}
+BOOL WINAPI ClipFilter(const RECT* rect){if(!OwnInput()){std::lock_guard lock(clipMutex);hasGameClip=rect!=nullptr;if(rect)lastGameClip=*rect;}if(open&&!OwnInput()){if(GetForegroundWindow()==window||NativeInputOwnWindow(GetForegroundWindow()))return originalClip.load()(nullptr);return TRUE;}return originalClip.load()(rect);}
 using DeviceStateFn=HRESULT(STDMETHODCALLTYPE*)(IDirectInputDevice8W*,DWORD,LPVOID);
 using DeviceDataFn=HRESULT(STDMETHODCALLTYPE*)(IDirectInputDevice8W*,DWORD,LPDIDEVICEOBJECTDATA,LPDWORD,DWORD);
-DeviceStateFn originalDeviceState=nullptr;DeviceDataFn originalDeviceData=nullptr;
+std::atomic<DeviceStateFn> originalDeviceState=nullptr;std::atomic<DeviceDataFn> originalDeviceData=nullptr;
 template<class F> bool Hook(void* address,void* detour,F& original){auto made=safetyhook::InlineHook::create(address,detour,safetyhook::InlineHook::StartDisabled);if(!made)return false;auto* hook=new safetyhook::InlineHook(std::move(*made));original=hook->original<F>();if(!hook->enable()){delete hook;original=nullptr;return false;}return true;}
-SHORT WINAPI KeyFilter(int key){SHORT v=originalAsync?originalAsync(key):0;return open&&!OwnInput()?0:v;}
-BOOL WINAPI KeyboardFilter(PBYTE keys){BOOL v=originalKeyboard?originalKeyboard(keys):FALSE;if(v&&keys&&open&&!OwnInput())memset(keys,0,256);return v;}
-UINT WINAPI RawFilter(HRAWINPUT h,UINT command,LPVOID data,PUINT size,UINT header){UINT n=originalRaw?originalRaw(h,command,data,size,header):(UINT)-1;if(open&&!OwnInput()&&command==RID_INPUT&&data&&n!=(UINT)-1&&n>=sizeof(RAWINPUTHEADER)){auto* input=(RAWINPUT*)data;if(input->header.dwType==RIM_TYPEMOUSE&&n>=sizeof(RAWINPUTHEADER)+sizeof(RAWMOUSE))memset(&input->data.mouse,0,sizeof(RAWMOUSE));else if(input->header.dwType==RIM_TYPEKEYBOARD&&n>=sizeof(RAWINPUTHEADER)+sizeof(RAWKEYBOARD))memset(&input->data.keyboard,0,sizeof(RAWKEYBOARD));}return n;}
-HRESULT STDMETHODCALLTYPE DeviceStateFilter(IDirectInputDevice8W* self,DWORD bytes,LPVOID data){HRESULT hr=originalDeviceState(self,bytes,data);if(SUCCEEDED(hr)&&open&&!OwnInput()&&data)memset(data,0,bytes);return hr;}
-HRESULT STDMETHODCALLTYPE DeviceDataFilter(IDirectInputDevice8W* self,DWORD stride,LPDIDEVICEOBJECTDATA data,LPDWORD count,DWORD flags){HRESULT hr=originalDeviceData(self,stride,data,count,flags);if(SUCCEEDED(hr)&&open&&!OwnInput()&&count)*count=0;return hr;}
-bool Key(int key){bool before=ownInput;ownInput=true;SHORT v=originalAsync?originalAsync(key):GetAsyncKeyState(key);ownInput=before;return (v&0x8000)!=0;}
+// WorkerTick is the sole installer. Publish each original entry before
+// enabling its hook. Successful entries survive a partial installation.
+template<class F> bool Hook(void* address,void* detour,std::atomic<F>& original){
+ if(original.load())return true;
+ if(!address)return false;
+ auto made=safetyhook::InlineHook::create(address,detour,safetyhook::InlineHook::StartDisabled);
+ if(!made)return false;
+ auto hook=std::make_unique<safetyhook::InlineHook>(std::move(*made));
+ original.store(hook->original<F>());
+ if(!hook->enable()){original.store(nullptr);return false;}
+ hook.release();return true;
+}
+SHORT WINAPI KeyFilter(int key){auto fn=originalAsync.load();SHORT v=fn?fn(key):0;return open&&!OwnInput()?0:v;}
+BOOL WINAPI KeyboardFilter(PBYTE keys){auto fn=originalKeyboard.load();BOOL v=fn?fn(keys):FALSE;if(v&&keys&&open&&!OwnInput())memset(keys,0,256);return v;}
+UINT WINAPI RawFilter(HRAWINPUT h,UINT command,LPVOID data,PUINT size,UINT header){auto fn=originalRaw.load();UINT n=fn?fn(h,command,data,size,header):(UINT)-1;if(open&&!OwnInput()&&command==RID_INPUT&&data&&n!=(UINT)-1&&n>=sizeof(RAWINPUTHEADER)){auto* input=(RAWINPUT*)data;if(input->header.dwType==RIM_TYPEMOUSE&&n>=sizeof(RAWINPUTHEADER)+sizeof(RAWMOUSE))memset(&input->data.mouse,0,sizeof(RAWMOUSE));else if(input->header.dwType==RIM_TYPEKEYBOARD&&n>=sizeof(RAWINPUTHEADER)+sizeof(RAWKEYBOARD))memset(&input->data.keyboard,0,sizeof(RAWKEYBOARD));}return n;}
+HRESULT STDMETHODCALLTYPE DeviceStateFilter(IDirectInputDevice8W* self,DWORD bytes,LPVOID data){HRESULT hr=originalDeviceState.load()(self,bytes,data);if(SUCCEEDED(hr)&&open&&!OwnInput()&&data)memset(data,0,bytes);return hr;}
+HRESULT STDMETHODCALLTYPE DeviceDataFilter(IDirectInputDevice8W* self,DWORD stride,LPDIDEVICEOBJECTDATA data,LPDWORD count,DWORD flags){HRESULT hr=originalDeviceData.load()(self,stride,data,count,flags);if(SUCCEEDED(hr)&&open&&!OwnInput()&&count)*count=0;return hr;}
+bool Key(int key){bool before=ownInput;ownInput=true;auto fn=originalAsync.load();SHORT v=fn?fn(key):GetAsyncKeyState(key);ownInput=before;return (v&0x8000)!=0;}
 void InstallInput(){
- if(inputInstalled.exchange(true))return;
+ static ULONGLONG nextAttempt=0;
+ const auto now=GetTickCount64();
+ if(inputInstalled||now<nextAttempt)return;
+ nextAttempt=now+5000;
  HMODULE user=GetModuleHandleW(L"user32.dll");bool a=Hook((void*)GetProcAddress(user,"GetAsyncKeyState"),(void*)KeyFilter,originalAsync);bool b=Hook((void*)GetProcAddress(user,"GetKeyboardState"),(void*)KeyboardFilter,originalKeyboard);bool c=Hook((void*)GetProcAddress(user,"GetRawInputData"),(void*)RawFilter,originalRaw);
- auto cursor=(void*)GetProcAddress(user,"SetCursorPos");bool warp=Hook(cursor,(void*)CursorFilter,originalCursorPos);auto physical=(void*)GetProcAddress(user,"SetPhysicalCursorPos");if(physical&&physical!=cursor)Hook(physical,(void*)PhysicalCursorFilter,originalPhysicalCursor);bool clip=Hook((void*)GetProcAddress(user,"ClipCursor"),(void*)ClipFilter,originalClip);
- bool d=false,e=false;IDirectInput8W* di=nullptr;IDirectInputDevice8W* keyboard=nullptr;
- if(SUCCEEDED(DirectInput8Create(GetModuleHandleW(nullptr),DIRECTINPUT_VERSION,IID_IDirectInput8W,(void**)&di,nullptr))&&di){if(SUCCEEDED(di->CreateDevice(GUID_SysKeyboard,&keyboard,nullptr))&&keyboard){auto** vt=*(void***)keyboard;d=Hook(vt[9],(void*)DeviceStateFilter,originalDeviceState);e=Hook(vt[10],(void*)DeviceDataFilter,originalDeviceData);keyboard->Release();}di->Release();}
- RuntimeLog("Input capture installed: async=%d keyboard=%d raw=%d direct-state=%d direct-buffer=%d cursor-warp=%d clip=%d",a,b,c,d,e,warp,clip);
+ auto cursor=(void*)GetProcAddress(user,"SetCursorPos");bool warp=Hook(cursor,(void*)CursorFilter,originalCursorPos);auto physical=(void*)GetProcAddress(user,"SetPhysicalCursorPos");bool physicalOk=!physical||physical==cursor||Hook(physical,(void*)PhysicalCursorFilter,originalPhysicalCursor);bool clip=Hook((void*)GetProcAddress(user,"ClipCursor"),(void*)ClipFilter,originalClip);
+ bool d=originalDeviceState.load()!=nullptr,e=originalDeviceData.load()!=nullptr;IDirectInput8W* di=nullptr;IDirectInputDevice8W* keyboard=nullptr;
+ if((!d||!e)&&SUCCEEDED(DirectInput8Create(GetModuleHandleW(nullptr),DIRECTINPUT_VERSION,IID_IDirectInput8W,(void**)&di,nullptr))&&di){if(SUCCEEDED(di->CreateDevice(GUID_SysKeyboard,&keyboard,nullptr))&&keyboard){auto** vt=*(void***)keyboard;d=Hook(vt[9],(void*)DeviceStateFilter,originalDeviceState);e=Hook(vt[10],(void*)DeviceDataFilter,originalDeviceData);keyboard->Release();}di->Release();}
+ inputInstalled=a&&b&&c&&d&&e&&warp&&physicalOk&&clip;
+ static unsigned last=~0u;
+ const unsigned mask=unsigned(a)|b<<1|c<<2|d<<3|e<<4|warp<<5|clip<<6|physicalOk<<7;
+ if(mask!=last)RuntimeLog("Input capture async=%d keyboard=%d raw=%d direct-state=%d direct-buffer=%d cursor-warp=%d physical=%d clip=%d",a,b,c,d,e,warp,physicalOk,clip);
+ last=mask;
 }
 LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
  std::lock_guard lock(renderMutex);
  if(msg==WM_KILLFOCUS||(msg==WM_ACTIVATEAPP&&!w)){std::lock_guard stateLock(app::Get().mutex);app::Get().keysAllowed=false;app::Get().keysPrimed=false;}
- bool menuKey=false,capturing=false;{std::lock_guard stateLock(app::Get().mutex);menuKey=app::IsMenuKey((int)w,app::Get().data);capturing=app::Get().captureHotkey!=0;}
+ bool menuKey=false,capturing=false;if(msg==WM_KEYDOWN){std::lock_guard stateLock(app::Get().mutex);menuKey=app::IsMenuKey((int)w,app::Get().data);capturing=app::Get().captureHotkey!=0;}
  if(msg==WM_KEYDOWN&&menuKey&&!(l&(1LL<<30))&&!Key(VK_CONTROL)){
   if(capturing)return 0;
   DWORD now=GetTickCount();if((DWORD)(now-messageToggleAt.load())>250){SetVisible(!open);messageToggleAt=now;}return 0;
@@ -115,9 +134,9 @@ bool Common(HWND hwnd){
  auto* co=st.Colors;co[ImGuiCol_WindowBg]={.078f,.094f,.125f,.97f};co[ImGuiCol_ChildBg]={.122f,.149f,.188f,.98f};co[ImGuiCol_Border]={.24f,.29f,.36f,.8f};co[ImGuiCol_Text]={.945f,.957f,.972f,1};co[ImGuiCol_TextDisabled]={.60f,.66f,.72f,1};co[ImGuiCol_FrameBg]={.145f,.18f,.227f,1};co[ImGuiCol_Button]={.13f,.30f,.35f,1};co[ImGuiCol_ButtonHovered]={.18f,.45f,.51f,1};co[ImGuiCol_ButtonActive]={.23f,.62f,.68f,1};co[ImGuiCol_Header]={.13f,.30f,.35f,1};co[ImGuiCol_HeaderHovered]={.18f,.45f,.51f,1};co[ImGuiCol_HeaderActive]={.23f,.55f,.61f,1};co[ImGuiCol_CheckMark]={.33f,.72f,.78f,1};co[ImGuiCol_SliderGrab]=co[ImGuiCol_CheckMark];co[ImGuiCol_TabSelected]={.13f,.30f,.35f,1};
  if(!ImGui_ImplWin32_Init(hwnd)){ImGui::DestroyContext();return false;}commonReady=true;return true;
 }
-void Teardown(){
- if(ready){if(is12)dx12::Shutdown();else{ImGui_ImplDX11_Shutdown();if(rtv){rtv->Release();rtv=nullptr;}if(context11){context11->Release();context11=nullptr;}if(device11){device11->Release();device11=nullptr;}}}
- if(commonReady){ImGui_ImplWin32_Shutdown();ImGui::DestroyContext();commonReady=false;}ready=false;bound=nullptr;
+bool Teardown(){
+ if(is12){if(ready&&!dx12::Shutdown())return false;}else{if(ready)ImGui_ImplDX11_Shutdown();if(rtv){rtv->Release();rtv=nullptr;}if(context11){context11->Release();context11=nullptr;}if(device11){device11->Release();device11=nullptr;}}
+ if(commonReady){ImGui_ImplWin32_Shutdown();ImGui::DestroyContext();commonReady=false;}ready=false;bound=nullptr;return true;
 }
 bool Initialize(IDXGISwapChain* swap,ID3D12CommandQueue* queue,bool dx12Call){
  DXGI_SWAP_CHAIN_DESC desc{};if(FAILED(swap->GetDesc(&desc))||!desc.OutputWindow)return false;DWORD pid=0;GetWindowThreadProcessId(desc.OutputWindow,&pid);if(pid!=GetCurrentProcessId()||!IsWindowVisible(desc.OutputWindow))return false;
@@ -127,7 +146,7 @@ bool Initialize(IDXGISwapChain* swap,ID3D12CommandQueue* queue,bool dx12Call){
  window=desc.OutputWindow;if(!Common(window))return false;
  if(is12){if(!dx12::Init(swap,queue))return false;}else{if(FAILED(swap->GetDevice(IID_PPV_ARGS(&device11))))return false;device11->GetImmediateContext(&context11);if(!ImGui_ImplDX11_Init(device11,context11))return false;CreateRtv(swap);}
  if(!originalWnd)originalWnd=(WNDPROC)SetWindowLongPtrW(window,GWLP_WNDPROC,(LONG_PTR)WndProc);
- ready=true;bound=swap;firstTick=GetTickCount();NativeInputInitialize(window,panelFont==fonts::YaHei);RuntimeLog("In-game UI ready: %s hwnd=%p",is12?"DX12":"DX11",window);
+ ready=true;bound=swap;firstTick=GetTickCount();NativeInputInitialize(window,panelFont==fonts::YaHei);RuntimeLog("In-game UI ready: %s hwnd=%p",is12?"DX12":"DX11",window.load());
  return true;
 }
 HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
@@ -143,7 +162,7 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
    if(ready&&swap!=bound){DXGI_SWAP_CHAIN_DESC d{};if(SUCCEEDED(swap->GetDesc(&d))&&d.OutputWindow==window)Teardown();}
    if(ready&&swap==bound&&is12&&!dx12::UsesQueue(queue))Teardown();
    if(!ready&&!Initialize(swap,queue,dx12Call))Teardown();
-   if(ready&&swap==bound){
+   if(ready&&swap==bound&&(!is12||dx12::UsesQueue(queue))){
 #ifdef WORLDDIFF_DISSOLVE_PROBE
     if(is12)worlddiff::dissolve_probe::NextFrame();
 #endif
@@ -151,13 +170,27 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
     if(is12)worlddiff::scene_handoff::NextFrame();
 #endif
     worlddiff::scene_renderer::NextFrame(is12);
-    int key;std::string menuLabel;float uiScale;bool startupNotice,capturing;app::UiTheme uiTheme;{std::lock_guard stateLock(app::Get().mutex);uiScale=app::Get().data.scale;uiTheme=app::Get().data.theme;key=app::Get().data.menuKey;menuLabel=app::MenuKeyName(app::Get().data);capturing=app::Get().captureHotkey!=0;startupNotice=app::Get().loaded&&app::Get().data.showStartupNotice;}
+    // Reuse the last coherent preferences while a background update owns
+    // the document. Short mouse and cursor messages also avoid this lock.
+    static int key=0;static std::string menuLabel;
+    static float uiScale=1;static bool startupNotice=false,capturing=false;
+    static app::UiTheme uiTheme=app::UiTheme::Basic;
+    {
+     auto& state=app::Get();
+     std::unique_lock stateLock(state.mutex,std::try_to_lock);
+     if(stateLock){
+      uiScale=state.data.scale;uiTheme=state.data.theme;
+      if(key!=state.data.menuKey||menuLabel.empty())menuLabel=app::MenuKeyName(state.data);
+      key=state.data.menuKey;capturing=state.captureHotkey!=0;
+      startupNotice=state.loaded&&state.data.showStartupNotice;
+     }
+    }
     static unsigned previous=0;static bool panicPrevious=false;unsigned down=!Key(VK_CONTROL)?((Key(key?key:VK_F9)?1u:0u)|(!key&&Key(VK_HOME)?2u:0u)):0;if((down&~previous)&&!capturing&&GetForegroundWindow()==window&&(DWORD)(GetTickCount()-messageToggleAt.load())>250){SetVisible(!open);messageToggleAt=GetTickCount();}previous=down;
     if(!autoOpened&&RuntimeState()&&RuntimeState()->rowCount>0){std::lock_guard stateLock(app::Get().mutex);autoOpened=true;if(app::Get().data.autoOpen)SetVisible(true);}
     bool panic=Key(VK_CONTROL)&&Key(VK_F9)&&(GetForegroundWindow()==window||NativeInputOwnWindow(GetForegroundWindow()));if(panic&&!panicPrevious){std::lock_guard stateLock(app::Get().mutex);app::RestoreAll();}panicPrevious=panic;
     ownInput=true;if(is12)dx12::NewFrame();else ImGui_ImplDX11_NewFrame();ImGui_ImplWin32_NewFrame();ownInput=false;
     auto& io=ImGui::GetIO();io.MouseDrawCursor=open;ImGui::NewFrame();
-    {std::lock_guard stateLock(app::Get().mutex);auto& state=app::Get();std::array<bool,256> keys{};
+    if(std::unique_lock stateLock(app::Get().mutex,std::try_to_lock);stateLock){auto& state=app::Get();std::array<bool,256> keys{};
      if(state.data.hotkeysEnabled||state.captureHotkey)for(int i=1;i<256;i++)keys[i]=Key(i);
      bool focus=GetForegroundWindow()==window;bool input=NativeInputActive()||io.WantTextInput;
      app::ProcessPresetKeys(keys,focus&&!open&&!input,focus&&open&&!input,app::GameTextInputActive);
@@ -185,7 +218,7 @@ HRESULT ResizeCore(ResizeFn original,IDXGISwapChain* swap,UINT count,UINT w,UINT
  std::lock_guard lock(renderMutex);
  // Reinitialize from the new descriptor on the next game Present. This also
  // handles changes to buffer count/format and failed ResizeBuffers calls.
- if(ready&&swap==bound)Teardown();
+ if(ready&&swap==bound&&!Teardown())return DXGI_ERROR_WAS_STILL_DRAWING;
  return original(swap,count,w,h,fmt,flags);
 }
 template<size_t I> HRESULT WINAPI ResizeEntry(IDXGISwapChain* swap,UINT count,UINT w,UINT h,DXGI_FORMAT fmt,UINT flags){
@@ -220,7 +253,7 @@ void Capture11(safetyhook::Context& ctx){CapturePresent(ctx,false);}
 #include "SilverBindingEvents.inl"
 #endif
 bool Visible(){return open.load();}
-void SetVisible(bool show){bool old=open.exchange(show);if(!show){std::lock_guard stateLock(app::Get().mutex);app::Get().captureHotkey=0;app::Get().keysAllowed=false;}if(show)inputRequested=true;if(old!=show){if(show){ownInput=true;if(originalClip)originalClip(nullptr);else ClipCursor(nullptr);ownInput=false;}else{NativeInputClose();std::lock_guard lock(clipMutex);if(originalClip)originalClip(hasGameClip&&GetForegroundWindow()==window?&lastGameClip:nullptr);}RuntimeLog("Panel %s (blocked cursor warps=%llu)",show?"opened":"closed",blockedWarps.load());}}
+void SetVisible(bool show){bool old=open.exchange(show);if(!show){std::lock_guard stateLock(app::Get().mutex);app::Get().captureHotkey=0;app::Get().keysAllowed=false;}if(show)inputRequested=true;if(old!=show){if(show){ownInput=true;if(originalClip)originalClip.load()(nullptr);else ClipCursor(nullptr);ownInput=false;}else{NativeInputClose();std::lock_guard lock(clipMutex);if(originalClip)originalClip.load()(hasGameClip&&GetForegroundWindow()==window?&lastGameClip:nullptr);}RuntimeLog("Panel %s (blocked cursor warps=%llu)",show?"opened":"closed",blockedWarps.load());}}
 const char* BackendStatus(){return ready?(is12?"DirectX 12 · 游戏命令队列":"DirectX 11"):deviceLost?"设备已重置，面板停止":"等待游戏渲染";}
 void WorkerTick(){
 #ifdef WORLDDIFF_SILVER_FLOW
@@ -228,7 +261,7 @@ void WorkerTick(){
 #endif
  if(inputRequested&&!inputInstalled)InstallInput();
  static std::string last;std::ifstream f(PluginDirectory()/L"WorldDiff"/L"WorldDiff.control",std::ios::binary);std::string command;std::getline(f,command);if(command.empty()||command==last)return;last=command;
- if(command.rfind("open",0)==0)SetVisible(true);else if(command.rfind("close",0)==0)SetVisible(false);else if(command.rfind("reload",0)==0){std::lock_guard lock(app::Get().mutex);app::Load();}else if(command.rfind("save",0)==0){std::lock_guard lock(app::Get().mutex);app::Save();}
+ if(command.rfind("open",0)==0)SetVisible(true);else if(command.rfind("close",0)==0)SetVisible(false);else if(command.rfind("reload",0)==0){std::lock_guard lock(app::Get().mutex);if(!app::Get().conflict&&(!app::Get().dirty||app::Save()))app::Load();}else if(command.rfind("save",0)==0){std::lock_guard lock(app::Get().mutex);app::Save();}
 }
 bool Install(){
  const uintptr_t base=(uintptr_t)GetModuleHandleW(nullptr);

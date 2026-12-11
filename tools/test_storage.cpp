@@ -1,4 +1,5 @@
 #include "../src/State.h"
+#include "../src/Multiplayer.h"
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
@@ -31,8 +32,10 @@ struct LiveFixture {
 };
 static bool Memory(uintptr_t p,void* out,size_t n){SIZE_T got=0;return ReadProcessMemory(GetCurrentProcess(),(void*)p,out,n,&got)&&got==n;}
 static void Follow(const OutfitSnapshot& snapshot){FollowPlayerOutfit(snapshot);Get().outfitSince=GetTickCount()-400;FollowPlayerOutfit(snapshot);}
+#include "test_storage_regressions.inl"
 int main(int argc,char** argv){try{
  unsigned checks=0;auto check=[&](bool good,const char* why){++checks;if(!good)throw std::runtime_error(why);};auto root=fs::temp_directory_path()/(L"WorldDiff117Storage_"+std::to_wstring(GetTickCount64()));auto& s=Get();
+ CheckDraftAndRuntime(root/L"regressions",check);Reset(root/L"before-init");
  auto plugins=root/L"game/nativePC/plugins";
  Initialize(nullptr,plugins,root/L"game");
  check(s.storageReady&&fs::is_regular_file(s.configPath),"first startup creates Settings.cfg");
@@ -172,13 +175,24 @@ int main(int argc,char** argv){try{
   replacement.replace(stampPos,oldStamp.size(),stampPrefix.str()+std::to_string(StableModelStamp(updatedLeg)));
   replacement.replace(replacement.find("衣服"),std::string("衣服").size(),"Mod 新预设");
 
-  Follow(mixed);
+  auto mixedLeg=inspected;
+  mixedLeg.paths[4]=bathSnapshot.paths[4];
+  mixedLeg.resources[4]=bathSnapshot.resources[4];
+  mixedLeg.contexts[4]=bathSnapshot.contexts[4];
+  Follow(mixedLeg);
+  Write(path,replacement);
+  Follow(next);
+  check(s.outfit.ready&&Find(group)&&Find(group)->name=="Mod 新预设"&&Read(path)==replacement,
+        "updating an unworn leg does not require a recovery operation");
+  Write(path,original);
+  Follow(mixedLeg);
   Write(path,replacement);
   Find(group)->name="未保存的本机编辑";Changed();
   Follow(next);
   check(!s.outfit.ready&&Find(group)&&Find(group)->name=="未保存的本机编辑"&&Read(path)==replacement,
         "a real edit conflict preserves the draft and the externally replaced preset");
-  Find(group)->name="衣服";
+  check(ResolveProfileConflict(true),"archive the previous draft and accept the external file");
+  check(!ProfileBackups(a.equip).empty(),"conflicting local draft has a durable backup");
   Follow(next);
   check(s.outfit.ready&&!s.outfitChanging&&IsLocalModelContext(next.contexts[4])&&Find(group)&&
         Find(group)->name=="Mod 新预设"&&Read(path)==replacement,

@@ -14,6 +14,12 @@ build.cmd
 
 ## 不需要游戏资源的检查
 
+在仓库根目录用 PowerShell 运行以下命令。输出目录请换成尚不存在的绝对路径。
+
+    .\tools\test-offline.ps1 -OutputRoot (Join-Path $env:TEMP ('WorldDiff-' + [guid]::NewGuid()))
+
+脚本会复制源码、依赖和测试到独立目录，按顺序编译并执行 16 组离线测试。每组日志和汇总保存在 log 下，任何一组失败都会返回失败状态。加上 -IncludeDesktop 可另跑原生输入窗口测试，使用 -Only storage,render-compat 可指定分组。测试不安装 DLL，不读取个人预设。需要历史资料或游戏资源的测试仍需另行提供夹具。
+
 下列脚本先编译测试程序，成功后再运行相应 EXE。例如：
 
 ```bat

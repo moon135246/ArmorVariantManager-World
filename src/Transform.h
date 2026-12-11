@@ -9,13 +9,18 @@ namespace worlddiff::app {
 enum class ConditionKind : int { WeaponState, LongSword, DualBlades, InsectGlaive, Enhanced, Health, WeaponType, ActionLmt, BowCharge, HammerCharge, ChargeBlade, SwitchAxe, OtherWeapons, Count };
 inline constexpr int kTransformCategories=9;
 struct Condition {
+ bool operator==(const Condition&)const=default;
  ConditionKind kind=ConditionKind::WeaponState;
  int state=0,weapon=-1,minimum=0,maximum=65535;
  float healthMin=0,healthMax=50;
  bool lowerOpen=false,latch=false;
 };
-struct TransformTarget {uint64_t group=0,preset=0;bool stockBase=false;};
+struct TransformTarget {
+ bool operator==(const TransformTarget&)const=default;
+ uint64_t group=0,preset=0;bool stockBase=false;
+};
 struct TransformRule {
+ bool operator==(const TransformRule&)const=default;
  uint64_t id=0;std::string name,scope;bool enabled=true;int priority=1;
  Condition condition;std::vector<TransformTarget> targets;
 };
@@ -32,6 +37,7 @@ inline bool UsesWeaponState(const PlayerSnapshot& player,int weapon){
  return player.weapon==weapon||(player.savePreview&&player.weapon<0);
 }
 struct TransformMode {
+ bool operator==(const TransformMode&)const=default;
  bool enabled=false,parallel=false;int selected=0;
  std::array<bool,kTransformCategories> categories{{true}};
  std::array<int,kTransformCategories> priorities{{1,2,3,4,5,6,7,8,9}};
@@ -80,7 +86,8 @@ void UpgradeTransformDocument(Document&,unsigned version);
 void MigrateOtherWeapons(Document&);
 PlayerSnapshot ReadPlayerSnapshot();
 PlayerSnapshot SavePreviewPlayerSnapshot(uintptr_t entity,int weapon);
-void EvaluateTransforms(const Document&,TransformRuntime&,const PlayerSnapshot&);
+void EvaluateTransforms(const Document&,TransformRuntime&,const PlayerSnapshot&,
+                        const Document* switches=nullptr,const std::string* scope=nullptr);
 void UpdateTransforms();
 void ResetTransforms();
 const Rules& EffectiveRules(const Group&);

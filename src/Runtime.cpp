@@ -177,7 +177,7 @@ std::vector<uintptr_t*> QueryDispatchSlots(uintptr_t module,uintptr_t target){
  if(result.size()>4096)return {};
  return result;
 }
-DWORD WINAPI Start(void* arg){
+DWORD WINAPI Start(void* arg)try{
  wchar_t full[32768];GetModuleFileNameW((HMODULE)arg,full,32768);std::wstring folder=full;folder.resize(folder.find_last_of(L"\\/")+1);pluginDirectory=folder;logPath=folder+L"WorldDiff104.log";
  std::wstring name=std::wstring(kMappingPrefix)+std::to_wstring(GetCurrentProcessId());
  mapping=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(SharedState),name.c_str());
@@ -209,7 +209,10 @@ DWORD WINAPI Start(void* arg){
 #ifdef WORLDDIFF_HEIGHT_TRIAL
  height_trial::Install();
 #endif
- for(;;){visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();overlay::WorkerTick();
+ ULONGLONG lastFailure=0;
+ for(;;){
+  try{
+   visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();overlay::WorkerTick();
 #ifdef WORLDDIFF_DISSOLVE_PROBE
   dissolve_probe::Tick(pluginDirectory / L"WorldDiff");
 #endif
@@ -220,7 +223,22 @@ DWORD WINAPI Start(void* arg){
 #ifdef WORLDDIFF_HEIGHT_TRIAL
   height_trial::Tick();
 #endif
-  Sleep(100);}
+  }catch(...){
+   // A failed update cannot leave a stale actor policy driving the render hook.
+   renderPolicies.store({},std::memory_order_release);
+   const auto now=GetTickCount64();
+   if(!lastFailure||now-lastFailure>=5000){
+    Log("WorldDiff: worker update failed, visibility suspended until recovery");
+    lastFailure=now;
+   }
+   Sleep(900);
+  }
+  Sleep(100);
+ }
+}catch(...){
+ if(shared){InterlockedExchange(&shared->ready,0);InterlockedExchange(&shared->enabled,0);}
+ Log("WorldDiff: startup failed, overrides disabled");
+ return 0;
 }
 }
 namespace worlddiff {

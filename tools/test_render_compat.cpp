@@ -21,7 +21,7 @@ void Hr(HRESULT hr,const char* why){Check(SUCCEEDED(hr),why);}
 
 struct QueueProxy final : ID3D12CommandQueue {
  ID3D12CommandQueue* real; ID3D12Device* expected; ULONG refs=1;
- unsigned executes=0,deviceRequests=0; bool nullDevice=false,failDevice=false,mismatch=false;
+ unsigned executes=0,deviceRequests=0; bool failSignal=false,nullDevice=false,failDevice=false,mismatch=false;
  QueueProxy(ID3D12CommandQueue* q,ID3D12Device* d):real(q),expected(d){}
  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out)override {
   if(!out)return E_POINTER;*out=nullptr;
@@ -46,7 +46,7 @@ struct QueueProxy final : ID3D12CommandQueue {
  void STDMETHODCALLTYPE SetMarker(UINT a,const void* b,UINT c)override{real->SetMarker(a,b,c);}
  void STDMETHODCALLTYPE BeginEvent(UINT a,const void* b,UINT c)override{real->BeginEvent(a,b,c);}
  void STDMETHODCALLTYPE EndEvent()override{real->EndEvent();}
- HRESULT STDMETHODCALLTYPE Signal(ID3D12Fence* a,UINT64 b)override{return real->Signal(a,b);}
+ HRESULT STDMETHODCALLTYPE Signal(ID3D12Fence* a,UINT64 b)override{return failSignal?E_FAIL:real->Signal(a,b);}
  HRESULT STDMETHODCALLTYPE Wait(ID3D12Fence* a,UINT64 b)override{return real->Wait(a,b);}
  HRESULT STDMETHODCALLTYPE GetTimestampFrequency(UINT64* a)override{return real->GetTimestampFrequency(a);}
  HRESULT STDMETHODCALLTYPE GetClockCalibration(UINT64* a,UINT64* b)override{return real->GetClockCalibration(a,b);}
@@ -126,10 +126,38 @@ int main(){try{
   Check(dx12::Init(&swap,&queue),"initialize with proxy queue and unrelated swap device");
   Check(dx12::Init(&swap,&queue),"idempotent initialize");Check(dx12::UsesQueue(&queue)&&!dx12::UsesQueue(realQueue.Get()),"keep exact proxy identity");
   for(int frame=0;frame<5;++frame){
-   dx12::NewFrame();ImGui::NewFrame();ImGui::GetBackgroundDrawList()->AddRectFilled({2,2},{80,80},IM_COL32(255,80,40,255));ImGui::Render();dx12::Render(ImGui::GetDrawData());
+   dx12::NewFrame();ImGui::NewFrame();ImGui::GetBackgroundDrawList()->AddRectFilled({2,2},{80,80},IM_COL32(255,80,40,255));ImGui::Render();
+   queue.failSignal=(cycle==0&&frame==4);
+   dx12::Render(ImGui::GetDrawData());
+   if(queue.failSignal){
+    Check(!dx12::UsesQueue(&queue),"failed render marker suspends allocator reuse");
+    const auto executed=queue.executes;
+    dx12::Render(ImGui::GetDrawData());
+    Check(queue.executes==executed,"unconfirmed commands never submitted twice");
+    queue.failSignal=false;
+   }
    Hr(realSwap->Present(0,0),"present rendered fixture");
   }
-  dx12::Shutdown();Check(queue.refs==1&&swap.refs==1,"shutdown releases exact held queue and swap");
+  if(cycle==1){
+   ComPtr<ID3D12Fence> gate;
+   Hr(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&gate)),"gate");
+   Hr(realQueue->Wait(gate.Get(),1),"hold drain behind gate");
+   const bool drained=dx12::Shutdown();
+   Hr(gate->Signal(1),"release gate");
+   Check(!drained&&queue.refs>1&&swap.refs>1,"timeout retains pending resources");
+  }
+  if(cycle==2){
+   ComPtr<ID3D12Fence> finished;
+   Hr(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&finished)),"test fence");
+   Hr(realQueue->Signal(finished.Get(),1),"test marker");
+   Hr(finished->SetEventOnCompletion(1,nullptr),"wait for WARP");
+   Check(finished->GetCompletedValue()==1,"fixture completed before signal fault");
+   queue.failSignal=true;
+   Check(!dx12::Shutdown()&&queue.refs>1&&swap.refs>1,"failed marker keeps context and resources alive");
+   Check(!dx12::UsesQueue(&queue),"drawing suspended while shutdown pending");
+   queue.failSignal=false;
+  }
+  Check(dx12::Shutdown(),"queue drained");Check(queue.refs==1&&swap.refs==1,"shutdown releases exact held queue and swap");
  }
  Check(swap.deviceRequests==0,"never use Swapchain GetDevice for DX12 resources");
  Check(queue.executes>=15&&!queue.mismatch,"font upload and rendering use queue-compatible lists");

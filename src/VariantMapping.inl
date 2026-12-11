@@ -10,7 +10,7 @@ struct VariantMapping {
  std::set<Target> conflictingMembers;
  std::vector<std::string> missingNames,addedNames;
  size_t oldNames=0,newNames=0,sharedNames=0,unknownNames=0,controlled=0,resolved=0;
- bool malformed=false,catalogFallback=false;
+ bool malformed=false,catalogFallback=false,budgetExceeded=false;
 
  VariantMapping(const File& file,const std::vector<const Model*>& models){
   catalogFallback=file.catalogFallback;
@@ -60,6 +60,7 @@ struct VariantMapping {
   auto link=[&](const Target& old,const Target& dest){
    matches.emplace(old,dest);claimed.insert(dest);parts.insert(ProfilePart(dest.model));
   };
+  size_t remaining=32768;
   for(auto& [hash,bucket]:buckets){
    if(collisions.count(hash)||bucket.oldRows.empty()||bucket.newRows.empty())continue;
    bool named=compatibleNames.count(hash)!=0;
@@ -68,41 +69,59 @@ struct VariantMapping {
    if(named&&bucket.oldRows.size()==1&&bucket.newRows.size()==1){
     link(bucket.oldRows.front().target,bucket.newRows.front().target);continue;
    }
-   for(auto& old:bucket.oldRows)if(identical.count(old.target.model)){
-    for(auto& now:bucket.newRows)if(old.target==now.target){link(old.target,now.target);break;}
+   // A unique edge with all three pieces of evidence dominates every
+   // weaker edge. Resolve those before considering the remaining pairs.
+   using Key=std::tuple<std::string,uint32_t,uint32_t,uint32_t>;
+   std::map<Key,std::pair<std::vector<size_t>,std::vector<size_t>>> exact;
+   auto key=[](const Row& row){return Key{ProfilePart(row.target.model),row.vertices,row.indices,row.lod};};
+   auto& src=bucket.oldRows;auto& dst=bucket.newRows;
+   for(size_t i=0;i<src.size();i++){
+    const auto& row=src[i];
+    auto found=materialOf.find(row.target);
+    if(identical.contains(row.target.model)&&found!=materialOf.end()&&found->second.value==hash)
+     link(row.target,row.target);
+    else if(row.vertices&&row.indices)exact[key(row)].first.push_back(i);
    }
-   // Commit only mutually unique, non-dominated candidates. Conflicting evidence
-   // (same part versus matching geometry elsewhere) leaves both candidates pending.
-   bool progress=true;
-   while(progress){
-    progress=false;
-    struct Edge {Target old,dest;unsigned evidence;};
+   for(size_t i=0;i<dst.size();i++)if(!claimed.contains(dst[i].target)&&dst[i].vertices&&dst[i].indices)
+    exact[key(dst[i])].second.push_back(i);
+   for(const auto& [signature,indices]:exact)if(indices.first.size()==1&&indices.second.size()==1)
+    link(src[indices.first.front()].target,dst[indices.second.front()].target);
+   // Resolve only mutually unique, non-dominated edges. Never guess if a
+   // pathological material bucket would exhaust the per-document budget.
+   std::vector<std::string> fromParts,toParts;
+   for(auto& row:src)fromParts.push_back(ProfilePart(row.target.model));
+   for(auto& row:dst)toParts.push_back(ProfilePart(row.target.model));
+   for(;;){
+    std::vector<size_t> from,to;
+    for(size_t i=0;i<src.size();++i)if(!matches.contains(src[i].target))from.push_back(i);
+    for(size_t j=0;j<dst.size();++j)if(!claimed.contains(dst[j].target))to.push_back(j);
+    if(from.empty()||to.empty())break;
+    if(from.size()>remaining/to.size()){budgetExceeded=true;break;}
+    remaining-=from.size()*to.size();
+    struct Edge {size_t i,j;unsigned evidence;};
     std::vector<Edge> edges;
-    for(auto& old:bucket.oldRows)if(!matches.count(old.target))
-     for(auto& now:bucket.newRows)if(!claimed.count(now.target)){
-      bool geometry=old.vertices&&old.indices&&old.vertices==now.vertices&&old.indices==now.indices;
-      bool lod=old.lod==now.lod;
-      if(!named&&!(geometry&&lod))continue;
-      unsigned evidence=(ProfilePart(old.target.model)==ProfilePart(now.target.model)?1u:0u)|(lod?2u:0u)|(geometry?4u:0u);
-      if(evidence)edges.push_back({old.target,now.target,evidence});
-     }
-    std::map<Target,unsigned> oldEvidence,newEvidence;
-    for(auto& edge:edges){
-     oldEvidence[edge.old]|=1u<<edge.evidence;
-     newEvidence[edge.dest]|=1u<<edge.evidence;
+    std::vector<unsigned> left(src.size()),right(dst.size()),lc(src.size()),rc(dst.size());
+    for(auto i:from)for(auto j:to){
+     auto& old=src[i];auto& now=dst[j];
+     bool geometry=old.vertices&&old.indices&&old.vertices==now.vertices&&old.indices==now.indices;
+     bool lod=old.lod==now.lod;
+     if(!named&&!(geometry&&lod))continue;
+     unsigned evidence=(fromParts[i]==toParts[j]?1u:0u)|(lod?2u:0u)|(geometry?4u:0u);
+     if(!evidence)continue;
+     edges.push_back({i,j,evidence});
+     left[i]|=1u<<evidence;right[j]|=1u<<evidence;
     }
-    std::vector<Edge> best;
-    std::map<Target,size_t> oldCounts,newCounts;
     for(auto& edge:edges){
-     unsigned alternatives=oldEvidence.at(edge.old)|newEvidence.at(edge.dest);
-     bool dominated=false;
+     unsigned alternatives=left[edge.i]|right[edge.j];
      for(unsigned mask=1;mask<=7;mask++)
-      if(mask!=edge.evidence&&(alternatives&(1u<<mask))&&(edge.evidence|mask)==mask){dominated=true;break;}
-     if(!dominated){best.push_back(edge);oldCounts[edge.old]++;newCounts[edge.dest]++;}
+      if(mask!=edge.evidence&&(alternatives&(1u<<mask))&&(edge.evidence|mask)==mask){edge.evidence=0;break;}
+     if(edge.evidence){lc[edge.i]++;rc[edge.j]++;}
     }
-    for(auto& edge:best)if(oldCounts.at(edge.old)==1&&newCounts.at(edge.dest)==1){
-     link(edge.old,edge.dest);progress=true;
+    bool progress=false;
+    for(auto& edge:edges)if(edge.evidence&&lc[edge.i]==1&&rc[edge.j]==1){
+     link(src[edge.i].target,dst[edge.j].target);progress=true;
     }
+    if(!progress)break;
    }
   }
   std::map<Target,std::map<uint64_t,std::set<Target>>> owners;
@@ -120,7 +139,7 @@ struct VariantMapping {
  bool sameFamily()const{
   // This threshold identifies the template family only. Each rule still needs
   // its own unambiguous mapping, and unresolved rules remain in the document.
-  return !malformed&&!catalogFallback&&!unknownNames&&similarity()>=.95;
+  return !budgetExceeded&&!malformed&&!catalogFallback&&!unknownNames&&similarity()>=.95;
  }
  bool strong()const{return sameFamily()&&(!controlled||resolved>0);}
  std::optional<Target> resolve(const Target& target)const{

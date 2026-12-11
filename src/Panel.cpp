@@ -23,6 +23,13 @@ char profileName[256]{};
 std::string exportSelection,exportConflict,exportError;
 std::vector<std::string> exportFiles;
 std::vector<ProfileCandidate> profileFiles;
+struct TemplateSearch {
+ std::future<std::vector<ProfileCandidate>> task;
+ std::string scope;
+ uint64_t outfitRevision=0,documentRevision=0;
+ bool autoApply=false;
+};
+TemplateSearch templateSearch;
 std::string selectedProfileFile;
 std::vector<std::string> backupFiles;std::string displayedOutfit;
 uint64_t editingMembers=0,confirmGroup=0,confirmPreset=0,renameGroup=0;
@@ -203,7 +210,7 @@ void PresetsPane(float width,float height){
  if(g&&g->presets.empty())ImGui::TextColored(muted,"尚无预设\n先调整右侧显隐，再保存");ImGui::EndChild();
  BeginActions("预设操作",actionsHeight);
  ImGui::TextColored(muted,"保存当前分组的状态");float saveWidth=S(124),inputWidth=std::max(S(60),ImGui::GetContentRegionAvail().x-saveWidth-S(8));ImGui::SetNextItemWidth(inputWidth);TextField("##预设名称","新预设名称",presetName,sizeof(presetName));ImGui::SameLine(0,S(8));ImGui::BeginDisabled(!g||!presetName[0]);
- if(ActionButton("保存新预设",Icon::Save,saveWidth,ImGui::GetFrameHeight()/PanelScale())){if(SavePreset(*g,presetName)){presetName[0]=0;}else s.notice="预设名为空或已存在，请使用覆盖";}ImGui::EndDisabled();
+ if(ActionButton("保存新预设",Icon::Save,saveWidth,ImGui::GetFrameHeight()/PanelScale())){if(SavePreset(*g,presetName)){presetName[0]=0;}else if(g->presets.size()<MaxPresetsPerGroup)s.notice="预设名为空或已存在，请使用覆盖";}ImGui::EndDisabled();
  Preset* selected=nullptr;if(g)for(auto& p:g->presets)if(p.id==g->selected)selected=&p;
  bool modified=selected&&(selected->rules.hidden!=g->working.hidden||selected->rules.shown!=g->working.shown);
  const bool preview=g&&PreviewPreset(*g);
@@ -496,7 +503,7 @@ void SettingsPanel(){
  }
  ImGui::EndDisabled();
  Tip("默认开启。开启时，已匹配装备的显示与隐藏以差分管理器为准；关闭时，变身插件实际命中的网格以变身结果为准，其余仍由差分管理器控制。支持基础变身插件和进阶版；暂停差分控制后恢复原有显隐。");
- ImGui::Separator();SectionTitle("配置与恢复");if(Button("立即保存配置")){if(Save())s.notice="配置已保存";else s.notice="配置保存失败，请检查目录是否可写";}ImGui::SameLine();ImGui::BeginDisabled(!CanEditScope(outfit)||outfit.empty());if(Button("恢复当前组")){if(auto* g=Find(groupId))Restore(*g);}ImGui::EndDisabled();
+ ImGui::Separator();SectionTitle("配置与恢复");if(Button("立即保存配置")){if(Save())s.notice="配置已保存";else if(s.notice.empty())s.notice="配置保存失败，请检查目录是否可写";}ImGui::SameLine();ImGui::BeginDisabled(!CanEditScope(outfit)||outfit.empty());if(Button("恢复当前组")){if(auto* g=Find(groupId))Restore(*g);}ImGui::EndDisabled();
  if(Button("暂停全部并恢复游戏显隐"))RestoreAll();Tip("不会删除任何已保存预设；重新启用控制后，可选择预设恢复方案。");
  ImGui::BeginDisabled(!CanEditScope(outfit)||outfit.empty());if(Button("重新读取当前装备文件")){if(ReloadEquipmentProfile(outfit)){groupId=Main(outfit).id;s.notice="已重新读取当前装备文件";}}ImGui::EndDisabled();
  ImGui::TextWrapped("Settings.cfg 只保存插件设置；当前装备的分组、预设、变身、网格顺序与备注保存在 Presets/装备编号.wdp。Templates 中的模板用于查找与分享，日常编辑不会写回模板。");
@@ -553,6 +560,18 @@ static bool BeginSizedManager(bool* open,bool waiting){
  if(s.panelSizeDirty&&ImGui::IsMouseReleased(0))s.panelSizeDirty=!app::SaveSettings();
  return visible;
 }
+static void ProfileConflictActions(){
+ auto& s=Get();
+ if(!s.conflict)return;
+ ImGui::TextWrapped("%s",s.conflict.reason.c_str());
+ ImGui::TextWrapped("旧编辑仍在内存中，自动保存已暂停。备份目录为 Backups/%s。",s.conflict.scope.c_str());
+ if(Button("另存旧草稿"))ArchiveConflictDraft();
+ ImGui::SameLine();
+ if(Button("备份并读取磁盘版"))ResolveProfileConflict(true);
+ ImGui::SameLine();
+ if(Button("重试保存"))ResolveProfileConflict(false);
+ if(!s.notice.empty())ImGui::TextWrapped("%s",s.notice.c_str());
+}
 void DrawPanel(){
  auto& s=app::Get();std::lock_guard lock(s.mutex);if(!s.loaded||ImGui::GetIO().DisplaySize.x<=30||ImGui::GetIO().DisplaySize.y<=30)return;
  const float scale=PanelScale();
@@ -562,14 +581,37 @@ void DrawPanel(){
  danger=paper::active?ImGui::ColorConvertU32ToFloat4(paper::colors->danger):ImVec4(.91f,.51f,.51f,1);
  if(tab!=4)updateTabVisible=false;if(tab!=2)s.captureHotkey=0;
  std::set<std::string> scopes,active;DWORD now=GetTickCount();for(auto& m:s.models)if(IsCurrentModel(m.relativePath)){scopes.insert(m.equip);if(s.trackingPlayer||s.lastSeen.count(m.relativePath)&&(DWORD)(now-s.lastSeen[m.relativePath])<1800)active.insert(m.equip);}
- std::string identity=outfit;if(s.trackingPlayer){identity=std::to_string(s.outfit.entity)+(s.outfit.savePreview?"/save":"/play");for(size_t i=0;i<5;i++)identity+=s.outfit.paths[i]+std::to_string(s.outfit.resources[i]);}
+ std::string identity=outfit;if(s.trackingPlayer){identity=std::to_string(s.outfit.entity)+(s.outfit.savePreview?"/save":"/play")+std::to_string(s.outfitRevision);for(size_t i=0;i<5;i++)identity+=s.outfit.paths[i]+std::to_string(s.outfit.resources[i]);}
  if(displayedOutfit!=identity){displayedOutfit=identity;creating=false;staged.clear();editingMembers=0;openMeshNote=false;confirmGroup=confirmPreset=renameGroup=0;reorderDrag.cancelled=true;if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);if(s.trackingPlayer)NativeInputClose();}
  if(s.trackingPlayer&&(!s.outfit.ready||s.outfitChanging||!s.storageReady))scopes.clear();
  if(outfit.empty()||(!active.empty()&&!active.count(outfit))){if(!active.empty())outfit=*active.begin();else if(!scopes.empty())outfit=*scopes.begin();}
  if(scopes.empty()||outfit.empty()){
-  ImGui::PushFont(nullptr,(paper::active?20.f:22.f)*scale);bool open=true;if(BeginSizedManager(&open,true)){ImGui::TextWrapped("%s",s.storageReady?"正在等待主角外观部位稳定加载…":s.notice.c_str());SidebarSpacing spacing(paper::active);PageTabs(true);if(tab==4)AboutPanel();else SettingsPanel();AutomationConflictPopup();}ImGui::End();ImGui::PopFont();if(!open)SetVisible(false);return;
+  ImGui::PushFont(nullptr,(paper::active?20.f:22.f)*scale);bool open=true;if(BeginSizedManager(&open,true)){if(s.conflict)ProfileConflictActions();
+   else ImGui::TextWrapped("%s",!s.storageReady?s.notice.c_str():!s.switchError.empty()?s.switchError.c_str():"正在等待主角外观部位稳定加载…");
+   SidebarSpacing spacing(paper::active);PageTabs(true);if(tab==4)AboutPanel();else SettingsPanel();AutomationConflictPopup();}ImGui::End();ImGui::PopFont();if(!open)SetVisible(false);return;
  }
  if(!scopes.count(outfit))outfit=*scopes.begin();
+ auto startSearch=[&](bool apply){
+  if(templateSearch.task.valid())return;
+  profileFiles.clear();
+  try{
+   templateSearch.scope=outfit;templateSearch.outfitRevision=s.outfitRevision;templateSearch.documentRevision=s.documentRevision;
+   templateSearch.autoApply=apply;templateSearch.task=BeginProfileSearch(outfit);
+  }catch(...){s.notice="无法启动模板查找，请稍后重试";}
+ };
+ if(templateSearch.task.valid()&&templateSearch.task.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+  try{
+   auto results=templateSearch.task.get();
+   if(templateSearch.scope!=outfit||templateSearch.outfitRevision!=s.outfitRevision||templateSearch.documentRevision!=s.documentRevision||s.conflict)
+    s.notice="外观或编辑内容已变更，请重新查找模板";
+   else if(!templateSearch.autoApply){
+    profileFiles=std::move(results);
+    if(std::none_of(profileFiles.begin(),profileFiles.end(),[](const auto& item){return item.file==selectedProfileFile;}))
+     selectedProfileFile.clear();
+   }
+   else if(ApplyUniqueProfile(outfit,results)){groupId=Main(outfit).id;creating=false;staged.clear();}
+  }catch(...){s.notice="模板查找失败，请稍后重试";}
+ }
  if(!Find(groupId)||Find(groupId)->scope!=outfit){groupId=Main(outfit).id;creating=false;staged.clear();}
  ImGui::PushFont(nullptr,(paper::active?20.f:22.f)*scale);bool open=true;ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(S(18),S(14)));
  if(BeginSizedManager(&open,false)){
@@ -588,11 +630,22 @@ void DrawPanel(){
   }else ImGui::TextColored(muted,"%s%s",s.outfit.savePreview?"存档预览 · ":"",status);
   ImGui::TableNextColumn();if(PanelCheckbox("启用",&s.data.enabled))Changed();ImGui::SameLine();if(Button("暂停并恢复",0,ButtonTone::Primary))RestoreAll();ImGui::EndTable();
   }ImGui::Separator();
+  ProfileConflictActions();
   bool requestFind=false,requestExport=false,headerTable=!s.data.hideDragHint&&ImGui::BeginTable("查找与提示",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX);if(headerTable){ImGui::TableSetupColumn("查找",ImGuiTableColumnFlags_WidthFixed,S(550));ImGui::TableSetupColumn("提示",ImGuiTableColumnFlags_WidthStretch);ImGui::TableNextColumn();}
-  if(Button("手动查找",0,ButtonTone::Primary)){profileFiles=FindProfiles(outfit);selectedProfileFile.clear();requestFind=true;}ImGui::SameLine();if(Button("自动查找")){if(AutoFindProfile(outfit)){groupId=Main(outfit).id;creating=false;staged.clear();}}
+  ImGui::BeginDisabled(templateSearch.task.valid()||bool(s.conflict));
+  if(Button("手动查找",0,ButtonTone::Primary)){selectedProfileFile.clear();startSearch(false);requestFind=true;}
+  ImGui::SameLine();if(Button(templateSearch.task.valid()?"查找中…":"自动查找"))startSearch(true);
+  ImGui::EndDisabled();
   ImGui::SameLine();ImGui::BeginDisabled(!CanEditScope(outfit));if(Button("导出预设")){profileName[0]=0;exportSelection.clear();exportConflict.clear();exportError.clear();requestExport=true;}ImGui::EndDisabled();ImGui::SameLine();if(PanelCheckbox("换装自动识别",&s.data.autoFind))Changed();
   if(headerTable){ImGui::TableNextColumn();DragHint();ImGui::EndTable();}if(requestFind)ImGui::OpenPopup("手动查找预设文件");if(requestExport)ImGui::OpenPopup("导出预设文件");
-  const auto stockMotion=PlanStockMotion(outfit);
+  static StockMotionPlan stockMotion;
+  static uint64_t plannedDocument=0,plannedOutfit=0;
+  static DWORD plannedAt=0;
+  if(!s.live||stockMotion.scope!=outfit||plannedDocument!=s.documentRevision||
+     plannedOutfit!=s.outfitRevision||now-plannedAt>=1000){
+   stockMotion=PlanStockMotion(outfit);
+   plannedDocument=s.documentRevision;plannedOutfit=s.outfitRevision;plannedAt=now;
+  }
   DrawStockMotion(scopes,stockMotion);
   auto bound=s.data.bindings.find(outfit);
   const std::string profileStatus=s.profileStatus.count(outfit)?s.profileStatus[outfit]:(bound==s.data.bindings.end()?"当前装备尚无预设，可查找模板或直接编辑":bound->second);
@@ -654,19 +707,20 @@ void DrawPanel(){
     }
     ImGui::PopID();
    }
-   if(profileFiles.empty())ImGui::TextWrapped("尚无模板。可将分享的 .wdp 放入 WorldDiff/Templates，再刷新列表。");
+   if(templateSearch.task.valid())ImGui::TextUnformatted("正在查找模板…");
+   else if(profileFiles.empty())ImGui::TextWrapped("尚无模板。可将分享的 .wdp 放入 WorldDiff/Templates，再刷新列表。");
    ImGui::EndChild();
    float right=ImGui::GetCursorPosX()+ImGui::GetContentRegionAvail().x;
    if(Button("刷新列表",0,ButtonTone::Primary)){
-    profileFiles=FindProfiles(outfit);
-    if(std::none_of(profileFiles.begin(),profileFiles.end(),[](const auto& f){return f.file==selectedProfileFile;}))selectedProfileFile.clear();
+    startSearch(false);
    }
    ImGui::SameLine();if(Button("取消##查找"))ImGui::CloseCurrentPopup();
    float applyWidth=ImGui::CalcTextSize("应用预设").x+2*ImGui::GetStyle().FramePadding.x+S(2);
    if(ImGui::GetItemRectMax().x+ImGui::GetStyle().ItemSpacing.x+applyWidth<=ImGui::GetWindowPos().x+right)ImGui::SameLine();
    ImGui::SetCursorPosX(right-applyWidth);
-   ImGui::BeginDisabled(selectedProfileFile.empty());
-   if(PanelButton("应用预设",{applyWidth,S(30)},ButtonTone::Primary)&&ApplyProfile(outfit,selectedProfileFile)){
+   const auto selectedFile=std::find_if(profileFiles.begin(),profileFiles.end(),[](const auto& item){return item.file==selectedProfileFile;});
+   ImGui::BeginDisabled(selectedFile==profileFiles.end()||templateSearch.scope!=outfit||templateSearch.outfitRevision!=s.outfitRevision);
+   if(PanelButton("应用预设",{applyWidth,S(30)},ButtonTone::Primary)&&selectedFile!=profileFiles.end()&&ApplyProfile(outfit,selectedProfileFile,selectedFile->fingerprint)){
     groupId=Main(outfit).id;creating=false;staged.clear();ImGui::CloseCurrentPopup();
    }
    ImGui::EndDisabled();ImGui::EndPopup();

@@ -4,7 +4,7 @@
 namespace worlddiff::app {
 struct PeerProfile {Document document;std::string revision;bool matched=false;};
 struct ActorModel {
- std::shared_ptr<const Model> model;uintptr_t meshes=0,names=0;
+ std::shared_ptr<const Model> model;uintptr_t meshes=0,names=0;uint64_t stamp=0;
 };
 struct ActorFrame {
  PlayerInstance instance;PlayerSnapshot player;

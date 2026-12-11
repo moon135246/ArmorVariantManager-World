@@ -31,10 +31,11 @@ bool LoadSettings(){
 }
 namespace {
 bool CompleteMapping(const std::string& scope,const File& file){
- return VariantMapping(file,CurrentModels(scope,true)).strong();
+ const auto models=CurrentModels(scope,true);
+ return MotionCompatible(file,scope,models)&&VariantMapping(file,models).strong();
 }
 bool MatchesEquipment(const std::string& scope,const File& file){
- if(file.source!=scope)return false;
+ if(file.source!=scope||!MotionCompatible(file,scope,CurrentModels(scope,true)))return false;
  for(auto* model:CurrentModels(scope,true)){
   auto path=Normalize(model->relativePath);auto stamp=file.stamps.find(path);
   if(stamp!=file.stamps.end()){if(stamp->second!=ModelStamp(*model))return false;continue;}
@@ -59,10 +60,15 @@ void StampCurrentViews(Document& document){auto& s=Get();for(auto& [target,view]
 }
 bool LoadEquipmentProfile(const std::string& scope){
  auto& s=Get();if(!EquipmentId(scope))return false;auto path=Folder()/PathUtf8(scope+".wdp");std::error_code ec;
+ s.acceptedProfiles.erase(scope);
+ if(s.conflict.scope==scope)s.conflict={};
+ s.profileWatches.erase(scope);
+ s.documentRevision++;
  if(!std::filesystem::exists(path,ec)&&!ec){EraseScope(scope);Main(scope);s.loadedScopes.insert(scope);s.blockedScopes.erase(scope);s.loadedFingerprints.erase(scope);s.profileSnapshots.erase(scope);s.profileStatus[scope]="当前装备尚无预设，可手动查找或自动查找模板";return true;}
- File file;bool readable=!ec&&ReadFile(path,file);
+ File file;std::string raw;
+ bool readable=!ec&&ReadProfileBytes(path,raw)&&ParseProfile(raw,file,true);
  if(!readable||!MatchesEquipment(scope,file)){
-  if(readable&&CompleteMapping(scope,file)&&ApplyFile(scope,file,scope+".wdp"))return true;
+  if(readable&&CompleteMapping(scope,file)&&ApplyFile(scope,file,scope+".wdp",true))return true;
   EraseScope(scope);Main(scope);s.loadedScopes.insert(scope);s.profileSnapshots.erase(scope);
   if(readable){
    s.blockedScopes.erase(scope);s.mismatchedScopes.insert(scope);s.loadedFingerprints[scope]=file.fingerprint;
@@ -76,9 +82,12 @@ bool LoadEquipmentProfile(const std::string& scope){
   }
   ResetTransforms();return false;
  }
- StampCurrentViews(file.document);InstallDocument(scope,std::move(file.document));s.loadedFingerprints[scope]=file.fingerprint;s.profileSnapshots[scope]=ProfileSnapshot(scope);s.profileStatus[scope]="已载入装备预设："+scope+".wdp";return true;
+ StampCurrentViews(file.document);InstallDocument(scope,std::move(file.document));
+ EnsureTransformMode(s.data,scope);
+ s.acceptedProfiles[scope]=std::move(raw);
+ s.loadedFingerprints[scope]=file.fingerprint;s.profileSnapshots[scope]=ProfileSnapshot(scope);s.profileStatus[scope]="已载入装备预设："+scope+".wdp";return true;
 }
-bool ReloadEquipmentProfile(const std::string& scope){auto& s=Get();if(!EquipmentId(scope))return false;if(HasConfiguration(scope)&&!Backup(scope,ProfileText(scope),"reload")){s.notice="当前编辑备份失败，未重新载入";return false;}bool okay=LoadEquipmentProfile(scope);TrimBackups(scope);return okay;}
+bool ReloadEquipmentProfile(const std::string& scope){auto& s=Get();if(!EquipmentId(scope))return false;if((HasConfiguration(scope)||HasProfileEdits(scope))&&!Backup(scope,ProfileText(scope),"reload")){s.notice="当前编辑备份失败，未重新载入";return false;}bool okay=LoadEquipmentProfile(scope);TrimBackups(scope);return okay;}
 std::vector<std::string> ProfileBackups(const std::string& scope){
  if(!EquipmentId(scope))return {};std::vector<std::string> names;std::error_code ec;auto folder=BackupFolder(scope);if(!std::filesystem::exists(folder,ec))return names;
  for(std::filesystem::directory_iterator it(folder,ec),end;it!=end&&!ec;it.increment(ec)){auto name=Utf8(it->path().filename().wstring());if(it->is_regular_file(ec)&&SafeFile(name))names.push_back(name);}std::sort(names.rbegin(),names.rend());return names;
@@ -86,7 +95,7 @@ std::vector<std::string> ProfileBackups(const std::string& scope){
 bool RestoreProfileBackup(const std::string& scope,const std::string& name){
  auto& s=Get();if(!CanEditScope(scope)||!SafeFile(name))return false;File file;if(!ReadFile(BackupFolder(scope)/PathUtf8(name),file)||!MatchesEquipment(scope,file)){s.notice="这份备份不匹配当前模型，未恢复";return false;}
  if(!SaveEquipmentProfiles())return false;std::string before;if(!ReadText(Folder()/PathUtf8(scope+".wdp"),before)||!Backup(scope,before,"restore"))return false;
- auto original=s.data;auto snapshots=s.profileSnapshots,loaded=s.loadedFingerprints;auto mismatched=s.mismatchedScopes;StampCurrentViews(file.document);InstallDocument(scope,std::move(file.document));s.profileSnapshots.erase(scope);if(!before.empty())s.loadedFingerprints[scope]=Fingerprint(before);
+ auto original=s.data;auto snapshots=s.profileSnapshots;auto loaded=s.loadedFingerprints;auto mismatched=s.mismatchedScopes;StampCurrentViews(file.document);InstallDocument(scope,std::move(file.document));s.profileSnapshots.erase(scope);if(!before.empty())s.loadedFingerprints[scope]=Fingerprint(before);
  if(!WriteProfile(scope,{},nullptr,mismatched.count(scope)!=0)){s.data=std::move(original);s.profileSnapshots=std::move(snapshots);s.loadedFingerprints=std::move(loaded);s.mismatchedScopes=std::move(mismatched);ResetTransforms();return false;}TrimBackups(scope);Changed("已恢复当前装备的预设备份");return true;
 }
 bool MigrateStorage(){
@@ -118,27 +127,84 @@ bool MigrateStorage(){
   if(!oldBackups.empty()){std::filesystem::create_directories(archive/L"Backups",ec);for(auto& path:oldBackups)std::filesystem::rename(path,archive/L"Backups"/path.filename(),ec);}
  }
  // No historical equipment documents stay active after migration.
- s.data.groups.clear();s.data.hotkeys.clear();s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;s.data.transforms.clear();s.data.transformModes.clear();s.data.meshDisplay.clear();s.data.bindings.clear();s.profileSnapshots.clear();s.loadedFingerprints.clear();s.loadedScopes.clear();s.backedUpScopes.clear();s.dirty=false;
+ s.data.groups.clear();s.data.hotkeys.clear();s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;s.data.transforms.clear();s.data.transformModes.clear();s.data.meshDisplay.clear();s.data.bindings.clear();s.profileSnapshots.clear();s.loadedFingerprints.clear();s.loadedScopes.clear();s.backedUpScopes.clear();s.profileWatches.clear();s.acceptedProfiles.clear();s.dirty=false;
  s.notice=existing?"已迁移：装备预设独立保存，原配置与旧预设已归档":"当前装备尚无预设";return true;
 }
-void FollowPlayerOutfit(const OutfitSnapshot& snapshot){
- auto& s=Get();for(auto& ctx:localModelContexts)ctx.store(0,std::memory_order_relaxed);
- if(!snapshot.ready){s.outfit.ready=false;s.pendingOutfit={};s.outfitSince=0;s.outfitChanging=true;return;}
- bool same=s.outfit.ready&&s.outfit.savePreview==snapshot.savePreview&&s.outfit.entity==snapshot.entity&&s.outfit.paths==snapshot.paths&&s.outfit.resources==snapshot.resources&&s.outfit.contexts==snapshot.contexts;
- if(same){s.outfitChanging=false;s.outfit.previewWeapon=snapshot.previewWeapon;for(size_t i=0;i<5;i++)localModelContexts[i].store(snapshot.contexts[i],std::memory_order_relaxed);return;}
- s.outfitChanging=true;s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;
- if(s.pendingOutfit.savePreview!=snapshot.savePreview||s.pendingOutfit.entity!=snapshot.entity||s.pendingOutfit.paths!=snapshot.paths||s.pendingOutfit.resources!=snapshot.resources||s.pendingOutfit.contexts!=snapshot.contexts){s.pendingOutfit=snapshot;s.outfitSince=GetTickCount();return;}
- if((DWORD)(GetTickCount()-s.outfitSince)<300)return;
- // Flush the old model before replacing its metadata or allowing new edits.
- bool saved=SaveEquipmentProfiles();if(!saved){s.outfit.ready=false;return;}std::vector<Model> models;
- for(size_t i=0;i<5;i++)if(!snapshot.paths[i].empty()){
-  auto resource=s.modelResources.find(snapshot.paths[i]);if(resource!=s.modelResources.end()&&resource->second==snapshot.resources[i])continue;
-  Model model;if(!ReadRuntimeModel(snapshot.resources[i],snapshot.paths[i],model)){s.outfit.ready=false;return;}LoadMaterialOrder(model,s.gameRoot);models.push_back(std::move(model));
+namespace {
+bool SameOutfit(const OutfitSnapshot& a,const OutfitSnapshot& b){
+ return a.ready&&a.savePreview==b.savePreview&&a.entity==b.entity&&a.paths==b.paths&&
+        a.resources==b.resources&&a.contexts==b.contexts;
+}
+bool ModelsStillCurrent(State& s,const OutfitSnapshot& snapshot,DWORD now){
+ const bool verify=now-s.lastModelCheck>=1000;
+ for(size_t i=0;i<snapshot.paths.size();++i){
+  if(snapshot.paths[i].empty())continue;
+  const auto& prior=s.acceptedModels[i];
+  ModelTables tables;
+  if(!prior.model||!ReadModelTables(snapshot.resources[i],tables)||tables!=prior.tables)return false;
+  if(verify){
+   Model live;
+   if(!ReadRuntimeModel(snapshot.resources[i],snapshot.paths[i],live,&tables)||
+      tables!=prior.tables||StableModelStamp(live)!=prior.stamp)return false;
+  }
  }
- std::set<std::string> previous=s.loadedScopes,current;for(auto& p:snapshot.paths)if(!p.empty())current.insert(Equip(p));
- for(auto& model:models){auto at=std::find_if(s.models.begin(),s.models.end(),[&](auto& m){return m.relativePath==model.relativePath;});if(at==s.models.end())s.models.push_back(std::move(model));else *at=std::move(model);}
- for(size_t i=0;i<5;i++)if(!snapshot.paths[i].empty())s.modelResources[snapshot.paths[i]]=snapshot.resources[i];s.outfit=snapshot;s.outfitChanging=false;
- if(saved)for(auto& scope:previous)if(!current.count(scope)){EraseScope(scope);s.loadedScopes.erase(scope);s.profileSnapshots.erase(scope);s.loadedFingerprints.erase(scope);s.blockedScopes.erase(scope);s.profileStatus.erase(scope);}
- for(auto& scope:current){if(!saved&&s.loadedScopes.count(scope))continue;LoadEquipmentProfile(scope);}ResetTransforms();
- for(size_t i=0;i<5;i++)localModelContexts[i].store(snapshot.contexts[i],std::memory_order_relaxed);
+ if(verify)s.lastModelCheck=now;
+ return true;
+}
+void PublishContexts(const OutfitSnapshot& outfit){
+ for(size_t i=0;i<outfit.paths.size();++i)localModelContexts[i].store(outfit.contexts[i],std::memory_order_relaxed);
+}
+}
+void FollowPlayerOutfit(const OutfitSnapshot& snapshot){
+ auto& s=Get();
+ const DWORD now=GetTickCount();
+ if(snapshot.ready&&SameOutfit(s.outfit,snapshot)&&ModelsStillCurrent(s,snapshot,now)){
+  s.outfitChanging=false;s.outfit.previewWeapon=snapshot.previewWeapon;
+  s.pendingOutfit={};PublishContexts(snapshot);return;
+ }
+ for(auto& ctx:localModelContexts)ctx.store(0,std::memory_order_relaxed);
+ if(!s.outfitChanging)++s.outfitRevision;
+ s.outfitChanging=true;
+ if(!snapshot.ready){s.outfit.ready=false;s.pendingOutfit={};s.outfitSince=0;return;}
+ s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;
+ if(!SameOutfit(s.pendingOutfit,snapshot)){
+  s.pendingOutfit=snapshot;s.outfitSince=now;return;
+ }
+ if(now-s.outfitSince<300)return;
+ if(s.conflict){s.outfit.ready=false;return;}
+ if(s.live&&s.retrySave&&static_cast<LONG>(now-s.retrySaveAt)<0)return;
+ if(!SaveEquipmentProfiles()){
+  s.retrySave=true;s.retrySaveAt=now+2000;
+  s.outfit.ready=false;s.switchError="换装前保存失败。"+s.notice;
+  return;
+ }
+ s.switchError.clear();s.retrySave=false;
+ // Never identify a reloaded asset solely by its resource pointer. Build the
+ // complete next generation before committing either editor or render data.
+ std::array<AcceptedModel,5> accepted{};
+ std::vector<Model> models;
+ std::set<std::string> current;
+ for(size_t i=0;i<snapshot.paths.size();++i){
+  if(snapshot.paths[i].empty())continue;
+  auto& part=accepted[i];Model model;
+  if(!ReadRuntimeModel(snapshot.resources[i],snapshot.paths[i],model,&part.tables)){
+   s.outfit.ready=false;return;
+  }
+  LoadMaterialOrder(model,s.gameRoot);
+  current.insert(model.equip);
+  part.stamp=StableModelStamp(model);
+  part.model=std::make_shared<const Model>(model);
+  models.push_back(std::move(model));
+ }
+ const auto previous=s.loadedScopes;
+ s.models=std::move(models);s.acceptedModels=std::move(accepted);
+ s.outfit=snapshot;s.outfitChanging=false;s.pendingOutfit={};s.lastModelCheck=now;
+ ++s.outfitRevision;
+ for(const auto& scope:previous)if(!current.contains(scope)){
+  EraseScope(scope);s.loadedScopes.erase(scope);s.profileSnapshots.erase(scope);
+  s.loadedFingerprints.erase(scope);s.blockedScopes.erase(scope);s.profileStatus.erase(scope);
+  s.acceptedProfiles.erase(scope);s.profileWatches.erase(scope);s.profileAttempts.erase(scope);
+ }
+ for(const auto& scope:current)LoadEquipmentProfile(scope);
+ ResetTransforms();PublishContexts(snapshot);
 }

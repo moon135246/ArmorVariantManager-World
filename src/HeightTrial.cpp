@@ -12,20 +12,32 @@ namespace {
 std::atomic<uintptr_t> target{};
 std::atomic<uintptr_t> bodyResource{};
 std::atomic<float> applied{};
+std::atomic<uint64_t> generation{};
+// Tick is the sole writer. Readers skip a transition rather than waiting
+// inside the game's pose callbacks. All fields use sequential consistency.
+void Publish(uintptr_t actor,uintptr_t body,float height){
+    if(target==actor && bodyResource==body && applied==height)return;
+    ++generation;
+    target=actor;bodyResource=body;applied=height;
+    ++generation;
+}
 SafetyHookMid fullPose, partialPose;
 
 // Both pose loops have just computed a fresh world matrix. The leg IK targets
 // are parentless too. Preserve their displacement relative to the hips.
 void Adjust(SafetyHookContext& context) {
-    const float cm=applied.load(std::memory_order_relaxed);
-    if (!cm || context.rdi != target.load(std::memory_order_relaxed)) return;
+    const auto version=generation.load();
+    const float cm=applied.load();
+    if ((version&1) || !cm || context.rdi != target.load()) return;
+    const auto body=bodyResource.load();
+    if(generation.load()!=version)return;
     __try {
         auto actor = context.rdi;
         auto joint = context.rbx;
         if (*reinterpret_cast<unsigned char*>(joint + 0xa4) != 255 ||
             *reinterpret_cast<uintptr_t*>(joint + 0xb0) != actor) return;
         auto model = *reinterpret_cast<uintptr_t*>(actor + 0x2a0);
-        if (!model || model!=bodyResource.load(std::memory_order_relaxed)) return;
+        if (!model || model!=body) return;
         auto& y = *reinterpret_cast<float*>(joint + 0x54);
         if (std::isfinite(y)) y += cm;
     } __except(EXCEPTION_EXECUTE_HANDLER) {}
@@ -50,13 +62,9 @@ void Tick() {
     const auto& model=state.outfit;
     const auto height=app::WornEquipmentHeight(model);
     if (!height.enabled || !fullPose || !partialPose || !model.resources[1]) {
-        applied=0;
-        target=0;
+        Publish(0,0,0);
         return;
     }
-    if (target.load()!=model.entity || bodyResource.load()!=model.resources[1]) applied=0;
-    bodyResource=model.resources[1];
-    target=model.entity;
-    applied=height.tenthsCm/10.f;
+    Publish(model.entity,model.resources[1],height.tenthsCm/10.f);
 }
 }

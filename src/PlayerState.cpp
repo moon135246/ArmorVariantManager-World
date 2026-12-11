@@ -106,7 +106,12 @@ std::vector<PlayerInstance> InspectPlayers(uintptr_t base,const OutfitSnapshot& 
  return out;
 }
 std::vector<PlayerInstance> ReadPlayers(const OutfitSnapshot& local){return InspectPlayers(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)),local,ReadBytes);}
-bool ReadRuntimeModel(uintptr_t resource,const std::string& path,Model& model){
+bool ReadModelTables(uintptr_t resource,ModelTables& tables){
+ return resource&&Read(resource+0xC8,tables.meshes)&&Read(resource+0x400,tables.names)&&
+   Read(resource+0xD0,tables.count)&&Read(resource+0xE4,tables.materials)&&
+   tables.meshes&&tables.names&&tables.count&&tables.count<=65535&&tables.materials&&tables.materials<=65535;
+}
+bool ReadRuntimeModel(uintptr_t resource,const std::string& path,Model& model,ModelTables* tables){
  char resourcePath[256]{};if(!ReadBytes(resource+0xC,resourcePath,255)||!memchr(resourcePath,0,255)||Normalize(resourcePath)!=Normalize(path))return false;
  uintptr_t meshes=0,names=0;uint32_t count=0,materials=0;
  if(!Read(resource+0xC8,meshes)||!Read(resource+0xD0,count)||!Read(resource+0x400,names)||!Read(resource+0xE4,materials)||!meshes||!names||!count||count>65535||!materials||materials>65535)return false;
@@ -117,6 +122,7 @@ bool ReadRuntimeModel(uintptr_t resource,const std::string& path,Model& model){
  for(uint32_t i=0;i<count;i++){Mesh mesh;mesh.index=i;mesh.raw=rows[i];memcpy(&mesh.vertexCount,rows[i].data()+2,2);memcpy(&mesh.groupId,rows[i].data()+4,2);memcpy(&mesh.materialId,rows[i].data()+6,2);memcpy(&mesh.lod,rows[i].data()+8,2);memcpy(&mesh.blockType,rows[i].data()+0x18,4);memcpy(&mesh.indexCount,rows[i].data()+0x20,4);if(mesh.materialId>=materials)return false;result.meshes.push_back(mesh);}
  uintptr_t finalMeshes=0,finalNames=0;uint32_t finalCount=0,finalMaterials=0;char finalPath[256]{};
  if(!Read(resource+0xC8,finalMeshes)||!Read(resource+0x400,finalNames)||!Read(resource+0xD0,finalCount)||!Read(resource+0xE4,finalMaterials)||!ReadBytes(resource+0xC,finalPath,255)||memcmp(resourcePath,finalPath,255)||finalMeshes!=meshes||finalNames!=names||finalCount!=count||finalMaterials!=materials)return false;
+ if(tables)*tables={meshes,names,count,materials};
  result.signature=MeshOrderSignature(result);model=std::move(result);return true;
 }
 PlayerSnapshot InspectPlayerSnapshot(uintptr_t base,uintptr_t entity,MemoryReader reader,bool remote){

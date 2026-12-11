@@ -32,13 +32,14 @@ bool Init(IDXGISwapChain* swap, ID3D12CommandQueue* queue);
 bool UsesQueue(ID3D12CommandQueue* queue);
 
 // 拆掉后端并释放所有 DX12 对象（交换链变化时用）
-void Shutdown();
+// false 表示队列未确认完成，必须保留 ImGui 上下文并稍后重试。
+bool Shutdown();
 
 void NewFrame();
 void Render(ImDrawData* drawData);
 
 // ResizeBuffers 前后必须分两步：之前放掉对后备缓冲的引用，之后重建 RTV。
-void ReleaseBackBuffers();
+bool ReleaseBackBuffers();
 bool RecreateBackBuffers(IDXGISwapChain* swap);
 
 // 给日志用的一句话状态

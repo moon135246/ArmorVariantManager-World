@@ -16,7 +16,7 @@ namespace {
 constexpr UINT kUpdate=WM_APP+0x441,kClose=WM_APP+0x442;
 std::mutex mutex;std::atomic<DWORD> threadId{0};std::atomic<bool> started{false},shown{false};
 const wchar_t* editorFamily=fonts::Family;
-HWND owner=nullptr,host=nullptr,edit=nullptr;WNDPROC editOriginal=nullptr;HIMC ime=nullptr;HFONT font=nullptr;HBRUSH brush=nullptr;
+std::atomic<HWND> owner{},host{},edit{};WNDPROC editOriginal=nullptr;HIMC ime=nullptr;HFONT font=nullptr;HBRUSH brush=nullptr;
 struct Session {ImGuiID id=0;std::string value,initial;RECT screen{};size_t capacity=0;int height=22;float rounding=6,paddingX=9;COLORREF background=RGB(37,46,58),foreground=RGB(241,244,248);bool focus=false;};
 Session session;bool frameSawActive=false;ImGuiID nativeId=0;
 int fontHeight=0,regionWidth=0,regionHeight=0,regionRadius=-1;COLORREF background=RGB(37,46,58),foreground=RGB(241,244,248);
@@ -87,17 +87,19 @@ DWORD WINAPI Thread(void*){
  if(edit){editOriginal=(WNDPROC)SetWindowLongPtrW(edit,GWLP_WNDPROC,(LONG_PTR)EditProc);ime=ImmCreateContext();ImmAssociateContext(edit,ime);}
  RuntimeLog("Native Unicode/IME editor initialized (dedicated Win32 EDIT context)");
  MSG message;while(GetMessageW(&message,nullptr,0,0)>0){TranslateMessage(&message);DispatchMessageW(&message);}
- if(host)DestroyWindow(host);
+ edit=nullptr;
+ if(auto retired=host.exchange(nullptr))DestroyWindow(retired);
+ shown=false;threadId=0;
  if(font){DeleteObject(font);font=nullptr;}
  if(privateFont)RemoveFontMemResourceEx(privateFont);
  return 0;
 }
 }
-void NativeInputInitialize(HWND game,bool useYaHei){owner=game;if(started.exchange(true))return;editorFamily=useYaHei?L"Microsoft YaHei UI":fonts::Family;HANDLE thread=CreateThread(nullptr,0,Thread,nullptr,0,nullptr);if(thread)CloseHandle(thread);}
+void NativeInputInitialize(HWND game,bool useYaHei){owner=game;if(started.exchange(true))return;editorFamily=useYaHei?L"Microsoft YaHei UI":fonts::Family;HANDLE thread=CreateThread(nullptr,0,Thread,nullptr,0,nullptr);if(thread)CloseHandle(thread);else started=false;}
 bool NativeInputThread(){return GetCurrentThreadId()==threadId.load();}
 bool NativeInputActive(){return shown.load();}
 bool NativeInputOwnWindow(HWND h){return h&&(h==host||h==edit);}
-void NativeInputClose(){if(host)PostMessageW(host,kClose,0,0);}
+void NativeInputClose(){if(auto handle=host.load())PostMessageW(handle,kClose,0,0);}
 void NativeInputBeginFrame(){frameSawActive=false;}
 void NativeInputEndFrame(){if(shown&&!frameSawActive)NativeInputClose();}
 bool TextField(const char* label,const char* hint,char* value,size_t capacity){

@@ -44,7 +44,8 @@ ID3D12CommandAllocator* g_alloc[kFramesInFlight] = {};
 ID3D12Resource* g_backBuffer[kMaxBackBuffers] = {};
 D3D12_CPU_DESCRIPTOR_HANDLE g_rtvHandle[kMaxBackBuffers] = {};
 ID3D12Fence* g_fence = nullptr;
-HANDLE g_fenceEvent = nullptr;
+bool g_draining = false;
+UINT64 g_drainTarget = 0;
 UINT64 g_fenceValue = 0;
 UINT64 g_frameFence[kFramesInFlight] = {};
 UINT g_frameIndex = 0;
@@ -53,6 +54,36 @@ UINT g_srvSize = 0;
 UINT g_bufferCount = 0;
 DXGI_FORMAT g_format = DXGI_FORMAT_UNKNOWN;
 bool g_ready = false;
+
+// Never publish a fence value unless the queue accepted it.
+bool MarkSubmission() {
+    const UINT64 next = g_fenceValue + 1;
+    if (FAILED(g_gameQueue->Signal(g_fence, next))) {
+        if (!g_draining) HostLog("DX12: Signal 失败，暂停绘制并保留资源");
+        g_draining = true;
+        return false;
+    }
+    g_fenceValue = next;
+    return true;
+}
+
+bool Drained() {
+    g_draining = true;
+    if (FAILED(g_device->GetDeviceRemovedReason())) return true;
+    if (!g_drainTarget) {
+        if (!MarkSubmission()) return false;
+        g_drainTarget = g_fenceValue;
+    }
+    // Keep a single pending marker across retries, including resize timeouts.
+    const auto start = GetTickCount64();
+    do {
+        const auto done = g_fence->GetCompletedValue();
+        if (done == UINT64_MAX) return FAILED(g_device->GetDeviceRemovedReason());
+        if (done >= g_drainTarget) return true;
+        Sleep(1);
+    } while (GetTickCount64() - start < 32);
+    return false;
+}
 
 // 提交与上传都优先用游戏的队列，避免跨队列无序写后备缓冲
 ID3D12CommandQueue* Queue() { return g_gameQueue; }
@@ -99,12 +130,12 @@ bool CreateBackBufferRtvs(IDXGISwapChain* swap) {
 
 }  // namespace
 
-bool UsesQueue(ID3D12CommandQueue* queue) { return g_ready && queue == g_gameQueue; }
+bool UsesQueue(ID3D12CommandQueue* queue) { return g_ready && !g_draining && queue == g_gameQueue; }
 
 bool Init(IDXGISwapChain* swap, ID3D12CommandQueue* queue) {
     if (g_ready) return swap == g_sourceSwap && UsesQueue(queue);
     if (!swap || !queue || queue->GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT) return false;
-    Shutdown(); // also cleans up partial initialization
+    if (!Shutdown()) return false; // also cleans up partial initialization
     struct InitGuard { bool ok = false; ~InitGuard() { if (!ok) Shutdown(); } } guard;
     queue->AddRef();
     g_gameQueue = queue;
@@ -176,12 +207,6 @@ bool Init(IDXGISwapChain* swap, ID3D12CommandQueue* queue) {
         HostLog("DX12: CreateFence 失败");
         return false;
     }
-    g_fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_fenceEvent) {
-        HostLog("DX12: CreateEvent 失败");
-        return false;
-    }
-
     if (!CreateBackBufferRtvs(swap)) return false;
 
     ImGui_ImplDX12_InitInfo info{};
@@ -210,17 +235,16 @@ bool Init(IDXGISwapChain* swap, ID3D12CommandQueue* queue) {
 }
 
 void NewFrame() {
-    if (g_ready) ImGui_ImplDX12_NewFrame();
+    if (g_ready && !g_draining) ImGui_ImplDX12_NewFrame();
 }
 
 void Render(ImDrawData* drawData) {
-    if (!g_ready || !drawData || !g_swap) return;
+    if (!g_ready || g_draining || !drawData || !g_swap) return;
 
-    // 等上一轮我们自己提交的绘制完成，才能复用这个分配器
-    if (g_fence->GetCompletedValue() < g_frameFence[g_frameIndex]) {
-        if (FAILED(g_fence->SetEventOnCompletion(g_frameFence[g_frameIndex], g_fenceEvent)) ||
-            WaitForSingleObject(g_fenceEvent, 1000) != WAIT_OBJECT_0) return;
-    }
+    // Skip this overlay frame instead of blocking the game's Present.
+    const auto done = g_fence->GetCompletedValue();
+    if (done == UINT64_MAX) { g_draining = true; return; }
+    if (done < g_frameFence[g_frameIndex]) return;
 
     const UINT idx = g_swap->GetCurrentBackBufferIndex();
     if (idx >= g_bufferCount || !g_backBuffer[idx]) return;
@@ -252,20 +276,14 @@ void Render(ImDrawData* drawData) {
 
     ID3D12CommandList* lists[] = {g_cmdList};
     Queue()->ExecuteCommandLists(1, lists);
-    Queue()->Signal(g_fence, ++g_fenceValue);
+    if (!MarkSubmission()) return;
     g_frameFence[g_frameIndex] = g_fenceValue;
     g_frameIndex = (g_frameIndex + 1) % kFramesInFlight;
 }
 
-void ReleaseBackBuffers() {
-    if (!g_ready) return;
-    // 等所有在飞的绘制结束，再释放对后备缓冲的引用，否则 ResizeBuffers 会失败
-    if (g_fence && Queue()) {
-        Queue()->Signal(g_fence, ++g_fenceValue);
-        if (SUCCEEDED(g_fence->SetEventOnCompletion(g_fenceValue, g_fenceEvent))) {
-            WaitForSingleObject(g_fenceEvent, 2000);
-        }
-    }
+bool ReleaseBackBuffers() {
+    if (!g_ready) return true;
+    if (!Drained()) return false;
     for (UINT i = 0; i < kMaxBackBuffers; ++i) {
         if (g_backBuffer[i]) {
             g_backBuffer[i]->Release();
@@ -273,20 +291,23 @@ void ReleaseBackBuffers() {
         }
     }
     ImGui_ImplDX12_InvalidateDeviceObjects();
+    return true;
 }
 
 bool RecreateBackBuffers(IDXGISwapChain* swap) {
-    if (!g_ready) return false;
-    if (!CreateBackBufferRtvs(swap)) return false;
-    return ImGui_ImplDX12_CreateDeviceObjects();
+    if (!g_ready || !g_draining || !g_drainTarget || g_backBuffer[0]) return false;
+    if (!CreateBackBufferRtvs(swap) || !ImGui_ImplDX12_CreateDeviceObjects()) return false;
+    g_drainTarget = 0;
+    g_draining = false;
+    return true;
 }
 
-void Shutdown() {
+bool Shutdown() {
+    if (!ReleaseBackBuffers()) return false;
 #ifdef WORLDDIFF_SILVER_FLOW
     worlddiff::silver::SetDevice(nullptr);
 #endif
     if (g_ready) {
-        ReleaseBackBuffers();
         ImGui_ImplDX12_Shutdown();
     }
     g_ready = false;
@@ -305,7 +326,8 @@ void Shutdown() {
     if (g_device) { g_device->Release(); g_device = nullptr; }
     if (g_gameQueue) { g_gameQueue->Release(); g_gameQueue = nullptr; }
     if (g_fence) { g_fence->Release(); g_fence = nullptr; }
-    if (g_fenceEvent) { CloseHandle(g_fenceEvent); g_fenceEvent = nullptr; }
+    g_draining = false;
+    g_drainTarget = 0;
     g_srvFree.clear();
     g_srvNext = 0;
     g_frameIndex = 0;
@@ -313,6 +335,7 @@ void Shutdown() {
     memset(g_frameFence, 0, sizeof(g_frameFence));
     snprintf(g_status, sizeof(g_status), "已关闭");
     g_bufferCount = 0;
+    return true;
 }
 
 const char* Status() { return g_status; }

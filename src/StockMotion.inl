@@ -120,7 +120,7 @@ bool BuildStockMotionGroup(Document& document,const std::string& scope,MotionGro
   const auto name=tiers?tierNames[k]:slot.name.c_str();
   auto preset=std::find_if(group.presets.begin(),group.presets.end(),[&](const auto& item){return item.name==name;});
   if(preset==group.presets.end()){
-   if(group.presets.size()>=2048)return false;
+   if(group.presets.size()>=MaxPresetsPerGroup)return false;
    group.presets.push_back({document.nextId++,name,{}});
    preset=std::prev(group.presets.end());
   }
@@ -183,7 +183,7 @@ bool BuildStockMotionBase(const StockMotionPlan& plan,Group& main,bool& added){
      std::all_of(main.presets.begin(),main.presets.end(),[](const auto& p){return p.stockMotionBase;});
  auto base=std::find_if(main.presets.begin(),main.presets.end(),[](const auto& p){return p.stockMotionBase;});
  if(base==main.presets.end()){
-  if(main.presets.size()>=2048||document.nextId>1'000'000'000)return false;
+  if(main.presets.size()>=MaxPresetsPerGroup||document.nextId>1'000'000'000)return false;
   const std::string name="基础预设";
   Preset preset{document.nextId++,name,{},true};
   for(unsigned suffix=2;std::any_of(main.presets.begin(),main.presets.end(),[&](const auto& other){
@@ -372,6 +372,7 @@ bool ApplyStockMotion(const StockMotionPlan& plan,StockMotionAction action){
  }
  if(action==StockMotionAction::Decline){
   if(!RememberStockMotionDecline(plan.appearance)){s.notice="无法保存不生成的选择，请检查收拔刀提示记录。";return false;}
+  ++s.documentRevision;
   s.notice="已记住当前外观不生成变身预设";
   return true;
  }
@@ -429,6 +430,6 @@ bool ApplyStockMotion(const StockMotionPlan& plan,StockMotionAction action){
  if(wasHotkeys)notice+="，预设快捷键已暂停";
  if(!s.data.enabled)notice+="，恢复差分控制后生效";
  if(savePending){notice+="，全局设置保存失败，将自动重试";Changed(notice);}
- else s.notice=std::move(notice);
+ else {++s.documentRevision;s.notice=std::move(notice);}
  return true;
 }

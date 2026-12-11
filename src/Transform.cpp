@@ -130,7 +130,8 @@ bool DrivesGroup(const TransformRule& rule,uint64_t group){
  });
 }
 }
-void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnapshot& p){
+void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnapshot& p,
+                        const Document* switches,const std::string* scope){
  const bool sceneChanged=p.savePreview!=rt.player.savePreview;
  rt.player=p;rt.activePresets.clear();rt.activeStockBases.clear();rt.activeRules.clear();rt.matchingOtherWeapons.clear();
  const bool contextChanged=sceneChanged||!p.entity||p.entity!=rt.previousEntity||
@@ -141,12 +142,13 @@ void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnaps
  if(p.map>=0)rt.previousMap=p.map;
  if(p.weapon>=0)rt.previousWeapon=p.weapon;
  if(p.healthPercent>=0)rt.wasZero=p.healthPercent==0;
- if(!TransformAutomation(d)||!p.entity){rt.previewPresets.clear();rt.latched.clear();rt.signatures.clear();return;}
+ if(!TransformAutomation(switches?*switches:d)||!p.entity){rt.previewPresets.clear();rt.latched.clear();rt.signatures.clear();return;}
  std::set<uint64_t> stockGroups;
  for(auto& group:d.groups)if(group.MeshScoped())stockGroups.insert(group.id);
  std::vector<const TransformRule*> ordered;std::set<uint64_t> ids;
  std::set<std::string> scopesWithCurrentWeapon;
  for(auto& r:d.transforms){
+  if(scope&&r.scope!=*scope)continue;
   if(TransformCategory(r.condition.kind)<0&&r.condition.kind!=ConditionKind::OtherWeapons)continue;
   ids.insert(r.id);uint64_t sig=Signature(r);auto it=rt.signatures.find(r.id);if(it==rt.signatures.end()||it->second!=sig)rt.latched.erase(r.id);rt.signatures[r.id]=sig;
   if(!EnabledRule(d,r)){rt.latched.erase(r.id);continue;}
@@ -160,11 +162,35 @@ void EvaluateTransforms(const Document& d,TransformRuntime& rt,const PlayerSnaps
  std::stable_sort(ordered.begin(),ordered.end(),[&](auto* a,auto* b){
   const bool fallbackA=a->condition.kind==ConditionKind::OtherWeapons,fallbackB=b->condition.kind==ConditionKind::OtherWeapons;
   if(fallbackA!=fallbackB)return !fallbackA;
-  int ap=priority(*a),bp=priority(*b);if(ap!=bp)return ap<bp;
-  if(a->condition.kind==ConditionKind::Health&&b->condition.kind==ConditionKind::Health){if(a->condition.healthMax!=b->condition.healthMax)return a->condition.healthMax<b->condition.healthMax;if(a->condition.healthMin!=b->condition.healthMin)return a->condition.healthMin>b->condition.healthMin;}
-  if(a->condition.kind==ConditionKind::LongSword&&b->condition.kind==ConditionKind::LongSword){bool exactA=a->condition.state<4,exactB=b->condition.state<4;if(exactA!=exactB)return exactA;}
-  return false;
+  return priority(*a)<priority(*b);
  });
+ // At equal priority retain category positions. Only rearrange conditions
+ // competing in the same category of the same equipment.
+ for(size_t first=0;first<ordered.size();){
+  size_t end=first+1;
+  while(end<ordered.size()&&priority(*ordered[first])==priority(*ordered[end])&&
+        (ordered[first]->condition.kind==ConditionKind::OtherWeapons)==
+        (ordered[end]->condition.kind==ConditionKind::OtherWeapons))++end;
+  std::map<std::pair<std::string,ConditionKind>,std::vector<size_t>> buckets;
+  for(size_t i=first;i<end;++i){
+   auto kind=ordered[i]->condition.kind;
+   if(kind==ConditionKind::Health||kind==ConditionKind::LongSword)
+    buckets[{ordered[i]->scope,kind}].push_back(i);
+  }
+  for(const auto& [key,positions]:buckets){
+   if(positions.size()<2)continue;
+   std::vector<const TransformRule*> rules;
+   for(auto i:positions)rules.push_back(ordered[i]);
+   std::stable_sort(rules.begin(),rules.end(),[](auto* a,auto* b){
+    auto& x=a->condition;auto& y=b->condition;
+    if(x.kind==ConditionKind::LongSword)return x.state<4&&y.state>=4;
+    if(x.healthMax!=y.healthMax)return x.healthMax<y.healthMax;
+    return x.healthMin>y.healthMin;
+   });
+   for(size_t j=0;j<positions.size();++j)ordered[positions[j]]=rules[j];
+  }
+  first=end;
+ }
  for(auto* rule:ordered){
   bool matched=Matches(rule->condition,p);
   if(rule->condition.latch&&!p.savePreview){if(matched)rt.latched.insert(rule->id);matched=(matched||rt.latched.count(rule->id))&&p.healthPercent>0&&(rule->condition.weapon<0||rule->condition.weapon==p.weapon);}

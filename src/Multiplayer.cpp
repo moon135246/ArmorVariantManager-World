@@ -1,16 +1,8 @@
 #include "Multiplayer.h"
 #include <algorithm>
-#include <sstream>
+
 namespace worlddiff::app {
 namespace {
-Document ScopeDocument(const Document& d,const std::string& scope){
- Document out;out.enabled=d.enabled;out.transformsEnabled=d.transformsEnabled;out.hotkeysEnabled=d.hotkeysEnabled;
- for(auto& g:d.groups)if(g.scope==scope)out.groups.push_back(g);
- for(auto& r:d.transforms)if(r.scope==scope)out.transforms.push_back(r);
- if(auto it=d.transformModes.find(scope);it!=d.transformModes.end())out.transformModes.insert(*it);
- return out;
-}
-std::string Revision(const Document& d){std::ostringstream text;WriteDocument(text,d,true);return text.str();}
 bool ActorHidden(const Document& d,const TransformRuntime& rt,const Model& model,const Mesh& mesh,bool local,bool stockOwned){
  const auto& path=model.relativePath;
  const auto material=model.materials[mesh.materialId].hash;
@@ -30,20 +22,24 @@ bool ActorHidden(const Document& d,const TransformRuntime& rt,const Model& model
 }
 using ResourceKey=std::pair<uintptr_t,std::string>;
 struct CachedModel {ActorModel value;DWORD checked=0;};
-struct CachedProfile {std::shared_ptr<const PeerProfile> value;DWORD checked=0;};
+struct CachedProfile {std::shared_ptr<const PeerProfile> value;DWORD checked=0;ProfileWatch watch;};
 PlayerPolicyController controller;
 std::map<ResourceKey,CachedModel> models;
 std::map<std::string,CachedProfile> profiles;
-bool ReadPointer(uintptr_t address,uintptr_t& value){SIZE_T n=0;return ReadProcessMemory(GetCurrentProcess(),(void*)address,&value,8,&n)&&n==8;}
 ActorModel RuntimeModel(uintptr_t resource,const std::string& path,DWORD now){
- auto& cache=models[{resource,path}];uintptr_t meshes=0,names=0;
- if(!ReadPointer(resource+0xC8,meshes)||!ReadPointer(resource+0x400,names)){cache={};return {};}
- if(!cache.value.model||cache.value.meshes!=meshes||cache.value.names!=names||(DWORD)(now-cache.checked)>=1000){
-  Model model;cache.checked=now;if(!ReadRuntimeModel(resource,path,model)){cache.value={};return {};}
-  cache.value={std::make_shared<const Model>(std::move(model)),meshes,names};
+ auto& cache=models[{resource,path}];ModelTables tables;
+ if(!ReadModelTables(resource,tables)){cache={};return {};}
+ const auto& value=cache.value;
+ if(!value.model||value.meshes!=tables.meshes||value.names!=tables.names||
+    value.model->materials.size()!=tables.materials||value.model->meshes.size()!=tables.count||now-cache.checked>=1000){
+  Model model;cache.checked=now;
+  if(!ReadRuntimeModel(resource,path,model,&tables)){cache.value={};return {};}
+  const auto stamp=StableModelStamp(model);
+  cache.value={std::make_shared<const Model>(std::move(model)),tables.meshes,tables.names,stamp};
  }
  return cache.value;
 }
+uint64_t Stamp(const ActorModel& m){return m.stamp?m.stamp:StableModelStamp(*m.model);}
 }
 // Keep each local row's orientation on reversal. Independently appearing and
 // disappearing rows can therefore share complementary native triangle ranges.
@@ -90,25 +86,32 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
   if(!isLocal)peers++;
   Key key{outfit.entity,instance.record,instance.token,instance.container};ActorRuntime* actor=nullptr;
   if(!isLocal){
-   std::array<uint64_t,5> stamps{};for(size_t i=0;i<5;i++)if(frame.models[i].model)stamps[i]=StableModelStamp(*frame.models[i].model);
+   std::array<uint64_t,5> stamps{};for(size_t i=0;i<5;i++)if(frame.models[i].model)stamps[i]=Stamp(frame.models[i]);
    alive.insert(key);actor=&actors[key];if(actor->contexts!=outfit.contexts||actor->resources!=outfit.resources||actor->stamps!=stamps){*actor={};actor->contexts=outfit.contexts;actor->resources=outfit.resources;actor->stamps=stamps;}
   }
-  std::map<std::string,Document> documents;std::map<std::string,const TransformRuntime*> runtimes;std::set<std::string> scopes;
+  std::map<std::string,const Document*> documents;std::map<std::string,const TransformRuntime*> runtimes;std::set<std::string> scopes;
   for(auto& model:frame.models)if(model.model)scopes.insert(model.model->equip);
   for(auto& scope:scopes){
-   if(isLocal){if(allowedScopes.count(scope)){documents[scope]=ScopeDocument(document,scope);runtimes[scope]=&localTransform;}continue;}
-   bool shared=allowedScopes.count(scope)!=0;bool localScope=std::any_of(local.paths.begin(),local.paths.end(),[&](auto& p){return !p.empty()&&Equip(p)==scope;});
+   if(isLocal){if(allowedScopes.count(scope)){documents[scope]=&document;runtimes[scope]=&localTransform;}continue;}
+   std::string revision="local";bool shared=allowedScopes.count(scope)!=0;bool localScope=std::any_of(local.paths.begin(),local.paths.end(),[&](auto& p){return !p.empty()&&Equip(p)==scope;});
    if(localScope){
     for(auto& model:frame.models)if(model.model&&model.model->equip==scope){
-     auto same=std::find_if(localFrame->models.begin(),localFrame->models.end(),[&](auto& m){return m.model&&m.model->relativePath==model.model->relativePath&&StableModelStamp(*m.model)==StableModelStamp(*model.model);});
+     auto same=std::find_if(localFrame->models.begin(),localFrame->models.end(),[&](auto& m){return m.model&&m.model->relativePath==model.model->relativePath&&(m.model==model.model||Stamp(m)==Stamp(model));});
      if(same==localFrame->models.end())shared=false;
     }
-    if(shared)documents[scope]=ScopeDocument(document,scope);
-   }else if(auto it=frame.profiles.find(scope);it!=frame.profiles.end()&&it->second&&it->second->matched)documents[scope]=it->second->document;
-   auto doc=documents.find(scope);if(doc==documents.end()){actor->scopes.erase(scope);continue;}
-   doc->second.enabled=document.enabled;doc->second.transformsEnabled=document.transformsEnabled;doc->second.hotkeysEnabled=document.hotkeysEnabled;
-   auto revision=Revision(doc->second);auto& runtime=actor->scopes[scope];if(runtime.revision!=revision){runtime.transform={};runtime.revision=std::move(revision);}
-   EvaluateTransforms(doc->second,runtime.transform,frame.player);runtimes[scope]=&runtime.transform;
+    if(shared)documents[scope]=&document;
+   }else if(auto it=frame.profiles.find(scope);it!=frame.profiles.end()&&it->second&&it->second->matched){
+    documents[scope]=&it->second->document;
+    revision="peer/"+it->second->revision;
+   }
+   auto doc=documents.find(scope);
+   if(doc==documents.end()){actor->scopes.erase(scope);continue;}
+   // Borrow the immutable view for this build only. EvaluateTransforms tracks
+   // individual local rule edits and latches; no peer borrows another's runtime.
+   auto& runtime=actor->scopes[scope];
+   if(runtime.revision!=revision){runtime.transform={};runtime.revision=std::move(revision);}
+   EvaluateTransforms(*doc->second,runtime.transform,frame.player,&document,&scope);
+   runtimes[scope]=&runtime.transform;
   }
   if(actor)std::erase_if(actor->scopes,[&](auto& value){return !documents.count(value.first);});
   std::array<std::vector<const Group*>,5> meshGroups;
@@ -118,11 +121,11 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
    if(!model)continue;
    auto doc=documents.find(model->equip);
    if(doc==documents.end())continue;
-   meshGroups[part]=StockMotionGroups(doc->second,*model);
+   meshGroups[part]=StockMotionGroups(*doc->second,*model);
    const auto& runtime=*runtimes.at(model->equip);
    for(auto* group:meshGroups[part]){
     if(runtime.activePresets.contains(group->id)&&!runtime.previewPresets.contains(group->id)&&!motionConflicts.contains(group->id)&&
-       !StockMotionConflicts(doc->second,*model,group->members).empty())motionConflicts.insert(group->id);
+       !StockMotionConflicts(*doc->second,*model,group->members).empty())motionConflicts.insert(group->id);
    }
   }
   bool any=false;
@@ -146,7 +149,7 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
      target={model.relativePath,index,true};
      stockOwner=StockMotionOwner(groups,target);
     }
-    bool hidden=doc->second.enabled&&ActorHidden(doc->second,runtime,model,mesh,isLocal,stockOwner!=nullptr);
+    bool hidden=document.enabled&&ActorHidden(*doc->second,runtime,model,mesh,isLocal,stockOwner!=nullptr);
     if(stockOwner){
      const auto& rules=EffectiveRules(*stockOwner,runtime);
      const bool shown=rules.shown.contains(target);
@@ -182,12 +185,36 @@ void UpdatePlayerPolicies(){
    ActorFrame frame;frame.instance=instance;frame.player=instance.local?s.transform.player:ReadActorSnapshot(instance.outfit.entity,true);
    std::map<std::string,std::vector<const Model*>> byScope;
    for(size_t part=0;part<5;part++)if(!instance.outfit.paths[part].empty()){
-    auto resource=instance.outfit.resources[part];auto& path=instance.outfit.paths[part];usedModels.insert({resource,path});frame.models[part]=RuntimeModel(resource,path,now);
+    auto resource=instance.outfit.resources[part];auto& path=instance.outfit.paths[part];
+    if(instance.local){
+     const auto& local=s.acceptedModels[part];
+     if(!local.model||local.model->relativePath!=path)continue;
+     frame.models[part]={local.model,local.tables.meshes,local.tables.names,local.stamp};
+    }else{
+     usedModels.insert({resource,path});
+     frame.models[part]=RuntimeModel(resource,path,now);
+    }
     if(frame.models[part].model)byScope[Equip(path)].push_back(frame.models[part].model.get());
    }
    if(!instance.local)for(auto& [scope,worn]:byScope){
-    std::string key=scope;for(auto* model:worn)key+='|'+model->relativePath+':'+std::to_string(StableModelStamp(*model));usedProfiles.insert(key);auto& cache=profiles[key];
-    if(!cache.value||(DWORD)(now-cache.checked)>=1500){auto profile=std::make_shared<PeerProfile>();cache.checked=now;profile->matched=ReadPeerProfile(scope,worn,profile->document,profile->revision);cache.value=std::move(profile);}
+    if(s.loadedScopes.contains(scope))continue;
+    std::string key=scope;
+    for(const auto& model:frame.models)if(model.model&&model.model->equip==scope)
+     key+='|'+model.model->relativePath+':'+std::to_string(Stamp(model));
+    usedProfiles.insert(key);auto& cache=profiles[key];
+    if(!cache.value||(DWORD)(now-cache.checked)>=1500){
+     cache.checked=now;
+     const auto path=s.directory/L"Presets"/PathUtf8(scope+".wdp");
+     std::error_code ec;
+     const auto modified=std::filesystem::last_write_time(path,ec);
+     const auto bytes=ec?0:std::filesystem::file_size(path,ec);
+     auto& watch=cache.watch;
+     if(!cache.value||!cache.value->matched||ec||modified!=watch.modified||bytes!=watch.size||now-watch.verified>=15000){
+      auto profile=std::make_shared<PeerProfile>();
+      profile->matched=ReadPeerProfile(scope,worn,profile->document,profile->revision);
+      cache.value=std::move(profile);watch.modified=modified;watch.size=bytes;watch.verified=now;
+     }
+    }
     frame.profiles[scope]=cache.value;
    }
    frames.push_back(std::move(frame));
