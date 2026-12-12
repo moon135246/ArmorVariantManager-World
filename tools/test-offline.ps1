@@ -14,7 +14,7 @@ $source = Split-Path -Parent $PSScriptRoot
 $tests = @('storage','hotkey-ui','multiplayer','profile-mismatch','render-compat',
            'state','transforms','scene','hotkeys','variant-profiles','mesh-display',
            'updates','visibility-compat','layout','reorder','dissolve-probe')
-if ($IncludeDesktop) { $tests += 'appearance' }
+if ($IncludeDesktop) { $tests += 'appearance','hub' }
 if ($Only) {
     foreach ($name in $Only) { if ($name -notin $tests) { throw "Unknown or disabled suite: $name" } }
     $tests = $tests | Where-Object { $_ -in $Only }

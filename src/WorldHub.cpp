@@ -1,0 +1,351 @@
+#include "WorldHub.h"
+#include "Overlay.h"
+#include "PanelStyle.h"
+#include "State.h"
+#include "EmbeddedFonts.h"
+#include "Version.h"
+#include "sdk/WorldPluginHub.h"
+#include "imgui_impl_dx11.h"
+#include "imgui_impl_win32.h"
+#include <array>
+#include <optional>
+#include <string_view>
+#include <d3d11.h>
+#include <wrl/client.h>
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND,UINT,WPARAM,LPARAM);
+
+namespace worlddiff::hub {
+namespace {
+using Microsoft::WRL::ComPtr;
+constexpr wchar_t PageClass[]=L"WorldDiff.Hub.Page.v1";
+constexpr UINT_PTR Refresh=1;
+HINSTANCE Module(){return reinterpret_cast<HINSTANCE>(&__ImageBase);}
+
+// This context belongs exclusively to the Hub UI thread while registered.
+// Keep the UI state (including open confirmations) across HWND replacement.
+// Release all window and GPU resources on each destruction.
+struct Page {
+ HWND hwnd=nullptr;
+ ImGuiContext* gui=nullptr;
+ overlay::EmbeddedPage layout;
+ ComPtr<ID3D11Device> device;
+ ComPtr<ID3D11DeviceContext> context;
+ ComPtr<IDXGISwapChain> swap;
+ ComPtr<ID3D11RenderTargetView> target;
+ UINT width=0,height=0;
+ bool visible=false,drawing=false;
+ std::atomic<bool> stopping=false;
+
+ bool Attach(UINT w,UINT h){
+  DXGI_SWAP_CHAIN_DESC desc{};
+  desc.BufferDesc.Width=w;desc.BufferDesc.Height=h;
+  desc.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc.SampleDesc.Count=1;
+  desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;
+  desc.OutputWindow=hwnd;desc.Windowed=TRUE;
+  // This swap chain presents solely to the child. It never uses the game's
+  // command queue, fences, back buffers or ImGui renderer.
+  for(auto driver:{D3D_DRIVER_TYPE_HARDWARE,D3D_DRIVER_TYPE_WARP}){
+   if(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr,driver,nullptr,0,nullptr,0,
+       D3D11_SDK_VERSION,&desc,&swap,&device,nullptr,&context)))break;
+  }
+  if(!swap||!device||!context)return false;
+  pageSwap=swap.Get();
+  width=w;height=h;
+  if(!gui){
+   gui=ImGui::CreateContext();
+   ImGui::SetCurrentContext(gui);
+   auto& io=ImGui::GetIO();
+   io.UserData=&layout;io.IniFilename=nullptr;
+   io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;
+   if(fonts::LoadPanelFonts(*io.Fonts)==fonts::Unavailable)return false;
+   overlay::ApplyPanelStyle();
+  }
+  ImGui::SetCurrentContext(gui);
+  return ImGui_ImplWin32_Init(hwnd)&&ImGui_ImplDX11_Init(device.Get(),context.Get())&&
+         ImGui_ImplDX11_CreateDeviceObjects();
+ }
+
+ void Suspend(){
+  if(!visible)return;
+  visible=false;pageVisible=false;
+  if(GetCapture()==hwnd)ReleaseCapture();
+  if(gui){
+   auto& io=ImGui::GetIO();
+   io.ClearEventsQueue();io.ClearInputKeys();io.ClearInputMouse();io.AddFocusEvent(false);
+  }
+  auto& s=app::Get();
+  std::lock_guard lock(s.mutex);
+  s.captureHotkey=false;s.keysPrimed=false;s.keysAllowed=false;
+ }
+
+ void Detach(){
+  KillTimer(hwnd,Refresh);
+  Suspend();
+  if(gui){
+   if(ImGui::GetIO().BackendRendererUserData)ImGui_ImplDX11_Shutdown();
+   if(ImGui::GetIO().BackendPlatformUserData)ImGui_ImplWin32_Shutdown();
+  }
+  if(context)context->ClearState();
+  pageSwap=nullptr;
+  target.Reset();swap.Reset();context.Reset();device.Reset();
+  hwnd=nullptr;
+ }
+
+ bool Frame(){
+  if(!IsWindowVisible(hwnd)||IsIconic(GetAncestor(hwnd,GA_ROOT))){
+   Suspend();
+   SetTimer(hwnd,Refresh,180,nullptr);
+   return true;
+  }
+  RECT rect{};
+  if(!GetClientRect(hwnd,&rect)||rect.right<=30||rect.bottom<=30)return true;
+  UINT w=rect.right,h=rect.bottom;
+  if(!swap&&!Attach(w,h))return false;
+  if(!visible){
+   visible=true;pageVisible=true;
+   SetTimer(hwnd,Refresh,16,nullptr);
+   ImGui::GetIO().AddFocusEvent(GetFocus()==hwnd);
+  }
+  if(width!=w||height!=h){
+   context->OMSetRenderTargets(0,nullptr,nullptr);
+   target.Reset();
+   if(FAILED(swap->ResizeBuffers(0,w,h,DXGI_FORMAT_UNKNOWN,0)))return false;
+   width=w;height=h;
+  }
+  if(!target){
+   ComPtr<ID3D11Texture2D> back;
+   if(FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))||
+      FAILED(device->CreateRenderTargetView(back.Get(),nullptr,&target)))return false;
+  }
+  layout.dpi=std::max(1.f,GetDpiForWindow(hwnd)/96.f);
+  // Do not stall navigation behind profile I/O or hold the app lock across Present.
+  {
+   std::unique_lock lock(app::Get().mutex,std::try_to_lock);
+   if(!lock)return true;
+   ImGui_ImplDX11_NewFrame();
+   ImGui_ImplWin32_NewFrame();
+   ImGui::NewFrame();
+   overlay::DrawPanel();
+   ImGui::Render();
+  }
+  constexpr float clear[]={.09f,.10f,.13f,1.f};
+  context->OMSetRenderTargets(1,target.GetAddressOf(),nullptr);
+  context->ClearRenderTargetView(target.Get(),clear);
+  ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+  auto result=swap->Present(0,DXGI_PRESENT_DO_NOT_WAIT);
+  return SUCCEEDED(result)||result==DXGI_ERROR_WAS_STILL_DRAWING;
+ }
+
+ bool KeyDown(int key){
+  const auto down=[](int vk){return (GetKeyState(vk)&0x8000)!=0;};
+  if(down(VK_LWIN)||down(VK_RWIN))return false;
+  auto& s=app::Get();
+  std::lock_guard lock(s.mutex);
+  const int modifiers=(down(VK_CONTROL)?1:0)|(down(VK_SHIFT)?2:0)|(down(VK_MENU)?4:0);
+  if(key==VK_F9&&(modifiers&1)){app::RestoreAll();return true;}
+  if(!s.captureHotkey||ImGui::GetIO().WantTextInput||app::IsMenuKey(key,s.data,modifiers)||
+     (!modifiers&&confirmingKeys.Contains(key)))return false;
+  app::CapturePresetKey(key,modifiers);
+  return true;
+ }
+};
+
+struct BindContext {
+ ImGuiContext* previous=ImGui::GetCurrentContext();
+ explicit BindContext(ImGuiContext* gui){ImGui::SetCurrentContext(gui);}
+ ~BindContext(){ImGui::SetCurrentContext(previous);}
+};
+
+LRESULT CALLBACK PageProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) noexcept {
+ auto* page=reinterpret_cast<Page*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+ if(msg==WM_NCCREATE){
+  page=static_cast<Page*>(reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+  page->hwnd=hwnd;
+  SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(page));
+ }
+ if(!page)return DefWindowProcW(hwnd,msg,wp,lp);
+ BindContext bind(page->gui);
+ try{
+  if(msg==WM_NCDESTROY){
+   SetWindowLongPtrW(hwnd,GWLP_USERDATA,0);
+   page->Detach();
+   return DefWindowProcW(hwnd,msg,wp,lp);
+  }
+  if(page->stopping)return DefWindowProcW(hwnd,msg,wp,lp);
+  switch(msg){
+  case WM_CREATE:
+   return SetTimer(hwnd,Refresh,16,nullptr)?0:-1;
+  case WM_ERASEBKGND:
+   return 1;
+  case WM_SIZE:case WM_DPICHANGED_AFTERPARENT:
+   InvalidateRect(hwnd,nullptr,FALSE);
+   break;
+  case WM_SHOWWINDOW:
+   if(!wp)page->Suspend();
+   else SetTimer(hwnd,Refresh,16,nullptr);
+   break;
+  case WM_TIMER:
+   if(wp==Refresh&&!page->drawing&&OwnsPanel()){
+    page->drawing=true;
+    if(!page->Frame()){
+     page->stopping=true;
+     RuntimeLog("WorldDiff: could not render the Hub page. Returning to the standalone panel.");
+    }
+    page->drawing=false;
+   }
+   return 0;
+  case WM_LBUTTONDOWN:case WM_RBUTTONDOWN:case WM_MBUTTONDOWN:
+   if(GetFocus()!=hwnd)SetFocus(hwnd);
+   break;
+  case WM_GETDLGCODE:
+   return DLGC_WANTARROWS|DLGC_WANTCHARS;
+  case WM_KEYDOWN:case WM_SYSKEYDOWN:
+   if(page->gui&&!(lp&(1LL<<30))&&page->KeyDown(static_cast<int>(wp)))return 0;
+   break;
+  case WM_KILLFOCUS:{
+   auto& s=app::Get();std::lock_guard lock(s.mutex);
+   s.captureHotkey=false;s.keysPrimed=false;
+   break;
+  }
+  }
+  if(page->gui&&ImGui::GetIO().BackendPlatformUserData){
+   auto handled=ImGui_ImplWin32_WndProcHandler(hwnd,msg,wp,lp);
+   if(handled||msg==WM_IME_COMPOSITION)return handled;
+  }
+  return DefWindowProcW(hwnd,msg,wp,lp);
+ }catch(...){
+  page->stopping=true;
+  RuntimeLog("WorldDiff: Hub page exception. Returning to the standalone panel.");
+  return 0;
+ }
+}
+
+HWND WINAPI CreatePage(HWND parent,void* context) noexcept {
+ auto& page=*static_cast<Page*>(context);
+ if(page.stopping||!parent||page.hwnd)return nullptr;
+ WNDCLASSW wc{};
+ wc.hInstance=Module();wc.lpfnWndProc=PageProc;wc.lpszClassName=PageClass;
+ wc.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
+ if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS){
+  page.stopping=true;return nullptr;
+ }
+ // Defer graphics setup until the host has sized and shown this page.
+ HWND hwnd=CreateWindowExW(0,PageClass,L"差分管理器",WS_CHILD|WS_TABSTOP|WS_CLIPSIBLINGS,
+                           0,0,1,1,parent,nullptr,Module(),&page);
+ if(!hwnd)page.stopping=true;
+ return hwnd;
+}
+
+// ABI v1 has no shortcut getter. Read the whole section once, never two
+// separate profile lookups. Only the Hub migrates and writes these settings.
+bool AllowedToggle(int v){
+ return (v>='0'&&v<='9')||(v>='A'&&v<='Z')||(v>=VK_F1&&v<=VK_F24)||
+        (v>=VK_NUMPAD0&&v<=VK_DIVIDE&&v!=VK_SEPARATOR)||(v>=VK_PRIOR&&v<=VK_DOWN)||
+        v==VK_INSERT||v==VK_DELETE||(v>=VK_OEM_1&&v<=VK_OEM_3)||(v>=VK_OEM_4&&v<=VK_OEM_7)||
+        v==VK_OEM_102||v==VK_SPACE||v==VK_PAUSE||v==VK_SCROLL||v==VK_CAPITAL||
+        v==VK_TAB||v==VK_RETURN||v==VK_BACK;
+}
+
+std::optional<ToggleKeys> ReadToggleKeys(){
+ const auto ini=PluginDirectory()/L"WorldPluginHub"/L"settings.ini";
+ std::array<wchar_t,4096> section{};
+ const auto length=GetPrivateProfileSectionW(L"Hub",section.data(),static_cast<DWORD>(section.size()),ini.c_str());
+ if(!length||length>=section.size()-2)return std::nullopt;
+ int first=-1,second=-1;
+ for(auto* line=section.data();*line;line+=wcslen(line)+1){
+  const auto* equals=wcschr(line,L'=');
+  if(!equals)continue;
+  const auto n=static_cast<size_t>(equals-line);
+  int* slot=nullptr;
+  if(n==8&&!_wcsnicmp(line,L"ToggleVK",n))slot=&first;
+  else if(n==9&&!_wcsnicmp(line,L"ToggleVK2",n))slot=&second;
+  else continue;
+  if(*slot!=-1||!equals[1])return std::nullopt;
+  *slot=0;
+  for(wchar_t c:std::wstring_view(equals+1)){
+   if(c<L'0'||c>L'9')return std::nullopt;
+   *slot=*slot*10+(c-L'0');
+   if(*slot>255)return std::nullopt;
+  }
+ }
+ if(first==-1&&second==-1)return ToggleKeys{VK_F10,0}; // legacy defaults
+ if(!AllowedToggle(first)||(second>0&&!AllowedToggle(second)))return std::nullopt;
+ return ToggleKeys{first,second>0&&second!=first?second:0};
+}
+
+void PublishToggleKeys(ToggleKeys keys){
+ // The state lock also keeps a whole UI frame, save or preset batch on
+ // one revision. The game input path can query ownership without this lock.
+ std::lock_guard lock(app::Get().mutex);
+ confirmingKeys={};
+ toggleKeys.store(keys);
+}
+
+struct Registration {
+ Page page;
+ WphHandle handle=0;
+ ULONGLONG nextPoll=0;
+ WphResult lastResult=WPH_OK;
+
+ void RefreshKeys(ULONGLONG now){
+  const auto keys=ReadToggleKeys();
+  std::lock_guard lock(app::Get().mutex);
+  if(!keys||*keys==toggleKeys.load()){confirmingKeys={};return;}
+  // Hub saves the second key before the first. Confirm changes on the next
+  // worker tick so a partial write never becomes a persistent key binding.
+  if(*keys!=confirmingKeys){confirmingKeys=*keys;nextPoll=now+100;return;}
+  PublishToggleKeys(*keys);
+ }
+
+ void Poll(ULONGLONG now,const WphApiV1* (*findApi)()=WphFindApiV1){
+  if(now<nextPoll)return;
+  nextPoll=now+1000;
+  if(page.stopping&&!handle)return;
+  if(!handle&&overlay::Visible())return; // finish a standalone edit before late adoption
+  const auto* api=findApi();
+  if(!api||!api->register_plugin||!api->unregister_plugin)return;
+  if(page.stopping){
+   // WorldDiff normally runs for the lifetime of the game. A failed page
+   // also retires via this worker path, never inside a callback or DllMain.
+   WphResult result=api->unregister_plugin(handle);
+   if(result==WPH_OK){
+    handle=0;
+    if(page.gui){ImGui::DestroyContext(page.gui);page.gui=nullptr;}
+    UnregisterClassW(PageClass,Module());
+    PublishToggleKeys({});
+    RuntimeLog("WorldDiff: Hub page retired, standalone controls restored.");
+   }else if(result!=lastResult)RuntimeLog("WorldDiff: Hub unregister returned %d, retrying.",result);
+   lastResult=result;
+   return;
+  }
+  if(handle){RefreshKeys(now);return;}
+  WphPluginV1 entry{};
+  entry.size=sizeof(entry);
+  entry.id="worlddiff";entry.name=L"差分管理器";
+  entry.version=L"" WORLDDIFF_VERSION_TEXT;
+  entry.description=L"管理防具部位、材质和外观预设，配置变身条件与快捷键。";
+  entry.context=&page;entry.create_page=CreatePage;
+  WphHandle candidate=0;
+  WphResult result=api->register_plugin(&entry,&candidate);
+  if(result==WPH_OK){
+   handle=candidate;
+   PublishToggleKeys(ReadToggleKeys().value_or(ToggleKeys{VK_F10,0}));
+   RuntimeLog("WorldDiff " WORLDDIFF_VERSION_TEXT ": World Plugin Hub native page registered (ABI 1).");
+  }else{
+   if(result!=lastResult)RuntimeLog("WorldDiff: Hub registration returned %d, keeping standalone controls.",result);
+   if(result!=WPH_BUSY&&result!=WPH_NOT_READY)page.stopping=true;
+  }
+  lastResult=result;
+ }
+};
+}
+
+void WorkerTick(){
+ // Like the game's hooks this lives until process exit. Never release D3D
+ // objects from a static destructor under the loader lock.
+ static Registration* const registration=new Registration;
+ registration->Poll(GetTickCount64());
+}
+}

@@ -1,4 +1,5 @@
 #include "Overlay.h"
+#include "PanelStyle.h"
 #include "Version.h"
 #include "State.h"
 #include "ArmorNames.h"
@@ -39,6 +40,11 @@ float PanelScale(){
  const float preferred=Get().data.scale;
  const auto screen=ImGui::GetIO().DisplaySize;
  if(screen.x<=30||screen.y<=30)return preferred;
+ if(auto* page=CurrentPage()){
+  // Reserve enough space for the three columns, then scroll at very small sizes.
+  const float fit=std::min({page->dpi,screen.x/1110.f,screen.y/660.f});
+  return std::max(.7f,preferred*std::max(.7f,fit));
+ }
  return std::min({preferred,(screen.x-30.f)/1050.f,(screen.y-30.f)/620.f});
 }
 float S(float x){return x*PanelScale();}
@@ -415,7 +421,21 @@ struct SidebarSpacing {
 };
 void PageTabs(bool waiting=false){
  const char* pages[]={"部位与材质","变身与条件","预设快捷键","设置","关于"};float width=ImGui::GetContentRegionAvail().x,used=0;
- for(int i=waiting?3:0;i<5;i++){float itemWidth=ImGui::CalcTextSize(pages[i]).x+S(paper::active?22.f:20.f);if(used&&used+S(8)+itemWidth<=width){ImGui::SameLine(0,S(8));used+=S(8);}else used=0;if(PartButton(pages[i],tab==i||(waiting&&tab<3&&i==3),itemWidth)){tab=i;if(tab!=2)Get().captureHotkey=0;}used+=itemWidth;}
+ float gap=S(8),padding=S(paper::active?22.f:20.f);
+ if(CurrentPage()&&!waiting){
+  float textWidth=0;
+  for(auto* label:pages)textWidth+=ImGui::CalcTextSize(label).x;
+  if(textWidth+padding*5+gap*4>width){
+   gap=S(5);
+   padding=std::clamp((width-textWidth-gap*4-1)/5,S(10),padding);
+  }
+ }
+ for(int i=waiting?3:0;i<5;i++){
+  float itemWidth=ImGui::CalcTextSize(pages[i]).x+padding;
+  if(used&&used+gap+itemWidth<=width){ImGui::SameLine(0,gap);used+=gap;}else used=0;
+  if(PartButton(pages[i],tab==i||(waiting&&tab<3&&i==3),itemWidth)){tab=i;if(tab!=2)Get().captureHotkey=0;}
+  used+=itemWidth;
+ }
  ImGui::Separator();
 }
 void AboutPanel(){
@@ -462,15 +482,19 @@ void SettingsPanel(){
   }
   ImGui::EndCombo();
  }
- ImGui::Separator();SectionTitle("启动与输入");if(SidebarCheckbox("启用差分控制",&s.data.enabled))Changed();if(SidebarCheckbox("进入游戏后自动打开面板",&s.data.autoOpen))Changed();
- if(SidebarCheckbox("显示启动提示",&s.data.showStartupNotice)){Changed();Save();}Tip("启动时在左上角显示版本与快捷键，约 9 秒后自动消失。");
- ImGui::SetNextItemWidth(S(180));auto panelKey=MenuKeyName(s.data);
- if(ImGui::BeginCombo("开关面板快捷键",panelKey.c_str(),ImGuiComboFlags_HeightLarge)){
-  if(ImGui::Selectable("默认：F9 / Home",s.data.menuKey==0))SetMenuKey(0);
-  for(int key=VK_F1;key<=VK_F12;key++){auto label=PresetKeyName(key,0);if(ImGui::Selectable(label.c_str(),s.data.menuKey==key))SetMenuKey(key);}
-  for(int key:{VK_HOME,VK_END,VK_INSERT,VK_PRIOR,VK_NEXT}){auto label=PresetKeyName(key,0);if(ImGui::Selectable(label.c_str(),s.data.menuKey==key))SetMenuKey(key);}
-  ImGui::EndCombo();
- }Tip("默认 F9 或 Home 均可开关面板；选择其他选项后，只使用选定的一个键。不能与预设快捷键相同。");
+ ImGui::Separator();SectionTitle(CurrentPage()?"控制与输入":"启动与输入");if(SidebarCheckbox("启用差分控制",&s.data.enabled))Changed();
+ if(CurrentPage()){
+  ImGui::TextWrapped("%s 开关 Hub，可在「平台设置」中改键。",MenuKeyName(s.data).c_str());
+ }else{
+  if(SidebarCheckbox("进入游戏后自动打开面板",&s.data.autoOpen))Changed();
+  ImGui::SetNextItemWidth(S(180));auto panelKey=MenuKeyName(s.data);
+  if(ImGui::BeginCombo("开关面板快捷键",panelKey.c_str(),ImGuiComboFlags_HeightLarge)){
+   if(ImGui::Selectable("默认：F9 / Home",s.data.menuKey==0))SetMenuKey(0);
+   for(int key=VK_F1;key<=VK_F12;key++){auto label=PresetKeyName(key,0);if(ImGui::Selectable(label.c_str(),s.data.menuKey==key))SetMenuKey(key);}
+   for(int key:{VK_HOME,VK_END,VK_INSERT,VK_PRIOR,VK_NEXT}){auto label=PresetKeyName(key,0);if(ImGui::Selectable(label.c_str(),s.data.menuKey==key))SetMenuKey(key);}
+   ImGui::EndCombo();
+  }Tip("默认 F9 或 Home 均可开关面板；选择其他选项后，只使用选定的一个键。不能与预设快捷键相同。");
+ }
  ImGui::SetNextItemWidth(S(220));if(ImGui::SliderFloat("界面缩放",&s.data.scale,.7f,1.5f,"%.2f"))Changed();
  ImGui::Separator();SectionTitle("网格溶解");
  ImGui::BeginDisabled(!s.storageReady);
@@ -520,8 +544,9 @@ void SettingsPanel(){
   for(auto& name:backupFiles)if(ImGui::Selectable(name.c_str())){if(RestoreProfileBackup(outfit,name)){groupId=Main(outfit).id;ImGui::CloseCurrentPopup();}}
   if(backupFiles.empty())ImGui::TextDisabled("当前装备尚无备份");if(Button("取消##恢复备份"))ImGui::CloseCurrentPopup();ImGui::EndPopup();
  }
- ImGui::TextWrapped("名称输入使用原生 Unicode/IME 文本框，支持中文、日文和粘贴。回车完成输入，Esc 取消本次编辑。关闭面板后恢复游戏的鼠标与键盘输入。");
- ImGui::TextColored(muted,"渲染：%s",BackendStatus());if(s.live)ImGui::TextColored(muted,"运行时记录 %ld / %u · %s",s.live->rowCount,kMaxRows,s.live->overflow?"已满，请重启游戏":"正常");
+ if(CurrentPage())ImGui::TextWrapped("点击文本框即可输入中文，按回车结束输入。");
+ else ImGui::TextWrapped("名称输入使用原生 Unicode/IME 文本框，支持中文、日文和粘贴。回车完成输入，Esc 取消本次编辑。关闭面板后恢复游戏的鼠标与键盘输入。");
+ ImGui::TextColored(muted,"渲染：%s",CurrentPage()?"World Plugin Hub · 原生页面":BackendStatus());if(s.live)ImGui::TextColored(muted,"运行时记录 %ld / %u · %s",s.live->rowCount,kMaxRows,s.live->overflow?"已满，请重启游戏":"正常");
 }
 }
 // Keep the last manual size in pixels. Constraints and display changes only affect
@@ -529,6 +554,13 @@ void SettingsPanel(){
 static bool BeginSizedManager(bool* open,bool waiting){
  auto& s=app::Get();
  const auto display=ImGui::GetIO().DisplaySize;
+ if(CurrentPage()){
+  ImGui::SetNextWindowPos({0,0});
+  ImGui::SetNextWindowSize(display);
+  const float width=S(waiting?420.f:1050.f),height=S(620);
+  ImGui::SetNextWindowContentSize({display.x<width?width:0.f,!waiting&&display.y<height?height:0.f});
+  return BeginManager(nullptr);
+ }
  const ImVec2 minimum(S(waiting?420.f:1050.f),S(waiting?360.f:620.f));
  const ImVec2 maximum(std::max(minimum.x,display.x),std::max(minimum.y,display.y));
  const ImVec2 defaults(std::min(S(waiting?750.f:1460.f),display.x-S(waiting?30.f:60.f)),
@@ -572,10 +604,65 @@ static void ProfileConflictActions(){
  if(Button("重试保存"))ResolveProfileConflict(false);
  if(!s.notice.empty())ImGui::TextWrapped("%s",s.notice.c_str());
 }
+static void ManagerFooter(){
+ const auto& s=Get();
+ const bool embedded=CurrentPage()!=nullptr;
+ if(!embedded&&!s.notice.empty()){ImGui::TextColored(muted,"%s",s.notice.c_str());return;}
+ const bool chips=paper::IsNight()||paper::IsGlass();
+ const auto menu=MenuKeyName(s.data);
+ const char* action=embedded?"开关 Hub   ·":"开关面板   ·";
+ const auto text=menu+(embedded?" 开关 Hub":" 开关面板")+" · Ctrl+F9 紧急恢复";
+ // Leave room for both shortcuts even after saving a preset or changing a
+ // setting. Long status messages remain available in full on hover.
+ if(embedded&&!s.notice.empty()){
+  const auto chipWidth=[](const char* key){return PaperBold()->CalcTextSizeA(S(17),FLT_MAX,0,key).x+S(12);};
+  const float gap=ImGui::GetStyle().ItemSpacing.x;
+  const float keysWidth=chips?chipWidth(menu.c_str())+chipWidth("Ctrl+F9")+
+      ImGui::CalcTextSize(action).x+ImGui::CalcTextSize("紧急恢复").x+gap*3:ImGui::CalcTextSize(text.c_str()).x;
+  // The three columns may be horizontally scrollable. Fit the status to
+  // the visible viewport, not to the wider virtual content rectangle.
+  const auto* window=ImGui::GetCurrentWindow();
+  const float viewport=window->InnerRect.GetWidth()-2*window->WindowPadding.x;
+  const float available=std::min(ImGui::GetContentRegionAvail().x,viewport)-keysWidth-gap-S(4);
+  if(available>S(20)){
+   const auto size=ImGui::CalcTextSize(s.notice.c_str());
+   ImGui::Dummy({std::min(available,size.x),ImGui::GetTextLineHeight()});
+   const auto lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax();
+   ImGui::PushStyleColor(ImGuiCol_Text,muted);
+   ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),lo,hi,hi.x,s.notice.c_str(),nullptr,&size);
+   ImGui::PopStyleColor();
+   if(size.x>available)Tip(s.notice.c_str());
+   ImGui::SameLine();
+  }
+ }else if(!chips){
+  ImGui::TextColored(muted,"配置自动保存 · %s",text.c_str());return;
+ }else{
+  ImGui::TextColored(muted,"配置自动保存   ·");ImGui::SameLine();
+ }
+ if(!chips){ImGui::TextColored(muted,"%s",text.c_str());return;}
+ InlineChip(menu.c_str());ImGui::SameLine();
+ ImGui::TextColored(muted,"%s",action);ImGui::SameLine();
+ InlineChip("Ctrl+F9");ImGui::SameLine();ImGui::TextColored(muted,"紧急恢复");
+}
+
 void DrawPanel(){
  auto& s=app::Get();std::lock_guard lock(s.mutex);if(!s.loaded||ImGui::GetIO().DisplaySize.x<=30||ImGui::GetIO().DisplaySize.y<=30)return;
  const float scale=PanelScale();
  paper::Scope theme(s.data.theme,scale);
+ // Base style values are in 96-DPI pixels. Keep the content and hit areas
+ // at the same scale in narrow pages and on high-DPI monitors.
+ struct PageSpacing {
+  bool active;
+  explicit PageSpacing(bool enabled):active(enabled){
+   if(!active)return;
+   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(9),S(6)});
+   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{S(10),S(8)});
+   ImGui::PushStyleVar(ImGuiStyleVar_ItemInnerSpacing,{S(4),S(4)});
+   ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{S(4),S(2)});
+   ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize,S(14));
+  }
+  ~PageSpacing(){if(active)ImGui::PopStyleVar(5);}
+ } spacingForPage(CurrentPage()!=nullptr);
  accent=paper::active?ImGui::ColorConvertU32ToFloat4(paper::colors->text):ImVec4(.33f,.72f,.78f,1);
  muted=paper::active?ImGui::ColorConvertU32ToFloat4(paper::colors->muted):ImVec4(.6f,.66f,.72f,1);
  danger=paper::active?ImGui::ColorConvertU32ToFloat4(paper::colors->danger):ImVec4(.91f,.51f,.51f,1);
@@ -806,11 +893,7 @@ void DrawPanel(){
   if(themed){ImGui::EndChild();ImGui::PopID();}
   ImGui::EndChild();AutomationConflictPopup();
   ImGui::Separator();
-  if((paper::IsNight()||paper::IsGlass())&&s.notice.empty()){
-   ImGui::TextColored(muted,"配置自动保存   ·");ImGui::SameLine();
-   auto menuKey=MenuKeyName(s.data);InlineChip(menuKey.c_str());ImGui::SameLine();
-   ImGui::TextColored(muted,"开关面板   ·");ImGui::SameLine();InlineChip("Ctrl+F9");ImGui::SameLine();ImGui::TextColored(muted,"紧急恢复");
-  }else{auto footer="配置自动保存 · "+MenuKeyName(s.data)+" 开关面板 · Ctrl+F9 紧急恢复";ImGui::TextColored(muted,"%s",s.notice.empty()?footer.c_str():s.notice.c_str());}
+  ManagerFooter();
  }
  ImGui::End();ImGui::PopStyleVar();ImGui::PopFont();if(!open)SetVisible(false);
 }

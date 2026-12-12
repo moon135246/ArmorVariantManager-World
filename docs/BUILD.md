@@ -18,7 +18,7 @@ build.cmd
 
     .\tools\test-offline.ps1 -OutputRoot (Join-Path $env:TEMP ('WorldDiff-' + [guid]::NewGuid()))
 
-脚本会复制源码、依赖和测试到独立目录，按顺序编译并执行 16 组离线测试。每组日志和汇总保存在 log 下，任何一组失败都会返回失败状态。加上 -IncludeDesktop 可另跑原生输入窗口测试，使用 -Only storage,render-compat 可指定分组。测试不安装 DLL，不读取个人预设。需要历史资料或游戏资源的测试仍需另行提供夹具。
+脚本会复制源码、依赖和测试到独立目录，按顺序编译并执行 16 组离线测试。每组日志和汇总保存在 log 下，任何一组失败都会返回失败状态。加上 `-IncludeDesktop` 还会运行原生输入与 Hub 子窗口两组测试，共 18 组。用 `-Only storage,render-compat` 可指定分组。测试不安装 DLL，不读取个人预设。需要历史资料或游戏资源的测试仍需另行提供夹具。
 
 下列脚本先编译测试程序，成功后再运行相应 EXE。例如：
 
@@ -31,6 +31,8 @@ build\test_hotkeys.exe
 可同样运行 `test-variant-profiles`、`test-state`、`test-storage`、`test-transforms`、`test-multiplayer`、`test-scene`、`test-mesh-display`、`test-reorder`、`test-hotkey-ui`、`test-layout`、`test-updates`、`test-appearance` 对应脚本和下划线名称的 EXE。各脚本共用 build/*.obj，必须顺序编译，避免同时运行。
 
 ImGui／原生输入检查需要可交互 Windows 桌面。原生输入检查会创建临时测试窗口。离线预览渲染脚本另外需要 Python、NumPy 和 Pillow；普通 DLL 编译不依赖 Python。
+
+单独测试 Hub 时，在上述 PowerShell 命令后加 `-IncludeDesktop -Only hub`。也可用 `tools\test-hub.cmd` 编译后运行 `build\test_hub.exe`，可选参数为已有预览目录的绝对路径。测试使用模拟的 ABI v1 接口、真实的 Win32 子窗口和 DX11 绘制，不需要安装 Hub。测试会在临时目录模拟 0.4.0 双键、旧版单键与连续改键。紧急恢复检查只对测试线程设置修饰键并向测试子窗口发送消息，不发送系统级按键。编译 DLL 及这组测试时，所有 ImGui 源文件和后端均使用 `IMGUI_USER_CONFIG="ImGuiConfig.h"`，保证游戏和页面线程各有独立的当前上下文。
 
 `tools\test-profile-mismatch.cmd` 编译后运行 `build\test_profile_mismatch.exe [preview-directory]`，在临时目录模拟同装备更换材质／模型、旧 WDP 不匹配、真实面板编辑和新预设保存。检查旧文件备份、失败重试、外部修改冲突、模板导入、备份恢复、四套主题及窄窗口；可选目录输出 ImGui 绘制数据，供 `render_imgui_preview.py` 渲染。不访问游戏或个人预设。
 

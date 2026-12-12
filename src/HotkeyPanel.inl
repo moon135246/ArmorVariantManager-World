@@ -115,13 +115,13 @@ void HotkeyList(){
    if(scheme.id==recentHotkey&&revealHotkey){ImGui::SetScrollHereY(.5f);revealHotkey=false;}
    auto key=HotkeyLabel(scheme);
    HotkeyInline(ImGui::CalcTextSize(key.c_str()).x+S(16));HotkeyChip(key);
-   bool conflict=scheme.key&&IsMenuKey(scheme.key,s.data);
+   bool conflict=scheme.key&&IsMenuKey(scheme.key,s.data,scheme.modifiers);
    bool complete=ValidateHotkey(scheme,s.data,true);
    std::string status;
    if(!scheme.enabled)status="已停用";
    if(conflict||!complete){
     if(!status.empty())status+=" / ";
-    status+=conflict?"与面板键冲突":"待配置";
+    status+=conflict?(CurrentPage()?"与 Hub 开关键冲突":"与面板键冲突"):"待配置";
    }
    if(!status.empty()){HotkeyInline(ImGui::CalcTextSize(status.c_str()).x+S(16));HotkeyChip(status);}
    auto effects=HotkeyEffects(scheme);
@@ -239,6 +239,8 @@ void HotkeyEditor(){
   auto key=HotkeyLabel(draft);
   if(paper::active)InlineChip(key.c_str(),rowHeight);
   else{ImGui::AlignTextToFramePadding();ImGui::TextUnformatted(key.c_str());}
+  if(CurrentPage()&&draft.key&&IsMenuKey(draft.key,s.data,draft.modifiers))
+   ImGui::TextColored(danger,"与 Hub 开关键冲突");
   if(s.captureHotkey){
    ImGui::TextWrapped("请按快捷键，可带 Ctrl / Shift / Alt。");
    if(Button("取消录制"))s.captureHotkey=false;

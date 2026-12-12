@@ -89,6 +89,25 @@ int main(){try{
  QueueProxy queue(realQueue.Get(),device.Get());
  HWND hwnd=CreateWindowExW(0,L"STATIC",L"WorldDiff isolated render test",WS_POPUP,0,0,320,240,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
  Check(hwnd!=nullptr,"hidden test window");
+ ui::messageToggleAt=GetTickCount()-1000;
+ hub::toggleKeys.store({VK_F10,VK_F7});
+ for(auto vk:{VK_F9,VK_HOME,VK_F10,VK_F7}){
+  ui::WndProc(hwnd,WM_KEYDOWN,vk,0);
+  Check(!ui::Visible(),"Hub suppresses old menu keys without toggling for its own key");
+ }
+ ui::SetVisible(true);
+ Check(!ui::Visible(),"standalone commands cannot open a second panel");
+ hub::toggleKeys.store({});
+ ui::WndProc(hwnd,WM_KEYDOWN,VK_HOME,0);
+ Check(ui::Visible(),"Home still opens standalone when Hub is unavailable");
+ ui::SetVisible(false);
+ app::Get().data.menuKey=VK_F8;
+ ui::messageToggleAt=GetTickCount()-1000;
+ ui::WndProc(hwnd,WM_KEYDOWN,VK_F9,0);
+ Check(!ui::Visible(),"custom menu key disables F9");
+ ui::WndProc(hwnd,WM_KEYDOWN,VK_F8,0);
+ Check(ui::Visible(),"saved custom key opens standalone");
+ ui::SetVisible(false);
  DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=320;desc.Height=240;desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
  ComPtr<IDXGISwapChain1> realSwap;Hr(factory->CreateSwapChainForHwnd(realQueue.Get(),hwnd,&desc,nullptr,nullptr,&realSwap),"fixture swapchain");
  SwapProxy swap(realSwap.Get());

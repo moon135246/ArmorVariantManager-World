@@ -1,5 +1,4 @@
 #pragma once
-#include "Version.h"
 #include "imgui.h"
 #include "UiTheme.h"
 #include <algorithm>
@@ -19,7 +18,7 @@ struct Palette {
     ImU32 primaryHeld, button, hover, held;
     ImU32 selection, onSelection, header, fileIdle;
     ImU32 fileActive, rule, edge, topRule;
-    ImU32 radio, scrollbar, toast, keycap;
+    ImU32 radio, scrollbar, keycap;
 };
 inline constexpr Palette light = {
     .text=rgb(0x161616), .muted=rgb(0x585852), .danger=rgb(0x922c29),
@@ -33,7 +32,7 @@ inline constexpr Palette light = {
     .selection=rgb(0x161616), .onSelection=rgb(0xffffff), .header=rgb(0x161616),
     .fileIdle=rgb(0xededea), .fileActive=rgb(0x161616), .rule=rgb(0xd7d7d2),
     .edge=rgb(0xa5a59e), .topRule=rgb(0x161616), .radio=rgb(0x161616),
-    .scrollbar=rgb(0xd7d7d2), .toast=rgb(0xf5f5f2), .keycap=rgb(0xe4e4e0),
+    .scrollbar=rgb(0xd7d7d2), .keycap=rgb(0xe4e4e0),
 };
 inline constexpr Palette night = {
     .text=rgb(0xf2f3ec), .muted=rgb(0xb1b4aa), .danger=rgb(0xffa6a0),
@@ -47,7 +46,7 @@ inline constexpr Palette night = {
     .selection=rgb(0x383a35), .onSelection=rgb(0xf5f6ed), .header=rgb(0x3c3e37),
     .fileIdle=rgb(0x2c2d29), .fileActive=rgb(0x40423a), .rule=rgb(0x30312e),
     .edge=rgb(0x65685d), .topRule=rgb(0x696b62), .radio=rgb(0xb8ff3d),
-    .scrollbar=rgb(0x64665d), .toast=rgb(0x242521), .keycap=rgb(0x393b35),
+    .scrollbar=rgb(0x64665d), .keycap=rgb(0x393b35),
 };
 inline constexpr Palette glass = {
     .text=rgb(0x182c49), .muted=rgb(0x526780), .danger=rgb(0x954b51),
@@ -61,7 +60,7 @@ inline constexpr Palette glass = {
     .selection=rgb(0xbddaf6), .onSelection=rgb(0x153b69), .header=rgb(0xdbeaf7),
     .fileIdle=rgb(0xeff4f8), .fileActive=rgb(0xc3e0fc), .rule=rgb(0xc5d4e3),
     .edge=rgb(0xa9bfd5), .topRule=rgb(0xb8cddd), .radio=rgb(0x246dd8),
-    .scrollbar=rgb(0xaabbcd), .toast=rgb(0xe4f0f5), .keycap=rgb(0xf4f8fc),
+    .scrollbar=rgb(0xaabbcd), .keycap=rgb(0xf4f8fc),
 };
 inline const Palette& PaletteFor(app::UiTheme theme) {
     if(theme==app::UiTheme::Glass)return glass;
@@ -141,65 +140,4 @@ inline void GlassSurface(ImDrawList* d,ImVec2 lo,ImVec2 hi,float r,ImU32 top,ImU
     }
     d->AddRect(lo,hi,ImGui::GetColorU32(border),r);
 }
-// Draw on the viewport without creating a window or capturing game input.
-inline void DrawStartupNotice(const char* menuKey, float scale,const Palette& c) {
-    auto* draw = ImGui::GetForegroundDrawList();
-    auto& fonts = ImGui::GetIO().Fonts->Fonts;
-    ImFont* regular = fonts[0];
-    ImFont* bold = fonts.Size > 1 ? fonts[1] : regular;
-    const ImVec2 origin(26, 28);
-    auto point = [&](float x, float y) { return ImVec2(origin.x+x*scale, origin.y+y*scale); };
-    auto width = [&](ImFont* font, float size, const char* label) {
-        return font->CalcTextSizeA(size*scale, FLT_MAX, 0, label).x/scale;
-    };
-    auto rect = [&](float x, float y, float w, float h, ImU32 color) {
-        draw->AddRectFilled(point(x,y), point(x+w,y+h), color);
-    };
-    auto text = [&](float x, float centerY, ImFont* font, float size, ImU32 color, const char* label) {
-        draw->AddText(font, size*scale, point(x,centerY-size*.5f), color, label);
-    };
-
-    constexpr const char* title = "世界版差分管理器 " WORLDDIFF_VERSION_TEXT;
-    constexpr const char* status = "已加载";
-    constexpr const char* pauseKey = "Ctrl+F9";
-    float statusW = width(bold,16,status)+12;
-    float menuW = width(bold,17,menuKey)+12, pauseW = width(bold,17,pauseKey)+12;
-    float openW = width(regular,18,"打开面板"), stopW = width(regular,18,"暂停控制");
-    float cardW = std::max({262.f, 19+width(bold,20,title)+12+statusW+9,
-                            9+menuW+5+openW+28+pauseW+5+stopW+9});
-    if(&c==&glass){
-        GlassSurface(draw,origin,point(cardW,68),14*scale,rgb(0xf0f8ff),rgb(0xd9ebeb),rgb(0xffffff));
-        rect(1,34,cardW-2,1,c.edge);
-        text(12,17.5f,bold,20,c.onTitle,"世界版差分管理器");
-        float versionX=12+width(bold,20,"世界版差分管理器")+7;
-        text(versionX,17.5f,regular,15,c.muted,WORLDDIFF_VERSION_TEXT);
-        GlassSurface(draw,point(cardW-9-statusW,8),point(cardW-9,28),10*scale,rgb(0x478ff8),rgb(0x255fc2),c.primary);
-    }else{
-    rect(0,0,cardW,35,c.title);
-    rect(0,35,cardW,33,c.toast);
-    rect(9,10,4,16,c.signal);
-    text(19,17.5f,bold,20,c.onTitle,title);
-    rect(cardW-9-statusW,8,statusW,20,c.signal);
-    }
-    text(cardW-9-statusW+6,17.5f,bold,16,c.onSignal,status);
-
-    float next = cardW-9-stopW-5-pauseW;
-    float divider = (9+menuW+5+openW+next)*.5f;
-    auto keycap = [&](float x,float w,const char* key) {
-        if(&c==&glass)GlassSurface(draw,point(x,42),point(x+w,61),5*scale,rgb(0xffffff),c.keycap,c.edge);
-        else{
-        rect(x,42,w,19,c.keycap);
-        rect(x,60,w,1,(&c==&night?c.edge:IM_COL32(168,168,162,255)));
-        }
-        text(x+6,51,bold,17,c.text,key);
-    };
-    keycap(9,menuW,menuKey);
-    text(9+menuW+5,51,regular,18,c.text,"打开面板");
-    rect(divider,44,1,14,(&c==&night?c.edge:IM_COL32(183,183,177,255)));
-    keycap(next,pauseW,pauseKey);
-    text(next+pauseW+5,51,regular,18,c.text,"暂停控制");
-    if(&c!=&glass)draw->AddRect(origin,point(cardW,68),IM_COL32(100,100,94,255),0,scale);
 }
-
-}
-

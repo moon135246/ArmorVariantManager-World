@@ -1,6 +1,8 @@
 #include "NativeInput.h"
 #include "EmbeddedFonts.h"
 #include "Overlay.h"
+#include "PanelStyle.h"
+#include "WorldHub.h"
 #include "State.h"
 #include "imgui.h"
 #include <imm.h>
@@ -30,7 +32,7 @@ void Hide(bool cancel){
  shown=false;if(host)ShowWindow(host,SW_HIDE);if(owner&&GetForegroundWindow()==host)SetForegroundWindow(owner);
 }
 LRESULT CALLBACK EditProc(HWND hwnd,UINT message,WPARAM w,LPARAM l){
- if(message==WM_KEYDOWN){bool menu;{std::lock_guard lock(app::Get().mutex);menu=app::IsMenuKey((int)w,app::Get().data);}
+ if(message==WM_KEYDOWN){bool menu;{std::lock_guard lock(app::Get().mutex);menu=!hub::OwnsPanel()&&app::IsMenuKey((int)w,app::Get().data);}
   if(w==VK_RETURN){Hide(false);return 0;}if(w==VK_ESCAPE){Hide(true);return 0;}if(menu){Hide(false);SetVisible(false);return 0;}
  }
  if(message==WM_KILLFOCUS){LRESULT result=CallWindowProcW(editOriginal,hwnd,message,w,l);Publish();shown=false;ShowWindow(host,SW_HIDE);return result;}
@@ -103,7 +105,11 @@ void NativeInputClose(){if(auto handle=host.load())PostMessageW(handle,kClose,0,
 void NativeInputBeginFrame(){frameSawActive=false;}
 void NativeInputEndFrame(){if(shown&&!frameSawActive)NativeInputClose();}
 bool TextField(const char* label,const char* hint,char* value,size_t capacity){
- if(!value||capacity<2)return false;ImGuiID id=ImGui::GetID(label);bool changed=false;bool active=false;
+ if(!value||capacity<2)return false;
+ // The Hub page already has a Unicode HWND, an IME and keyboard focus.
+ // Never activate the game's floating EDIT over another plugin's page.
+ if(CurrentPage())return ImGui::InputTextWithHint(label,hint?hint:"",value,capacity);
+ ImGuiID id=ImGui::GetID(label);bool changed=false;bool active=false;
  {std::lock_guard lock(mutex);if(session.id==id){active=shown;if(!active&&lastValues.count(id)&&lastValues[id]!=value)session.value=value;auto text=Limit(session.value,capacity-1);if(text!=value){strcpy_s(value,capacity,text.c_str());changed=true;}if(active)frameSawActive=true;}}
  ImGui::PushStyleColor(ImGuiCol_NavCursor,ImVec4(0,0,0,0));
  ImGui::InputTextWithHint(label,hint?hint:"",value,capacity,ImGuiInputTextFlags_ReadOnly);ImGui::PopStyleColor();

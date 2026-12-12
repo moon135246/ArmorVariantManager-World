@@ -223,6 +223,17 @@ bool PresetFileModal(const char* title,const char* caption,float width,ImVec2 pa
 }
 bool BeginManager(bool* open){
  const char* label="差分管理器 · 世界版 " WORLDDIFF_VERSION_TEXT "###WorldDiffInternal";
+ if(CurrentPage()){
+  // Hub owns the title, close action and outer frame.
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,0.f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0.f);
+  const auto flags=ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|
+                   ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_HorizontalScrollbar;
+  bool shown=ImGui::Begin(label,nullptr,flags);
+  ImGui::PopStyleVar(2);
+  if(shown&&paper::IsGlass())GlassWindowTint(false,paper::glass.window);
+  return shown;
+ }
  if(!paper::active)return ImGui::Begin(label,open,ImGuiWindowFlags_NoCollapse);
  ImGui::PushStyleColor(ImGuiCol_Text,paper::colors->onTitle);ImGui::PushFont(PaperBold(),ImGui::GetFontSize());
  bool shown=ImGui::Begin("    差分管理器  |  世界版  " WORLDDIFF_VERSION_TEXT "###WorldDiffInternal",open,ImGuiWindowFlags_NoCollapse);

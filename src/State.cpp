@@ -1,4 +1,5 @@
 #include "State.h"
+#include "WorldHub.h"
 #include "Version.h"
 #include "Multiplayer.h"
 #include <algorithm>

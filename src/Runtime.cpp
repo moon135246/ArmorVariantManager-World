@@ -10,6 +10,7 @@
 #include "RenderPolicy.h"
 #include "State.h"
 #include "Overlay.h"
+#include "WorldHub.h"
 #include "SceneRenderer.h"
 #include "VisibilityQueryHook.h"
 #ifdef WORLDDIFF_HEIGHT_TRIAL
@@ -204,7 +205,7 @@ DWORD WINAPI Start(void* arg)try{
  RuntimeLog("Visibility arbitration installed: direct caller plus %zu virtual dispatch references; original vtable identities preserved.",dispatchSlots.size());
  wchar_t gameExe[32768];GetModuleFileNameW(nullptr,gameExe,32768);
  app::Initialize(shared,pluginDirectory,std::filesystem::path(gameExe).parent_path());
- SetMessage("WorldDiff " WORLDDIFF_VERSION_TEXT " internal ready; default panel keys: F9 / Home.");InterlockedExchange(&shared->ready,1);
+ SetMessage("WorldDiff " WORLDDIFF_VERSION_TEXT " internal ready.");InterlockedExchange(&shared->ready,1);
  if(!overlay::Install())RuntimeLog("Overlay initialization failed; visibility controls remain available to diagnostics.");
 #ifdef WORLDDIFF_HEIGHT_TRIAL
  height_trial::Install();
@@ -212,7 +213,7 @@ DWORD WINAPI Start(void* arg)try{
  ULONGLONG lastFailure=0;
  for(;;){
   try{
-   visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();overlay::WorkerTick();
+   visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();hub::WorkerTick();overlay::WorkerTick();
 #ifdef WORLDDIFF_DISSOLVE_PROBE
   dissolve_probe::Tick(pluginDirectory / L"WorldDiff");
 #endif

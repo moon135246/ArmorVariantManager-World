@@ -3,7 +3,8 @@
 #endif
 #define DIRECTINPUT_VERSION 0x0800
 #include "Overlay.h"
-#include "Version.h"
+#include "WorldHub.h"
+#include "PanelStyle.h"
 #include "SceneRenderer.h"
 #ifdef WORLDDIFF_SILVER_FLOW
 #include "SilverFlow.h"
@@ -16,11 +17,9 @@
 #ifdef WORLDDIFF_HANDOFF_TRIAL
 #include "SceneHandoff.h"
 #endif
-#include "ClassicTheme.h"
 #include "State.h"
 #include "NativeInput.h"
 #include "EmbeddedFonts.h"
-#include "UpdateNotes.h"
 #include "Dx12Backend.h"
 #include "GamePresentSource.h"
 #include "imgui.h"
@@ -44,7 +43,8 @@ std::atomic<bool> open{false},deviceLost{false},inputRequested{false},inputInsta
 thread_local bool ownInput=false;
 std::atomic<HWND> window{};WNDPROC originalWnd=nullptr;IDXGISwapChain* bound=nullptr;
 fonts::FontChoice panelFont=fonts::Unavailable;
-bool commonReady=false,ready=false,is12=false;DWORD firstTick=0;
+ImGuiContext* gameGui=nullptr; // bound under renderMutex on each game thread
+bool commonReady=false,ready=false,is12=false;
 bool autoOpened=false;std::atomic<DWORD> messageToggleAt{0};
 ID3D11Device* device11=nullptr;ID3D11DeviceContext* context11=nullptr;ID3D11RenderTargetView* rtv=nullptr;
 using PresentFn=HRESULT(WINAPI*)(IDXGISwapChain*,UINT,UINT);
@@ -106,13 +106,14 @@ void InstallInput(){
 LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
  std::lock_guard lock(renderMutex);
  if(msg==WM_KILLFOCUS||(msg==WM_ACTIVATEAPP&&!w)){std::lock_guard stateLock(app::Get().mutex);app::Get().keysAllowed=false;app::Get().keysPrimed=false;}
- bool menuKey=false,capturing=false;if(msg==WM_KEYDOWN){std::lock_guard stateLock(app::Get().mutex);menuKey=app::IsMenuKey((int)w,app::Get().data);capturing=app::Get().captureHotkey!=0;}
+ bool menuKey=false,capturing=false;if(msg==WM_KEYDOWN&&!hub::OwnsPanel()){std::lock_guard stateLock(app::Get().mutex);menuKey=app::IsMenuKey((int)w,app::Get().data);capturing=app::Get().captureHotkey!=0;}
  if(msg==WM_KEYDOWN&&menuKey&&!(l&(1LL<<30))&&!Key(VK_CONTROL)){
   if(capturing)return 0;
   DWORD now=GetTickCount();if((DWORD)(now-messageToggleAt.load())>250){SetVisible(!open);messageToggleAt=now;}return 0;
  }
  if(open&&msg==WM_KEYDOWN&&w==VK_ESCAPE){std::lock_guard stateLock(app::Get().mutex);if(app::Get().captureHotkey){app::Get().captureHotkey=0;app::Get().notice="已取消快捷键录制";return 0;}}
  if(commonReady&&open){
+  ImGui::SetCurrentContext(gameGui);
   ownInput=true;LRESULT handled=ImGui_ImplWin32_WndProcHandler(hwnd,msg,w,l);ownInput=false;
   if(msg==WM_KEYDOWN&&w==VK_ESCAPE&&!ImGui::GetIO().WantTextInput){SetVisible(false);return 0;}
   if(msg==WM_SETCURSOR){SetCursor(nullptr);return TRUE;}
@@ -124,19 +125,18 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
 void CreateRtv(IDXGISwapChain* swap){if(rtv){rtv->Release();rtv=nullptr;}ID3D11Texture2D* back=nullptr;if(SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))){device11->CreateRenderTargetView(back,nullptr,&rtv);back->Release();}}
 bool Common(HWND hwnd){
  if(commonReady)return true;
- ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;io.ConfigWindowsMoveFromTitleBarOnly=true;
+ gameGui=ImGui::CreateContext();ImGui::SetCurrentContext(gameGui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;io.ConfigWindowsMoveFromTitleBarOnly=true;
  panelFont=fonts::LoadPanelFonts(*io.Fonts);
  if(panelFont==fonts::Unavailable){
   RuntimeLog("Embedded panel fonts could not be loaded");
-  ImGui::DestroyContext();return false;
+  ImGui::DestroyContext();gameGui=nullptr;return false;
  }
- ImGui::StyleColorsDark();auto& st=ImGui::GetStyle();st.WindowRounding=12;st.ChildRounding=8;st.FrameRounding=6;st.PopupRounding=8;st.GrabRounding=5;st.WindowBorderSize=1;st.ChildBorderSize=1;st.FramePadding={9,6};st.ItemSpacing={10,8};st.ScrollbarSize=14;
- auto* co=st.Colors;co[ImGuiCol_WindowBg]={.078f,.094f,.125f,.97f};co[ImGuiCol_ChildBg]={.122f,.149f,.188f,.98f};co[ImGuiCol_Border]={.24f,.29f,.36f,.8f};co[ImGuiCol_Text]={.945f,.957f,.972f,1};co[ImGuiCol_TextDisabled]={.60f,.66f,.72f,1};co[ImGuiCol_FrameBg]={.145f,.18f,.227f,1};co[ImGuiCol_Button]={.13f,.30f,.35f,1};co[ImGuiCol_ButtonHovered]={.18f,.45f,.51f,1};co[ImGuiCol_ButtonActive]={.23f,.62f,.68f,1};co[ImGuiCol_Header]={.13f,.30f,.35f,1};co[ImGuiCol_HeaderHovered]={.18f,.45f,.51f,1};co[ImGuiCol_HeaderActive]={.23f,.55f,.61f,1};co[ImGuiCol_CheckMark]={.33f,.72f,.78f,1};co[ImGuiCol_SliderGrab]=co[ImGuiCol_CheckMark];co[ImGuiCol_TabSelected]={.13f,.30f,.35f,1};
- if(!ImGui_ImplWin32_Init(hwnd)){ImGui::DestroyContext();return false;}commonReady=true;return true;
+ ApplyPanelStyle();
+ if(!ImGui_ImplWin32_Init(hwnd)){ImGui::DestroyContext();gameGui=nullptr;return false;}commonReady=true;return true;
 }
 bool Teardown(){
  if(is12){if(ready&&!dx12::Shutdown())return false;}else{if(ready)ImGui_ImplDX11_Shutdown();if(rtv){rtv->Release();rtv=nullptr;}if(context11){context11->Release();context11=nullptr;}if(device11){device11->Release();device11=nullptr;}}
- if(commonReady){ImGui_ImplWin32_Shutdown();ImGui::DestroyContext();commonReady=false;}ready=false;bound=nullptr;return true;
+ if(commonReady){ImGui_ImplWin32_Shutdown();ImGui::DestroyContext();gameGui=nullptr;commonReady=false;}ready=false;bound=nullptr;return true;
 }
 bool Initialize(IDXGISwapChain* swap,ID3D12CommandQueue* queue,bool dx12Call){
  DXGI_SWAP_CHAIN_DESC desc{};if(FAILED(swap->GetDesc(&desc))||!desc.OutputWindow)return false;DWORD pid=0;GetWindowThreadProcessId(desc.OutputWindow,&pid);if(pid!=GetCurrentProcessId()||!IsWindowVisible(desc.OutputWindow))return false;
@@ -146,7 +146,7 @@ bool Initialize(IDXGISwapChain* swap,ID3D12CommandQueue* queue,bool dx12Call){
  window=desc.OutputWindow;if(!Common(window))return false;
  if(is12){if(!dx12::Init(swap,queue))return false;}else{if(FAILED(swap->GetDevice(IID_PPV_ARGS(&device11))))return false;device11->GetImmediateContext(&context11);if(!ImGui_ImplDX11_Init(device11,context11))return false;CreateRtv(swap);}
  if(!originalWnd)originalWnd=(WNDPROC)SetWindowLongPtrW(window,GWLP_WNDPROC,(LONG_PTR)WndProc);
- ready=true;bound=swap;firstTick=GetTickCount();NativeInputInitialize(window,panelFont==fonts::YaHei);RuntimeLog("In-game UI ready: %s hwnd=%p",is12?"DX12":"DX11",window.load());
+ ready=true;bound=swap;RuntimeLog("In-game UI ready: %s hwnd=%p",is12?"DX12":"DX11",window.load());
  return true;
 }
 HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
@@ -158,6 +158,7 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
  if(flags&DXGI_PRESENT_TEST)return originalPresent(swap,sync,flags);
  {
   std::lock_guard lock(renderMutex);
+  ImGui::SetCurrentContext(gameGui);
   if(!deviceLost){
    if(ready&&swap!=bound){DXGI_SWAP_CHAIN_DESC d{};if(SUCCEEDED(swap->GetDesc(&d))&&d.OutputWindow==window)Teardown();}
    if(ready&&swap==bound&&is12&&!dx12::UsesQueue(queue))Teardown();
@@ -170,55 +171,61 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
     if(is12)worlddiff::scene_handoff::NextFrame();
 #endif
     worlddiff::scene_renderer::NextFrame(is12);
-    // Reuse the last coherent preferences while a background update owns
-    // the document. Short mouse and cursor messages also avoid this lock.
-    static int key=0;static std::string menuLabel;
-    static float uiScale=1;static bool startupNotice=false,capturing=false;
-    static app::UiTheme uiTheme=app::UiTheme::Basic;
-    {
+    const bool embedded=hub::OwnsPanel();
+    if(embedded){
+     if(open)SetVisible(false);
+    }else{
+     // Neither the message path nor key polling may compete with the Hub.
+     static int key=0;static bool capturing=false;
      auto& state=app::Get();
-     std::unique_lock stateLock(state.mutex,std::try_to_lock);
-     if(stateLock){
-      uiScale=state.data.scale;uiTheme=state.data.theme;
-      if(key!=state.data.menuKey||menuLabel.empty())menuLabel=app::MenuKeyName(state.data);
+     if(std::unique_lock stateLock(state.mutex,std::try_to_lock);stateLock){
       key=state.data.menuKey;capturing=state.captureHotkey!=0;
-      startupNotice=state.loaded&&state.data.showStartupNotice;
+      if(!autoOpened&&RuntimeState()&&RuntimeState()->rowCount>0){
+       autoOpened=true;if(state.data.autoOpen)SetVisible(true);
+      }
      }
+     static unsigned previous=0;
+     unsigned down=!Key(VK_CONTROL)?((Key(key?key:VK_F9)?1u:0u)|(!key&&Key(VK_HOME)?2u:0u)):0;
+     if((down&~previous)&&!capturing&&GetForegroundWindow()==window&&(DWORD)(GetTickCount()-messageToggleAt.load())>250){
+      SetVisible(!open);messageToggleAt=GetTickCount();
+     }
+     previous=down;
     }
-    static unsigned previous=0;static bool panicPrevious=false;unsigned down=!Key(VK_CONTROL)?((Key(key?key:VK_F9)?1u:0u)|(!key&&Key(VK_HOME)?2u:0u)):0;if((down&~previous)&&!capturing&&GetForegroundWindow()==window&&(DWORD)(GetTickCount()-messageToggleAt.load())>250){SetVisible(!open);messageToggleAt=GetTickCount();}previous=down;
-    if(!autoOpened&&RuntimeState()&&RuntimeState()->rowCount>0){std::lock_guard stateLock(app::Get().mutex);autoOpened=true;if(app::Get().data.autoOpen)SetVisible(true);}
+    static bool panicPrevious=false;
     bool panic=Key(VK_CONTROL)&&Key(VK_F9)&&(GetForegroundWindow()==window||NativeInputOwnWindow(GetForegroundWindow()));if(panic&&!panicPrevious){std::lock_guard stateLock(app::Get().mutex);app::RestoreAll();}panicPrevious=panic;
-    ownInput=true;if(is12)dx12::NewFrame();else ImGui_ImplDX11_NewFrame();ImGui_ImplWin32_NewFrame();ownInput=false;
-    auto& io=ImGui::GetIO();io.MouseDrawCursor=open;ImGui::NewFrame();
+    const bool draw=!embedded&&open;
+    if(!embedded){
+     if(draw)NativeInputInitialize(window,panelFont==fonts::YaHei);
+     ownInput=true;if(is12)dx12::NewFrame();else ImGui_ImplDX11_NewFrame();ImGui_ImplWin32_NewFrame();ownInput=false;
+     ImGui::GetIO().MouseDrawCursor=draw;ImGui::NewFrame();
+    }
     if(std::unique_lock stateLock(app::Get().mutex,std::try_to_lock);stateLock){auto& state=app::Get();std::array<bool,256> keys{};
      if(state.data.hotkeysEnabled||state.captureHotkey)for(int i=1;i<256;i++)keys[i]=Key(i);
-     bool focus=GetForegroundWindow()==window;bool input=NativeInputActive()||io.WantTextInput;
-     app::ProcessPresetKeys(keys,focus&&!open&&!input,focus&&open&&!input,app::GameTextInputActive);
+     bool focus=GetForegroundWindow()==window;bool input=NativeInputActive()||(draw&&ImGui::GetIO().WantTextInput);
+     app::ProcessPresetKeys(keys,focus&&!open&&!input&&!hub::pageVisible,focus&&draw&&!input,app::GameTextInputActive);
     }
-    NativeInputBeginFrame();
-    if(open)DrawPanel();
-    else if(notes::ShowStartupNotice(startupNotice,false,(DWORD)(GetTickCount()-firstTick))){
-     if(uiTheme!=app::UiTheme::Basic){
-      paper::DrawStartupNotice(menuLabel.c_str(),uiScale,paper::PaletteFor(uiTheme));
-     }else{
-      ImGui::SetNextWindowPos({26,28});ImGui::SetNextWindowBgAlpha(.84f);
-      ImGui::Begin("##WorldDiffToast",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_AlwaysAutoResize|ImGuiWindowFlags_NoInputs|ImGuiWindowFlags_NoSavedSettings);
-      ImGui::TextColored({.33f,.72f,.78f,1},"世界版差分管理器 " WORLDDIFF_VERSION_TEXT " 已加载");
-      ImGui::Text("%s 打开面板  |  Ctrl+F9 暂停控制",menuLabel.c_str());ImGui::End();
-     }
+    if(!embedded){
+     NativeInputBeginFrame();
+     if(draw)DrawPanel();
+     NativeInputEndFrame();
+     ImGui::Render();if(ImGui::GetDrawData()->CmdListsCount){if(is12)dx12::Render(ImGui::GetDrawData());else if(context11&&rtv){ID3D11RenderTargetView* before=nullptr;ID3D11DepthStencilView* depth=nullptr;context11->OMGetRenderTargets(1,&before,&depth);context11->OMSetRenderTargets(1,&rtv,nullptr);ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());context11->OMSetRenderTargets(1,&before,depth);if(before)before->Release();if(depth)depth->Release();}}
     }
-    NativeInputEndFrame();
-    ImGui::Render();if(ImGui::GetDrawData()->CmdListsCount){if(is12)dx12::Render(ImGui::GetDrawData());else if(context11&&rtv){ID3D11RenderTargetView* before=nullptr;ID3D11DepthStencilView* depth=nullptr;context11->OMGetRenderTargets(1,&before,&depth);context11->OMSetRenderTargets(1,&rtv,nullptr);ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());context11->OMSetRenderTargets(1,&before,depth);if(before)before->Release();if(depth)depth->Release();}}
    }
   }
  }
  HRESULT hr=originalPresent(swap,sync,flags);if(hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET){deviceLost=true;SetVisible(false);RuntimeLog("Device lost: 0x%08X. Overlay stopped safely.",(unsigned)hr);}return hr;
 }
 HRESULT ResizeCore(ResizeFn original,IDXGISwapChain* swap,UINT count,UINT w,UINT h,DXGI_FORMAT fmt,UINT flags){
+ // A child swap chain can share the game's DXGI implementation. Avoid
+ // serializing its resize (and any resulting UI messages) with game Present.
+ if(swap==hub::pageSwap.load())return original(swap,count,w,h,fmt,flags);
  std::lock_guard lock(renderMutex);
  // Reinitialize from the new descriptor on the next game Present. This also
  // handles changes to buffer count/format and failed ResizeBuffers calls.
- if(ready&&swap==bound&&!Teardown())return DXGI_ERROR_WAS_STILL_DRAWING;
+ if(ready&&swap==bound){
+  ImGui::SetCurrentContext(gameGui);
+  if(!Teardown())return DXGI_ERROR_WAS_STILL_DRAWING;
+ }
  return original(swap,count,w,h,fmt,flags);
 }
 template<size_t I> HRESULT WINAPI ResizeEntry(IDXGISwapChain* swap,UINT count,UINT w,UINT h,DXGI_FORMAT fmt,UINT flags){
@@ -253,13 +260,13 @@ void Capture11(safetyhook::Context& ctx){CapturePresent(ctx,false);}
 #include "SilverBindingEvents.inl"
 #endif
 bool Visible(){return open.load();}
-void SetVisible(bool show){bool old=open.exchange(show);if(!show){std::lock_guard stateLock(app::Get().mutex);app::Get().captureHotkey=0;app::Get().keysAllowed=false;}if(show)inputRequested=true;if(old!=show){if(show){ownInput=true;if(originalClip)originalClip.load()(nullptr);else ClipCursor(nullptr);ownInput=false;}else{NativeInputClose();std::lock_guard lock(clipMutex);if(originalClip)originalClip.load()(hasGameClip&&GetForegroundWindow()==window?&lastGameClip:nullptr);}RuntimeLog("Panel %s (blocked cursor warps=%llu)",show?"opened":"closed",blockedWarps.load());}}
+void SetVisible(bool show){if(show&&hub::OwnsPanel())return;bool old=open.exchange(show);if(!show){std::lock_guard stateLock(app::Get().mutex);app::Get().captureHotkey=0;app::Get().keysAllowed=false;}if(show)inputRequested=true;if(old!=show){if(show){ownInput=true;if(originalClip)originalClip.load()(nullptr);else ClipCursor(nullptr);ownInput=false;}else{NativeInputClose();std::lock_guard lock(clipMutex);if(originalClip)originalClip.load()(hasGameClip&&GetForegroundWindow()==window?&lastGameClip:nullptr);}RuntimeLog("Panel %s (blocked cursor warps=%llu)",show?"opened":"closed",blockedWarps.load());}}
 const char* BackendStatus(){return ready?(is12?"DirectX 12 · 游戏命令队列":"DirectX 11"):deviceLost?"设备已重置，面板停止":"等待游戏渲染";}
 void WorkerTick(){
 #ifdef WORLDDIFF_SILVER_FLOW
  StartMaterialBindingRecords();
 #endif
- if(inputRequested&&!inputInstalled)InstallInput();
+ if(inputRequested&&!inputInstalled&&!hub::OwnsPanel())InstallInput();
  static std::string last;std::ifstream f(PluginDirectory()/L"WorldDiff"/L"WorldDiff.control",std::ios::binary);std::string command;std::getline(f,command);if(command.empty()||command==last)return;last=command;
  if(command.rfind("open",0)==0)SetVisible(true);else if(command.rfind("close",0)==0)SetVisible(false);else if(command.rfind("reload",0)==0){std::lock_guard lock(app::Get().mutex);if(!app::Get().conflict&&(!app::Get().dirty||app::Save()))app::Load();}else if(command.rfind("save",0)==0){std::lock_guard lock(app::Get().mutex);app::Save();}
 }

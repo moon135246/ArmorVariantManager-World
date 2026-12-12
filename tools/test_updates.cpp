@@ -45,15 +45,21 @@ static std::string Read(const fs::path& path){std::ifstream in(path,std::ios::bi
 int main(int argc,char** argv){try{
  unsigned checks=0;auto check=[&](bool good,const char* reason){checks++;if(!good)throw std::runtime_error(reason);};
  auto root=fs::temp_directory_path()/(L"WorldDiff121Updates_"+std::to_wstring(GetTickCount64()));auto& state=Get();state.directory=root;state.configPath=root/L"Settings.cfg";state.loaded=true;
- const std::string old="WorldDiffSettings 117\nSET 0 0 1 119 1.2 1 0 0\n";Write(state.configPath,old);state.data.showStartupNotice=false;
- check(LoadSettings()&&state.data.showStartupNotice,"old settings default to startup notice enabled");
+ const std::string old="WorldDiffSettings 117\nSET 0 0 1 119 1.2 1 0 0\n";Write(state.configPath,old);
+ check(LoadSettings(),"pre-notice settings still load");
  check(!state.data.enabled&&!state.data.autoDefault&&state.data.autoOpen&&state.data.menuKey==119&&state.data.scale==1.2f&&state.data.hideDragHint&&!state.data.transformsEnabled&&!state.data.autoFind,"all personal settings survive legacy load");
  check(Read(state.configPath)==old,"reading old settings never rewrites them");
- state.data.showStartupNotice=false;check(SaveSettings(),"save notice preference");auto current=Read(state.configPath);state.data.showStartupNotice=true;
- check(LoadSettings()&&!state.data.showStartupNotice,"disabled notice survives a fresh settings load");
- state.data.showStartupNotice=true;check(SaveSettings(),"enable notice preference");state.data.showStartupNotice=false;check(LoadSettings()&&state.data.showStartupNotice,"enabled notice survives a fresh settings load");
+ for(int legacy:{0,1}){
+  const auto file="WorldDiffSettings 132\nSET 0 0 1 119 1.2 1 0 0 "+std::to_string(legacy)+" 1 2 0 1 890 1\nWINDOW 1398 1083\n";
+  Write(state.configPath,file);
+  check(LoadSettings()&&state.data.hotkeysEnabled&&state.data.theme==UiTheme::ClassicBlack&&!state.data.worldDiffPriority&&state.data.dissolveMs==890&&state.panelWidth==1398,"retired field never shifts later preferences");
+  check(Read(state.configPath)==file,"loading either old preference does not rewrite it");
+ }
+ state.data.worldDiffPriority=true;state.data.theme=UiTheme::ClassicWhite;
+ check(SaveSettings(),"save compatible settings");auto current=Read(state.configPath);
+ check(current.starts_with("WorldDiffSettings 132\nSET 0 0 1 119 1.2 1 0 0 0 1 1 1 "),"keep a zero in the former notice column");
  for(auto broken:{std::string("WorldDiffSettings 121\nSET 1 1 0 120 1 0 1 1\n"),std::string("WorldDiffSettings 121\nSET 1 1 0 120 1 0 1 1 2\n"),current+"UNKNOWN 1\n",std::string("WorldDiffSettings 999\nSET 1 1 0 120 1 0 1 1 0\n")}){
-  Write(state.configPath,broken);auto before=state.data;check(!LoadSettings()&&state.data.showStartupNotice==before.showStartupNotice&&state.data.scale==before.scale&&state.data.menuKey==before.menuKey,"invalid settings are rejected without partial replacement");check(Read(state.configPath)==broken,"invalid input file is preserved");
+  Write(state.configPath,broken);auto before=state.data;check(!LoadSettings()&&state.data.hotkeysEnabled==before.hotkeysEnabled&&state.data.scale==before.scale&&state.data.menuKey==before.menuKey,"invalid settings are rejected without partial replacement");check(Read(state.configPath)==broken,"invalid input file is preserved");
  }
  Write(state.configPath,current);check(LoadSettings(),"valid settings can be reloaded after rejection");
  auto parsed=notes::Parse("\xef\xbb\xbf## V测试\r\n- 100% 中文更新\r\n\r\n普通段落\n* 第二条\n");
@@ -63,7 +69,6 @@ int main(int argc,char** argv){try{
  auto path=root/L"更新日志.md";notes::Cache cache;check(!notes::Read(path).error.empty(),"missing notes show an explicit read error");Write(path,"## V测试\n- 原始内容\n");cache.Load(path);Write(path,"## V测试\n- 手动更新 100%\n");
  check(cache.document.lines.back().text=="原始内容","cached notes do not poll disk every frame");cache.Load(path);check(cache.document.lines.back().text=="手动更新 100%","reload immediately picks up manual edits");Write(path,"\xff");cache.Load(path);check(!cache.document.error.empty()&&cache.document.lines.empty(),"failed reload cannot misreport stale content as current");
  Write(path,"");check(notes::Read(path).error.empty()&&notes::Read(path).lines.empty(),"empty manually edited file is supported");Write(path,std::string(notes::kMaxBytes+2,'a'));check(!notes::Read(path).error.empty(),"bounded reader rejects oversized files");
- check(notes::ShowStartupNotice(true,false,0)&&notes::ShowStartupNotice(true,false,8999),"startup toast is visible inside its time window");check(!notes::ShowStartupNotice(false,false,0)&&!notes::ShowStartupNotice(false,false,8999),"disabled startup toast stays hidden for the entire window");check(!notes::ShowStartupNotice(true,true,100)&&!notes::ShowStartupNotice(true,false,9000),"panel visibility and expiry suppress the toast");
  if(argc>1){auto official=notes::Read(PathUtf8(argv[1]));check(official.error.empty()&&official.lines.size()>20,"shipped update notes are readable");for(int version=0;version<=5;version++){auto heading="V1.0."+std::to_string(version);check(std::count_if(official.lines.begin(),official.lines.end(),[&](auto& line){return line.kind==notes::Kind::Heading&&line.text==heading;})==1,"each requested early release occurs exactly once in the shipped changelog");}fs::copy_file(PathUtf8(argv[1]),path,fs::copy_options::overwrite_existing);}else Write(path,"## V1.2.1\n- 新增启动提示开关和更新日志。\n");
  Model model;model.equip="pl105_0000";model.part="body";model.relativePath="pl\\f_equip\\pl105_0000\\body\\mod\\f_body105_0000";model.display="验证";state.models={model};auto id=Main(model.equip).id;ui::outfit=model.equip;ui::groupId=id;state.data.scale=1;state.data.hideDragHint=true;
  std::ostringstream baseline;WriteDocument(baseline,state.data);auto notesBefore=Read(path);
@@ -103,9 +108,10 @@ int main(int argc,char** argv){try{
   auto bounds=updateqa::items.at("关于");
   check(bounds.GetWidth()>30&&bounds.GetHeight()>10,"new tab has a usable click target");
  }
- state.trackingPlayer=false;state.data.scale=1;state.data.showStartupNotice=true;for(int i=0;i<3;i++)draw(cases[1],3,false);check(updateqa::items.count("显示启动提示"),"notice toggle is in Settings");
- auto center=updateqa::items.at("显示启动提示").GetCenter();io.AddMousePosEvent(center.x,center.y);io.AddMouseButtonEvent(0,true);draw(cases[1],3,false);io.AddMouseButtonEvent(0,false);draw(cases[1],3,false);
- check(!state.data.showStartupNotice,"real settings checkbox disables the startup toast");state.data.showStartupNotice=true;check(LoadSettings()&&!state.data.showStartupNotice,"real checkbox persists the preference immediately");
+ state.trackingPlayer=false;state.data.scale=1;
+ for(int i=0;i<3;i++)draw(cases[1],3,false);
+ check(!updateqa::items.count("显示启动提示")&&updateqa::items.count("进入游戏后自动打开面板"),"remove only the startup toast option");
+ ImVec2 center;
  for(int i=0;i<3;i++)draw(cases[1],3,false);
  check(updateqa::items.count("启用网格溶解")&&updateqa::items.count("过渡时长"),"dissolve controls are visible in Settings");
  auto slider=updateqa::items.at("过渡时长");auto oldMs=state.data.dissolveMs;

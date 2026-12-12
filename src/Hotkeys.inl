@@ -1,10 +1,39 @@
 // Included by State.cpp. All callers use the State mutex (recursive for UI).
 bool ValidMenuKey(int key){return key==0||(key>=VK_F1&&key<=VK_F24)||key==VK_HOME||key==VK_END||key==VK_INSERT||key==VK_PRIOR||key==VK_NEXT;}
-bool IsMenuKey(int key,const Document& d){return d.menuKey?key==d.menuKey:key==VK_F9||key==VK_HOME;}
-std::string MenuKeyName(const Document& d){return d.menuKey?PresetKeyName(d.menuKey,0):"F9 / Home";}
+bool IsMenuKey(int key,const Document& d,int modifiers){
+ const auto keys=hub::toggleKeys.load();
+ if(keys.first)return modifiers==0&&keys.Contains(key);
+ // Standalone keeps its historical reservation even with modifiers.
+ return d.menuKey?key==d.menuKey:key==VK_F9||key==VK_HOME;
+}
+static std::string HubKeyName(int key){
+ if(key>=VK_F1&&key<=VK_F24)return "F"+std::to_string(key-VK_F1+1);
+ switch(key){
+ case VK_HOME:return "Home"; case VK_END:return "End";
+ case VK_PRIOR:return "PgUp"; case VK_NEXT:return "PgDn";
+ case VK_INSERT:return "Insert"; case VK_DELETE:return "Delete";
+ case VK_SPACE:return "Space"; case VK_BACK:return "Backspace";
+ case VK_RETURN:return "Enter"; case VK_CAPITAL:return "Caps Lock";
+ case VK_SCROLL:return "Scroll Lock"; case VK_UP:return "Up";
+ case VK_DOWN:return "Down"; case VK_LEFT:return "Left"; case VK_RIGHT:return "Right";
+ }
+ if((key>='A'&&key<='Z')||(key>='0'&&key<='9')||(key>=VK_NUMPAD0&&key<=VK_NUMPAD9))
+  return PresetKeyName(key,0);
+ const UINT scan=MapVirtualKeyW(key,MAPVK_VK_TO_VSC_EX);
+ wchar_t name[48]{};
+ if(scan&&GetKeyNameTextW(LONG(((scan&255)<<16)|(scan&0xff00?1<<24:0)),name,48)>0)return Utf8(name);
+ return "VK "+std::to_string(key);
+}
+std::string MenuKeyName(const Document& d){
+ const auto keys=hub::toggleKeys.load();
+ if(!keys.first)return d.menuKey?PresetKeyName(d.menuKey,0):"F9 / Home";
+ auto label=HubKeyName(keys.first);
+ if(keys.second)label+=" / "+HubKeyName(keys.second);
+ return label;
+}
 bool SetMenuKey(int key){
- auto& s=Get();if(!ValidMenuKey(key))return false;Document candidate;candidate.menuKey=key;
- for(auto& h:s.data.hotkeys)if(h.key&&IsMenuKey(h.key,candidate)){s.notice="面板键与预设方案「"+h.name+"」冲突，请先修改该方案的快捷键。";return false;}
+ auto& s=Get();if(hub::OwnsPanel()||!ValidMenuKey(key))return false;Document candidate;candidate.menuKey=key;
+ for(auto& h:s.data.hotkeys)if(h.key&&IsMenuKey(h.key,candidate,h.modifiers)){s.notice="面板键与预设方案「"+h.name+"」冲突，请先修改该方案的快捷键。";return false;}
  s.data.menuKey=key;s.captureHotkey=0;s.keysAllowed=false;Changed("面板快捷键已保存："+MenuKeyName(s.data));return true;
 }
 bool ValidPresetKey(int key,int modifiers){
@@ -23,7 +52,7 @@ bool ValidateHotkey(const PresetHotkey& h,const Document& d,bool requireTargets)
  if(!h.id||h.name.empty()||h.name.size()>160||h.scope.size()!=10||h.scope.rfind("pl",0)!=0||h.scope[5]!='_'||h.targets.size()>64||(!h.key&&h.modifiers)||h.key&&!ValidPresetKey(h.key,h.modifiers))return false;
  for(size_t i=2;i<h.scope.size();i++)if(i!=5&&(h.scope[i]<'0'||h.scope[i]>'9'))return false;
  for(unsigned char c:h.name)if(c<32)return false;
- if(requireTargets&&(h.targets.empty()||(h.key&&IsMenuKey(h.key,d))))return false;std::set<uint64_t> groups;
+ if(requireTargets&&(h.targets.empty()||(h.key&&IsMenuKey(h.key,d,h.modifiers))))return false;std::set<uint64_t> groups;
  for(auto& target:h.targets){if(!target.group||!groups.insert(target.group).second)return false;auto g=std::find_if(d.groups.begin(),d.groups.end(),[&](auto& row){return row.id==target.group&&row.scope==h.scope;});
   if(g==d.groups.end()||(!target.preset&&requireTargets))return false;if(target.preset&&std::none_of(g->presets.begin(),g->presets.end(),[&](auto& p){return p.id==target.preset;}))return false;
  }return true;
@@ -42,8 +71,11 @@ uint64_t CreateHotkey(const std::string& scope,const std::string& name){
 }
 static bool BindingAvailable(const PresetHotkey& scheme,int key,int modifiers){
  auto& s=Get();
- if((!key&&modifiers)||(key&&(!ValidPresetKey(key,modifiers)||IsMenuKey(key,s.data)))){
-  s.notice="此按键不可用，请避开面板键、保留键和系统组合键。";return false;
+ const bool reserved=key&&IsMenuKey(key,s.data,modifiers);
+ if((!key&&modifiers)||(key&&!ValidPresetKey(key,modifiers))||reserved){
+  if(reserved&&hub::OwnsPanel())s.notice="此按键用于开关 Hub，请换一个按键或使用组合键。";
+  else s.notice="此按键不可用，请避开面板键、保留键和系统组合键。";
+  return false;
  }
  for(const auto& other:s.data.hotkeys){
   if(other.id!=scheme.id&&other.scope==scheme.scope&&key&&other.key==key&&other.modifiers==modifiers){
@@ -101,6 +133,16 @@ static bool ApplyHotkeyBatch(const std::vector<uint64_t>& ids){
  if(changed)Changed("已应用快捷键预设组合");else s.notice="当前已是该预设组合";return true;
 }
 bool ApplyHotkey(uint64_t id){return ApplyHotkeyBatch({id});}
+void CapturePresetKey(int key,int modifiers){
+ auto& s=Get();
+ if(!s.captureHotkey||key<8||key>=256||key==VK_CONTROL||key==VK_SHIFT||key==VK_MENU||
+    (key>=VK_LSHIFT&&key<=VK_RMENU))return;
+ if(key==VK_ESCAPE){s.captureHotkey=false;s.notice="已取消快捷键录制";return;}
+ auto& draft=s.hotkeyDraft;
+ if(!draft.scope.empty()&&CanEditScope(draft.scope)&&BindingAvailable(draft,key,modifiers)){
+  draft.key=key;draft.modifiers=modifiers;s.captureHotkey=false;s.notice="已录制："+PresetKeyName(key,modifiers);
+ }
+}
 bool ProcessPresetKeys(const std::array<bool,256>& keys,bool allowRuntime,bool allowCapture,bool(*textInputActive)()){
  auto& s=Get();auto before=s.previousKeys;s.previousKeys=keys;
  if(!s.keysPrimed){s.keysPrimed=true;s.keysAllowed=allowRuntime;return false;}
@@ -110,15 +152,16 @@ bool ProcessPresetKeys(const std::array<bool,256>& keys,bool allowRuntime,bool a
  if(s.captureHotkey){
   if(!allowCapture)return false;if(keys[VK_ESCAPE]&&!before[VK_ESCAPE]){s.captureHotkey=0;s.notice="已取消快捷键录制";return false;}
   for(int key=8;key<256;key++)if(keys[key]&&!before[key]&&key!=VK_CONTROL&&key!=VK_SHIFT&&key!=VK_MENU&&!(key>=VK_LSHIFT&&key<=VK_RMENU)){
-   auto& draft=s.hotkeyDraft;
-   if(!draft.scope.empty()&&CanEditScope(draft.scope)&&BindingAvailable(draft,key,modifiers)){
-    draft.key=key;draft.modifiers=modifiers;s.captureHotkey=false;s.notice="已录制："+PresetKeyName(key,modifiers);
-   }
+   CapturePresetKey(key,modifiers);
    return false;
   }return false;
  }
  if(!allowRuntime||newlyAllowed||!s.data.hotkeysEnabled||s.data.transformsEnabled||!s.data.enabled||s.outfitChanging||(s.trackingPlayer&&(!s.outfit.ready||s.outfit.savePreview)))return false;
  std::vector<uint64_t> matches;
- for(auto& h:s.data.hotkeys)if(h.enabled&&h.key&&!IsMenuKey(h.key,s.data)&&keys[h.key]&&!before[h.key]&&h.modifiers==modifiers&&CanEditScope(h.scope))matches.push_back(h.id);
+ for(auto& h:s.data.hotkeys){
+  if(!h.enabled||h.key<=0||h.key>=256||h.modifiers!=modifiers||!keys[h.key]||before[h.key])continue;
+  if(IsMenuKey(h.key,s.data,modifiers)||(!modifiers&&hub::confirmingKeys.Contains(h.key)))continue;
+  if(CanEditScope(h.scope))matches.push_back(h.id);
+ }
  if(matches.empty()||(textInputActive&&textInputActive()))return false;return ApplyHotkeyBatch(matches);
 }

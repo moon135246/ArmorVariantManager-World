@@ -65,7 +65,7 @@ struct Document {
  bool dissolveEnabled=true;
  int dissolveMs=900;
  dissolve::Style dissolveStyle=dissolve::DefaultStyle;
- bool enabled=true,autoDefault=true,autoOpen=false,autoFind=true,hideDragHint=false,transformsEnabled=true,showStartupNotice=true,hotkeysEnabled=false;int menuKey=0; // 0: default F9 or Home; otherwise one custom key.
+ bool enabled=true,autoDefault=true,autoOpen=false,autoFind=true,hideDragHint=false,transformsEnabled=true,hotkeysEnabled=false;int menuKey=0; // 0: default F9 or Home; otherwise one custom key.
  float scale=1.0f;
  uint64_t nextId=1;std::vector<Group> groups;
  std::map<std::string,std::string> bindings;
@@ -190,7 +190,7 @@ bool DeletePreset(Group&,uint64_t);
 bool SetDefault(Group&,uint64_t);
 // Modifiers: Ctrl=1, Shift=2, Alt=4. The Win key is never a preset modifier.
 bool ValidMenuKey(int key);
-bool IsMenuKey(int key,const Document&);
+bool IsMenuKey(int key,const Document&,int modifiers=0);
 std::string MenuKeyName(const Document&);
 bool SetMenuKey(int key);
 bool ValidPresetKey(int key,int modifiers);
@@ -205,6 +205,7 @@ bool SetHotkeyTarget(uint64_t,size_t,TransformTarget);
 bool DeleteHotkey(uint64_t);
 bool RenameHotkey(uint64_t,const std::string&);
 bool ApplyHotkey(uint64_t);
+void CapturePresetKey(int key,int modifiers);
 bool ProcessPresetKeys(const std::array<bool,256>& keys,bool allowRuntime,bool allowCapture,bool(*textInputActive)()=nullptr);
 void Restore(Group&);void RestoreAll();
 void Import102(const std::filesystem::path&);

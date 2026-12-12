@@ -52,5 +52,4 @@ struct Cache {
  std::filesystem::path path;Document document;bool loaded=false;
  void Load(const std::filesystem::path& file){path=file;document=Read(file);loaded=true;}
 };
-inline bool ShowStartupNotice(bool enabled,bool panelOpen,uint32_t elapsed){return enabled&&!panelOpen&&elapsed<9000;}
 }
