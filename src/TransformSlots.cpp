@@ -3,10 +3,10 @@
 #include <algorithm>
 namespace worlddiff::app {
 namespace {
-constexpr std::array<int,kTransformCategories> weaponsByCategory{{-1,3,2,10,-1,11,4,9,8}};
+constexpr std::array<int,kTransformCategories> weaponsByCategory{{-1,3,2,10,-1,11,4,9,8,-1}};
 }
-int TransformCategory(ConditionKind kind){switch(kind){case ConditionKind::WeaponState:return 0;case ConditionKind::LongSword:return 1;case ConditionKind::DualBlades:return 2;case ConditionKind::InsectGlaive:return 3;case ConditionKind::Health:return 4;case ConditionKind::BowCharge:return 5;case ConditionKind::HammerCharge:return 6;case ConditionKind::ChargeBlade:return 7;case ConditionKind::SwitchAxe:return 8;default:return -1;}}
-const char* TransformCategoryName(int category){const char* names[]={"收刀与拔刀","太刀气刃等级","双刀状态","操虫棍灯数","猎人血量","弓蓄力等级","大锤蓄力等级","盾斧形态","斩斧形态"};return category>=0&&category<kTransformCategories?names[category]:"";}
+int TransformCategory(ConditionKind kind){switch(kind){case ConditionKind::WeaponState:return 0;case ConditionKind::LongSword:return 1;case ConditionKind::DualBlades:return 2;case ConditionKind::InsectGlaive:return 3;case ConditionKind::Health:return 4;case ConditionKind::BowCharge:return 5;case ConditionKind::HammerCharge:return 6;case ConditionKind::ChargeBlade:return 7;case ConditionKind::SwitchAxe:return 8;case ConditionKind::Custom:return kCustomCategory;default:return -1;}}
+const char* TransformCategoryName(int category){const char* names[]={"收刀与拔刀","太刀气刃等级","双刀状态","操虫棍灯数","猎人血量","弓蓄力等级","大锤蓄力等级","盾斧形态","斩斧形态","自定义条件"};return category>=0&&category<kTransformCategories?names[category]:"";}
 int TransformWeapon(ConditionKind kind){
  const int category=TransformCategory(kind);
  return category>=0?weaponsByCategory[category]:-1;
@@ -36,6 +36,7 @@ int SwitchAxeState(const PlayerSnapshot& p){
 }
 bool SameCondition(const Condition& a,const Condition& b){
  if(a.kind!=b.kind||a.weapon!=b.weapon||a.latch!=b.latch)return false;
+ if(a.kind==ConditionKind::Custom)return a.expression==b.expression;
  if(a.kind==ConditionKind::Health)return a.healthMin==b.healthMin&&a.healthMax==b.healthMax&&a.lowerOpen==b.lowerOpen;
  if(a.kind==ConditionKind::ActionLmt)return a.minimum==b.minimum&&a.maximum==b.maximum;
  return a.state==b.state;

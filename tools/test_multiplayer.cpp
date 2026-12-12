@@ -164,7 +164,7 @@ int main(){try{
   auto stock=std::make_shared<Model>(*TestModel("pl108_0000"));
   stock->meshes[0].groupId=30;
   stock->meshes[1].groupId=31;
-  auto neutral=stock->meshes[1];neutral.index=2;neutral.groupId=36;stock->meshes.push_back(neutral);
+  auto neutral=stock->meshes[1];neutral.index=2;neutral.groupId=41;stock->meshes.push_back(neutral);
   auto hunter=Frame(700,7000,true,stock),neighbor=Frame(800,8000,false,stock);
   const auto& path=stock->relativePath;
   const auto& scope=stock->equip;
@@ -391,7 +391,7 @@ int main(){try{
   check(allControlled.groups.size()==2&&allControlled.baseModels.empty(),
       "an outfit containing only Groups 30 through 35 can be generated with no base candidates");
   auto unrelated=mixed->meshes.back();
-  unrelated.index=6;unrelated.groupId=36;
+  unrelated.index=6;unrelated.groupId=41;
   mixed->meshes.push_back(unrelated);
   auto helm=TestModel(scope,"helm"),nativeArm=TestModel(scope,"arm");
   addAsset(*helm);

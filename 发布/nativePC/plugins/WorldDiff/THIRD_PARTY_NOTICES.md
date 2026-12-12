@@ -32,11 +32,11 @@ The original license texts are distributed in `licenses/ImGui-LICENSE.txt`, `lic
 
 ## MHWI-VisualControllerExtended 1.4.0
 
-The read-only player-state pointer chains and condition semantics were derived from the local
-`初次尝试/MHWI-VisualControllerExtended-1.4.0` reference. WorldDiff implements its own snapshot
-reader and preset-based transformation evaluator; the reference's Group_ID rule backend and
-chat functions are not included. The sheathed/drawn wording was checked against motion values
-instead of copying the reference README's conflicting prose.
+WorldDiff uses the read-only state layout and condition semantics described by
+MHWI-VisualControllerExtended 1.4.0. Its built-in visibility table is adapted from
+the 49 enabled rules in the 1.4.0 configuration. WorldDiff implements its own
+reader, expression evaluator, preset generation and visibility decisions. The
+sheathed and drawn states were checked against recorded motion values.
 
 Copyright (c) 2026 MHWI-VisualControllerExtended contributors.
 

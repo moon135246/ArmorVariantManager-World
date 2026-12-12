@@ -26,7 +26,11 @@ struct ModelPolicy {
  std::vector<uint16_t> materials;
  std::vector<uint16_t> groups;
  std::vector<uint8_t> hidden,stockMotion;
- bool HasStockMotion(uint32_t index)const{return index<stockMotion.size()&&stockMotion[index]!=0;}
+ // A tracked ID without a matching rule must retain the upstream result even
+ // when the controller reports that it handled the query.
+ static constexpr uint8_t Override=1,PassThrough=2;
+ bool HasStockMotion(uint32_t index)const{return index<stockMotion.size()&&stockMotion[index]==Override;}
+ bool PassesThrough(uint32_t index)const{return index<stockMotion.size()&&stockMotion[index]==PassThrough;}
  uint64_t geometrySignature=0;
  std::shared_ptr<MeshObservation[]> observations;
  std::vector<dissolve::Transition> transitions;
@@ -63,8 +67,9 @@ inline bool PolicyMatches(const ModelPolicy& p,uintptr_t resource,uint32_t index
 inline bool PolicyHides(const ModelPolicy& p,uintptr_t resource,uint32_t index,uint32_t material,uint32_t count){
  return PolicyMatches(p,resource,index,material,count)&&p.hidden[index]!=0;
 }
-inline bool ResolveVisibility(bool original,bool hidden,bool controllerHandled,bool worldDiffPriority,bool stockMotion=false){
+inline bool ResolveVisibility(bool original,bool hidden,bool controllerHandled,bool worldDiffPriority,bool stockMotion=false,bool passThrough=false){
  if(controllerHandled&&!worldDiffPriority)return original;
+ if(passThrough)return original&&!hidden;
  if(controllerHandled||stockMotion)return !hidden;
  return original&&!hidden;
 }

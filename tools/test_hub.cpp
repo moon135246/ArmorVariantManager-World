@@ -282,6 +282,30 @@ int wmain(int argc,wchar_t** argv)try{
  click("保存新预设");
  Check(Main(ui::outfit).presets.back().name=="试穿","save entered preset");
  Check(Save()&&fs::is_regular_file(state.directory/L"Presets/pl106_0000.wdp"),"persist to isolated equipment profile");
+ {
+  const auto saved=state.data;
+  auto& mode=EnsureTransformMode(state.data,ui::outfit);
+  mode.enabled=true;mode.selected=kCustomCategory;mode.parallel=false;
+  state.transform.player.entity=123;
+  state.transform.player.lmt=32768;
+  state.transform.player.healthPercent=22;
+  state.notice.clear();click("变身与条件");settle();click("新建条件");
+  Check(items.contains("##条件表达式")&&items.contains("保存条件"),"custom condition editor within Hub");
+  click("##条件表达式");
+  for(wchar_t c:std::wstring(L"拔刀 && 血量 <= 25"))SendMessageW(wnd,WM_CHAR,c,1);
+  settle();
+  Check(labels.contains("当前满足")&&!ui::NativeInputActive(),"embedded Unicode expression and live match");
+  preview(L"custom-editor.bmp");
+  SetWindowPos(wnd,nullptr,0,0,620,392,SWP_NOACTIVATE|SWP_NOZORDER);settle();
+  Check(items.contains("保存条件")&&items.at("保存条件").Max.y<=392,"resized editor keeps save action visible");
+  click("保存条件");
+  Check(state.data.transforms.size()==saved.transforms.size()+1&&
+        state.data.transforms.back().condition.expression.Text()=="拔刀 && 血量 <= 25","Hub saves exact expression");
+  SetWindowPos(wnd,nullptr,0,0,1310,825,SWP_NOACTIVATE|SWP_NOZORDER);settle();
+  click("展开管理");Check(items.contains("完成##条件管理"),"open larger condition list inside Hub");
+  click("编辑");click("取消##编辑条件");click("完成##条件管理");
+  state.data=saved;ResetTransforms();settle();
+ }
  state.notice.clear();click("设置");
  Check(ui::tab==3&&!items.contains("显示启动提示")&&!items.contains("进入游戏后自动打开面板"),"no redundant startup controls");
  preview(L"settings.bmp");

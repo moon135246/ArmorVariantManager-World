@@ -73,7 +73,7 @@ bool BindStockMotionPreset(Document& document,const Group& group,const Transform
 }
 
 bool BuildStockMotionGroup(Document& document,const std::string& scope,MotionGroupKind kind,const StockMotionPresets& models,bool initializeDefault){
- if(models.empty()||kind==MotionGroupKind::None)return false;
+ if(models.empty()||(kind!=MotionGroupKind::SheatheDraw&&kind!=MotionGroupKind::WeaponTier))return false;
  const bool tiers=kind==MotionGroupKind::WeaponTier;
  const auto first=tiers?32u:30u;
  const int category=TransformCategory(tiers?ConditionKind::LongSword:ConditionKind::WeaponState);
@@ -248,7 +248,7 @@ std::vector<const Group*> StockMotionGroups(const Document& document,const Model
   auto stored=group.meshStamps.find(model.relativePath);
   if(stored==group.meshStamps.end())continue;
   if(!stamp)stamp=StableModelStamp(model);
-  if(*stamp==stored->second)groups.push_back(&group);
+  if(*stamp==stored->second&&MatchingMotionIds(group,model))groups.push_back(&group);
  }
  return groups;
 }
@@ -261,7 +261,9 @@ const Group* StockMotionOwner(const std::vector<const Group*>& groups,const Targ
 std::set<std::string> StockMotionConflicts(const Document& document,const Model& model,const std::set<Target>& motion){
  std::set<std::string> result;
  if(std::none_of(document.transforms.begin(),document.transforms.end(),[&](auto& rule){
-  return rule.enabled&&rule.scope==model.equip&&!rule.targets.empty();
+  // Imported rows have exactly one mesh-scoped target. They cannot
+  // conflict with an ordinary material transform on their own.
+  return rule.controllerId<0&&rule.enabled&&rule.scope==model.equip&&!rule.targets.empty();
  }))return result;
  for(auto& mesh:model.meshes){
   if(!motion.contains({model.relativePath,mesh.index,true})||mesh.materialId>=model.materials.size())continue;
@@ -280,7 +282,7 @@ std::set<std::string> StockMotionConflicts(const Document& document,const Model&
   if(owner||main)groups.push_back(owner?owner:main);
   for(auto* group:groups){
    const bool hidden=RuleHidden(group->working,member.model,mesh.index,material);
-   for(auto& rule:document.transforms)if(rule.enabled&&rule.scope==model.equip&&!result.contains(rule.name)){
+   for(auto& rule:document.transforms)if(rule.controllerId<0&&rule.enabled&&rule.scope==model.equip&&!result.contains(rule.name)){
     const auto target=std::find_if(rule.targets.begin(),rule.targets.end(),[&](auto& item){return item.group==group->id;});
     if(target==rule.targets.end()||!target->preset||target->stockBase)continue;
     const auto preset=std::find_if(group->presets.begin(),group->presets.end(),[&](auto& item){return item.id==target->preset;});
@@ -290,6 +292,8 @@ std::set<std::string> StockMotionConflicts(const Document& document,const Model&
  }
  return result;
 }
+
+#include "AdvancedGroups.inl"
 
 StockMotionPlan PlanStockMotion(const std::string& scope){
  auto& s=Get();
@@ -301,16 +305,25 @@ StockMotionPlan PlanStockMotion(const std::string& scope){
  plan.hasProfile=HasConfiguration(scope)||s.loadedFingerprints.contains(scope);
  plan.canAppend=plan.hasProfile&&!s.mismatchedScopes.contains(scope);
  const auto worn=CurrentModels(scope,true);
+ const auto table=advanced::ReadIni(s.gameRoot/L"nativePC"/L"plugins"/L"MHWI-VisualControllerExtended.ini",plan.ini);
+ plan.warning=table.error;
+ plan.sourceEnabled=table.sourceEnabled;
  for(auto* model:worn){
+  std::map<uint16_t,StockMotionPreset> advancedMeshes;
   std::map<MotionGroupKind,StockMotionPreset> found;
   StockMotionPreset base;
   for(auto& mesh:model->meshes){
    if(mesh.materialId>=model->materials.size())continue;
+   auto row=table.rules.find(mesh.groupId);
+   if(row!=table.rules.end()&&!UseBasicController(mesh.groupId,row->second)){
+    advancedMeshes[mesh.groupId].meshes.emplace(mesh.index,mesh.groupId);
+    continue;
+   }
    const auto kind=GroupKindForId(mesh.groupId);
    if(kind!=MotionGroupKind::None)found[kind].meshes.emplace(mesh.index,mesh.groupId);
    else if(mesh.groupId==0)base.meshes.emplace(mesh.index,mesh.groupId);
   }
-  if(found.empty()&&base.meshes.empty())continue;
+  if(found.empty()&&advancedMeshes.empty()&&base.meshes.empty())continue;
   // Original game models can use the same IDs. Offer generation for installed armor MOD3 overrides.
   auto asset=s.gameRoot/L"nativePC"/PathUtf8(model->relativePath);
   asset+=L".mod3";
@@ -321,12 +334,19 @@ StockMotionPlan PlanStockMotion(const std::string& scope){
    base.stamp=stamp;
    plan.baseModels.emplace(model->relativePath,std::move(base));
   }
+  for(auto& [id,preset]:advancedMeshes){
+   preset.stamp=stamp;
+   auto& entry=plan.advanced[id];
+   if(entry.rules.empty())entry.rules=table.rules.at(id);
+   entry.models.emplace(model->relativePath,std::move(preset));
+  }
   for(auto& [kind,preset]:found){
    preset.stamp=stamp;
    plan.groups[kind].emplace(model->relativePath,std::move(preset));
   }
  }
- if(plan.groups.empty()){plan.baseModels.clear();return plan;}
+ if(plan.groups.empty())plan.baseModels.clear();
+ if(plan.Empty())return plan;
  std::ostringstream identity;
  identity<<std::quoted(scope);
  for(auto& [kind,models]:plan.groups){
@@ -347,44 +367,59 @@ StockMotionPlan PlanStockMotion(const std::string& scope){
   }
   if(matched)plan.generatedGroups.insert(kind);
  }
- plan.generated=plan.generatedGroups.size()==plan.groups.size();
+ for(auto& [id,item]:plan.advanced){
+  identity<<" advanced "<<id;
+  for(const auto& r:item.rules)identity<<' '<<r.number<<' '<<std::quoted(r.when.Text())<<' '<<r.show<<' '<<r.latch;
+  auto group=std::find_if(s.data.groups.begin(),s.data.groups.end(),[&](const auto& g){
+   return g.scope==scope&&g.motionKind==MotionGroupKind::Advanced&&g.motionId==id;
+  });
+  bool matched=group!=s.data.groups.end();
+  for(auto& [path,preset]:item.models){
+   identity<<' '<<std::quoted(path)<<' '<<preset.stamp;
+   if(!matched)continue;
+   const auto stamp=group->meshStamps.find(path);
+   matched=stamp!=group->meshStamps.end()&&stamp->second==preset.stamp&&
+     std::all_of(preset.meshes.begin(),preset.meshes.end(),[&](auto& mesh){
+      return group->members.contains({path,mesh.first,true});
+     });
+  }
+  if(matched)plan.generatedIds.insert(id);
+ }
  plan.appearance=Fingerprint(identity.str());
  plan.declined=s.declinedStockMotion.contains(plan.appearance);
- for(auto& [kind,models]:plan.groups){
-  if(!plan.generated&&plan.generatedGroups.contains(kind))continue;
-  for(auto* model:worn){
-   auto preset=models.find(model->relativePath);
-   if(preset==models.end())continue;
-   std::set<Target> members;
-   for(auto& [index,id]:preset->second.meshes)members.insert({model->relativePath,index,true});
-   auto conflicts=StockMotionConflicts(s.data,*model,members);
-   if(!conflicts.empty())plan.conflicts[model->relativePath].merge(conflicts);
-  }
- }
+ CheckMotionConflicts(plan);
  return plan;
 }
 
-bool ApplyStockMotion(const StockMotionPlan& plan,StockMotionAction action){
+bool ApplyStockMotion(const StockMotionPlan& source,StockMotionAction action,const StockMotionSelection& selection){
  auto& s=Get();
- if(plan.groups.empty()||PlanStockMotion(plan.scope)!=plan){
+ if(source.Empty()||PlanStockMotion(source.scope)!=source){
   s.notice="外观或变身条件已变化，请重新检查后再生成。";
   return false;
  }
  if(action==StockMotionAction::Decline){
-  if(!RememberStockMotionDecline(plan.appearance)){s.notice="无法保存不生成的选择，请检查收拔刀提示记录。";return false;}
+  if(!RememberStockMotionDecline(source.appearance)){s.notice="无法保存不生成的选择，请检查收拔刀提示记录。";return false;}
   ++s.documentRevision;
   s.notice="已记住当前外观不生成变身预设";
   return true;
  }
+ const bool refresh=action==StockMotionAction::Refresh;
+ auto plan=SelectStockMotion(source,selection);
+ if(refresh){
+  plan.groups.clear();plan.generatedGroups.clear();plan.baseModels.clear();
+  std::erase_if(plan.advanced,[&](const auto& entry){return !plan.generatedIds.contains(entry.first);});
+  CheckMotionConflicts(plan);
+ }
+ if(plan.Empty()){s.notice="请先选择要接管的变身分组。";return false;}
  const bool overwrite=action==StockMotionAction::Overwrite;
  if((overwrite&&!plan.hasProfile)||(action==StockMotionAction::Generate&&plan.hasProfile))return false;
- if(action==StockMotionAction::Append&&(!plan.canAppend||!plan.conflicts.empty())){
+ if((refresh||action==StockMotionAction::Append)&&(!plan.canAppend||!plan.conflicts.empty())){
   s.notice=plan.canAppend?"已有条件与要追加的变身冲突，请先调整冲突条件。":"当前预设与模型不匹配，无法追加。";
   return false;
  }
 
  const auto& scope=plan.scope;
- if(overwrite&&HasConfiguration(scope)&&HasProfileEdits(scope)&&!Backup(scope,ProfileText(scope),"stock-motion-draft")){
+ if((overwrite||refresh)&&HasConfiguration(scope)&&HasProfileEdits(scope)&&!Backup(scope,ProfileText(scope),"stock-motion-draft")){
   s.notice="当前编辑备份失败，未覆盖预设。";
   return false;
  }
@@ -401,10 +436,14 @@ bool ApplyStockMotion(const StockMotionPlan& plan,StockMotionAction action){
   if(addingFamily&&plan.generatedGroups.contains(kind))continue;
   if(!BuildStockMotionGroup(s.data,scope,kind,models,true)){built=false;break;}
  }
- if(built)built=BuildStockMotionBase(plan,Main(scope),addedBase);
+ if(built)for(auto& [id,item]:plan.advanced){
+  if(action==StockMotionAction::Append&&plan.generatedIds.contains(id))continue;
+  if(!BuildAdvancedGroup(s.data,scope,id,item,refresh)){built=false;break;}
+ }
+ if(built&&!plan.groups.empty())built=BuildStockMotionBase(plan,Main(scope),addedBase);
  if(built)EnsureTransformMode(s.data,scope).enabled=true;
  const bool backupAppend=action==StockMotionAction::Append&&(addingFamily||addedBase);
- const char* backup=overwrite?"stock-motion-overwrite":backupAppend?"stock-motion-append":nullptr;
+ const char* backup=refresh?"advanced-refresh":overwrite?"stock-motion-overwrite":backupAppend?"stock-motion-append":nullptr;
  if(!built||!WriteProfile(scope,{},nullptr,overwrite,backup)){
   s.data=std::move(previous);
   s.profileSnapshots=snapshots;
@@ -424,7 +463,9 @@ bool ApplyStockMotion(const StockMotionPlan& plan,StockMotionAction action){
  s.captureHotkey=false;s.keysAllowed=false;
  const bool savePending=automationChanged&&!SaveSettings();
  ResetTransforms();
- std::string notice=overwrite?"已备份并覆盖当前装备预设":action==StockMotionAction::Append?"已追加变身预设及条件":"已生成变身预设及条件";
+ std::string notice=refresh?"已备份并更新所选 ID 的进阶规则":overwrite?"已备份并覆盖当前装备预设":action==StockMotionAction::Append?"已追加变身预设及条件":"已生成变身预设及条件";
+ const bool partial=!refresh&&(source.advanced.size()!=plan.advanced.size()||source.groups.size()!=plan.groups.size());
+ if(partial&&!RememberStockMotionDecline(source.appearance))notice+="，未能记住其余分组的选择";
  if(addedBase)notice+="，主列表已添加「基础预设」";
  notice+="，变身已启用";
  if(wasHotkeys)notice+="，预设快捷键已暂停";

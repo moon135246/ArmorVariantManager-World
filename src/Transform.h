@@ -1,4 +1,5 @@
 #pragma once
+#include "CustomCondition.h"
 #include <cstdint>
 #include <map>
 #include <set>
@@ -6,14 +7,15 @@
 #include <vector>
 #include <array>
 namespace worlddiff::app {
-enum class ConditionKind : int { WeaponState, LongSword, DualBlades, InsectGlaive, Enhanced, Health, WeaponType, ActionLmt, BowCharge, HammerCharge, ChargeBlade, SwitchAxe, OtherWeapons, Count };
-inline constexpr int kTransformCategories=9;
+enum class ConditionKind : int { WeaponState, LongSword, DualBlades, InsectGlaive, Enhanced, Health, WeaponType, ActionLmt, BowCharge, HammerCharge, ChargeBlade, SwitchAxe, OtherWeapons, Custom, Count };
+inline constexpr int kCustomCategory=9,kTransformCategories=kCustomCategory+1;
 struct Condition {
  bool operator==(const Condition&)const=default;
  ConditionKind kind=ConditionKind::WeaponState;
  int state=0,weapon=-1,minimum=0,maximum=65535;
  float healthMin=0,healthMax=50;
  bool lowerOpen=false,latch=false;
+ CustomExpression expression;
 };
 struct TransformTarget {
  bool operator==(const TransformTarget&)const=default;
@@ -23,6 +25,7 @@ struct TransformRule {
  bool operator==(const TransformRule&)const=default;
  uint64_t id=0;std::string name,scope;bool enabled=true;int priority=1;
  Condition condition;std::vector<TransformTarget> targets;
+ int controllerId=-1; // -1 for independent rules. Imported rows share a first-match decision per mesh group.
 };
 struct PlayerSnapshot {
  uintptr_t entity=0;
@@ -40,7 +43,7 @@ struct TransformMode {
  bool operator==(const TransformMode&)const=default;
  bool enabled=false,parallel=false;int selected=0;
  std::array<bool,kTransformCategories> categories{{true}};
- std::array<int,kTransformCategories> priorities{{1,2,3,4,5,6,7,8,9}};
+ std::array<int,kTransformCategories> priorities{{1,2,3,4,5,6,7,8,9,10}};
 };
 struct TransformSlot {std::string name;Condition condition;};
 struct TransformWinner {
@@ -55,6 +58,8 @@ struct TransformRuntime {
  std::map<uint64_t,uint64_t> activeStockBases;
  std::set<uint64_t> activeRules,matchingOtherWeapons,latched;
  std::map<uint64_t,uint64_t> signatures;
+ struct ControllerLatch {uint64_t signature=0,winner=0;};
+ std::map<uint64_t,ControllerLatch> controllers;
  uintptr_t previousEntity=0;int previousMap=-1,previousWeapon=-1;
  bool wasZero=false;
 };

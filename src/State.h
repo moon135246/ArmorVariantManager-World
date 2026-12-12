@@ -42,6 +42,7 @@ struct Group {
  std::set<Target> members;Rules working;std::vector<Preset> presets;
  uint64_t selected=0,defaultPreset=0;
  MotionGroupKind motionKind=MotionGroupKind::None;
+ int motionId=-1;
  std::map<std::string,uint64_t> meshStamps;
  bool MeshScoped() const{return motionKind!=MotionGroupKind::None;}
 };
