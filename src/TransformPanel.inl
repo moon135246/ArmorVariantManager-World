@@ -88,7 +88,10 @@ std::string CurrentTransformState(int category){
  if(p.savePreview)return "满血（100%）";
  if(p.healthPercent<0)return "读取中";char value[96];sprintf_s(value,"%.0f / %.0f（%.1f%%）",p.health,p.maxHealth,p.healthPercent);return value;
 }
+bool DrawTransformPriority(int& priority,float height,float numberWidth,float gap);
+#include "CustomConditionPanel.inl"
 void DrawTransformCategory(int category){
+ if(category==kCustomCategory){DrawCustomConditions();return;}
  auto slots=TransformSlots(category);auto title=std::string(TransformCategoryName(category))+" · "+CurrentTransformState(category);ImGui::TextWrapped("%s",title.c_str());
  if(category==2)ImGui::TextColored(muted,"鬼人化时使用鬼人化项；退出后按强化状态切换。");
  if(category==3)ImGui::TextColored(muted,"按已点亮的精华数量匹配，颜色不影响一灯与二灯状态。");
@@ -176,7 +179,13 @@ void TransformPanel(){
   ImGui::EndChild();
   ImGui::PopStyleVar(2);
  }
- ImGui::Separator();ImGui::BeginChild("变身状态列表",ImVec2(0,0));
+ ImGui::Separator();
+ const bool custom=mode.parallel?mode.categories[kCustomCategory]:mode.selected==kCustomCategory;
+ const auto listHeight=custom?std::max(S(196),ImGui::GetContentRegionAvail().y):0.f;
+ ImGui::BeginChild("变身状态列表",ImVec2(0,listHeight));
+ if(mode.parallel&&mode.categories[kCustomCategory]){
+  ImGui::PushID(kCustomCategory);DrawCustomConditions();ImGui::Separator();ImGui::PopID();
+ }
  const auto otherWeapons=OtherWeaponsSlot();
  const auto otherId=FindTransformSlot(otherWeapons);
  if(UsesWeaponTransformMode(mode)||otherId){
@@ -187,6 +196,6 @@ void TransformPanel(){
   ImGui::PopID();
   ImGui::Separator();
  }
- if(!mode.parallel)DrawTransformCategory(mode.selected);else{bool any=false;for(int i=0;i<kTransformCategories;i++)if(mode.categories[i]){any=true;ImGui::PushID(i);DrawTransformCategory(i);ImGui::Separator();ImGui::PopID();}if(!any)ImGui::TextWrapped("先勾选要同时使用的条件。");}
+ if(!mode.parallel)DrawTransformCategory(mode.selected);else{bool any=mode.categories[kCustomCategory];for(int i=0;i<kCustomCategory;i++)if(mode.categories[i]){any=true;ImGui::PushID(i);DrawTransformCategory(i);ImGui::Separator();ImGui::PopID();}if(!any)ImGui::TextWrapped("先勾选要同时使用的条件。");}
  ImGui::TextWrapped("不切换 = 保持基础状态；条件退出后恢复基础预设，默认项不会被变身改写。");ImGui::EndChild();
 }

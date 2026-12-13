@@ -6,6 +6,7 @@
 #include <sstream>
 #include <optional>
 #include <cctype>
+#include <charconv>
 namespace worlddiff::app {
 std::string Utf8(const std::wstring& text){if(text.empty())return {};int n=WideCharToMultiByte(CP_UTF8,0,text.data(),(int)text.size(),nullptr,0,nullptr,nullptr);std::string r(n,' ');WideCharToMultiByte(CP_UTF8,0,text.data(),(int)text.size(),r.data(),n,nullptr,nullptr);return r;}
 std::filesystem::path PathUtf8(const std::string& text){int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),(int)text.size(),nullptr,0);if(n<=0)return {};std::wstring r(n,L' ');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),(int)text.size(),r.data(),n);return r;}
@@ -49,7 +50,7 @@ bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback){
  if(raw.empty()||raw.size()>MaxProfileBytes)return false;
  file={};file.fingerprint=Fingerprint(raw);
  std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;StockMotionPresets legacyMotion;
- if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143||version==144)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
+ if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143||version==144||version==149)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
   if(!ReadStockMotion(row,legacyMotion))return false;
   continue;
  }else if(tag=="HEIGHT"&&version>=140){
@@ -300,13 +301,30 @@ bool ExportProfile(const std::string& scope,const std::string& requested,std::st
 }
 // Generated groups bind to exact model revisions. A material match alone
 // cannot justify discarding the user's presets, rules or shortcut targets.
+static bool MatchingMotionIds(const Group& group,const Model& model){
+ if(group.motionKind!=MotionGroupKind::Advanced)return true;
+ const auto& path=model.relativePath;
+ auto first=group.members.lower_bound({path,0,true});
+ if(first==group.members.end()||first->model!=path)return false;
+ for(auto it=first;it!=group.members.end()&&it->model==path;++it){
+  const auto index=it->value;
+  if(index<model.meshes.size()&&model.meshes[index].index==index){
+   if(model.meshes[index].groupId!=group.motionId)return false;
+  }else{
+   if(std::none_of(model.meshes.begin(),model.meshes.end(),[&](const auto& m){
+    return m.index==index&&m.groupId==group.motionId;
+   }))return false;
+  }
+ }
+ return true;
+}
 static bool MotionCompatible(const File& file,const std::string& scope,const std::vector<const Model*>& worn){
  for(const auto& group:file.document.groups)if(group.MeshScoped()){
   if(file.source!=scope)return false;
   for(const auto* model:worn){
    const auto key=Normalize(model->relativePath);
    auto saved=group.meshStamps.find(key);
-   if(saved!=group.meshStamps.end()&&saved->second!=ModelStamp(*model))return false;
+   if(saved!=group.meshStamps.end()&&(saved->second!=ModelStamp(*model)||!MatchingMotionIds(group,*model)))return false;
   }
  }
  return true;
@@ -357,7 +375,7 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
    if(file.source!=scope){skipped++;continue;}
    std::erase_if(g.meshStamps,[&](const auto& entry){
     auto model=std::find_if(worn.begin(),worn.end(),[&](const auto* item){return item->relativePath==entry.first;});
-    return model!=worn.end()&&ModelStamp(**model)!=entry.second;
+    return model!=worn.end()&&(ModelStamp(**model)!=entry.second||!MatchingMotionIds(original,**model));
    });
    if(g.meshStamps.empty()){skipped++;continue;}
   }
@@ -533,6 +551,7 @@ void TickProfiles(){
  }
 }
 #include "Storage.inl"
+#include "AdvancedMotion.inl"
 #include "StockMotion.inl"
 uint64_t StableModelStamp(const Model& model){return ModelStamp(model);}
 bool ReadPeerProfile(const std::string& scope,const std::vector<const Model*>& models,Document& document,std::string& revision){

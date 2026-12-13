@@ -12,7 +12,7 @@ $base = [IO.Path]::GetFullPath($OutputRoot)
 if (Test-Path -LiteralPath $base) { throw "Output directory already exists: $base" }
 $source = Split-Path -Parent $PSScriptRoot
 $tests = @('storage','hotkey-ui','multiplayer','profile-mismatch','render-compat',
-           'state','transforms','scene','hotkeys','variant-profiles','mesh-display',
+           'state','transforms','advanced','scene','hotkeys','variant-profiles','mesh-display',
            'updates','visibility-compat','layout','reorder','dissolve-probe')
 if ($IncludeDesktop) { $tests += 'appearance','hub' }
 if ($Only) {

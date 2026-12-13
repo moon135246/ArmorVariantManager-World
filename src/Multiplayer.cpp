@@ -55,7 +55,7 @@ static void UpdateDissolves(RenderPolicies& next,const RenderPolicies* previous)
   }
   after.observations=before->observations;
   for(uint32_t i=0;i<after.hidden.size();++i) {
-   if(after.HasStockMotion(i)||before->HasStockMotion(i))continue;
+   if(after.HasStockMotion(i)||before->HasStockMotion(i)||after.PassesThrough(i)||before->PassesThrough(i))continue;
    const auto* last=before->TransitionFor(i);
    if(after.hidden[i]==before->hidden[i]) {
     if(last && !last->Finished(next.tick))after.transitions.push_back(*last);
@@ -149,15 +149,18 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
      target={model.relativePath,index,true};
      stockOwner=StockMotionOwner(groups,target);
     }
-    bool hidden=document.enabled&&ActorHidden(*doc->second,runtime,model,mesh,isLocal,stockOwner!=nullptr);
+    bool hiddenByPreset=false;
     if(stockOwner){
      const auto& rules=EffectiveRules(*stockOwner,runtime);
      const bool shown=rules.shown.contains(target);
-     const bool hiddenByPreset=!shown&&rules.hidden.contains(target);
-     policy.stockMotion[index]=shown||hiddenByPreset;
-     hidden|=hiddenByPreset;
+     hiddenByPreset=!shown&&rules.hidden.contains(target);
+     if(shown||hiddenByPreset)policy.stockMotion[index]=ModelPolicy::Override;
+     else if(stockOwner->motionKind==MotionGroupKind::Advanced){
+      policy.stockMotion[index]=ModelPolicy::PassThrough;
+      stockOwner=nullptr;
+     }
     }
-    policy.hidden[index]=hidden;
+    policy.hidden[index]=document.enabled&&(hiddenByPreset||ActorHidden(*doc->second,runtime,model,mesh,isLocal,stockOwner!=nullptr));
    }
    result->models.push_back(std::move(policy));any=true;
   }

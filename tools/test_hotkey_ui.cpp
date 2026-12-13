@@ -269,6 +269,7 @@ int main(int argc,char** argv){try{
   s.declinedStockMotion.clear();
   s.data=baseline;
  }
+#include "test_advanced_ui.inl"
  {
   const auto baseline=s.data;
   ui::groupId=main;

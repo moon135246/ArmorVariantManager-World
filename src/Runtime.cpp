@@ -139,8 +139,9 @@ bool FilterVisibility(uintptr_t ctx,uintptr_t q,[[maybe_unused]] uintptr_t drawC
  const bool hidden=active&&policy->hidden[id.index]!=0;
  const bool handled=controllerHandled&&visualControllerLoaded.load(std::memory_order_relaxed);
  const bool stockMotion=active&&policy->HasStockMotion(id.index);
- bool resolved=active?ResolveVisibility(visible,hidden,handled,policies->worldDiffPriority,stockMotion):visible;
- if(active && !stockMotion && policy->local && !policy->preview) {
+ const bool passThrough=active&&policy->PassesThrough(id.index);
+ bool resolved=active?ResolveVisibility(visible,hidden,handled,policies->worldDiffPriority,stockMotion,passThrough):visible;
+ if(active && !stockMotion && !passThrough && policy->local && !policy->preview) {
   const bool shown=ResolveVisibility(visible,false,handled,policies->worldDiffPriority);
 #ifdef WORLDDIFF_HANDOFF_TRIAL
   if(scene_handoff::Requested()) {
