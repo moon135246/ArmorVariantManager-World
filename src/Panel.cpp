@@ -487,6 +487,11 @@ void SettingsPanel(){
   ImGui::TextWrapped("%s 开关 Hub，可在「平台设置」中改键。",MenuKeyName(s.data).c_str());
  }else{
   if(SidebarCheckbox("进入游戏后自动打开面板",&s.data.autoOpen))Changed();
+  ImGui::BeginDisabled(!s.storageReady);
+  if(SidebarCheckbox("显示启动提示",&s.data.showStartupNotice)&&!SaveSettings())
+   s.data.showStartupNotice=!s.data.showStartupNotice;
+  ImGui::EndDisabled();
+  Tip("独立启动时在左上角显示版本与快捷键，约 9 秒后自动消失。使用 Hub 时由平台控制。");
   ImGui::SetNextItemWidth(S(180));auto panelKey=MenuKeyName(s.data);
   if(ImGui::BeginCombo("开关面板快捷键",panelKey.c_str(),ImGuiComboFlags_HeightLarge)){
    if(ImGui::Selectable("默认：F9 / Home",s.data.menuKey==0))SetMenuKey(0);

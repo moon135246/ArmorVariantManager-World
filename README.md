@@ -18,9 +18,11 @@
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
 2. 从 [Releases](https://github.com/moon135246/ArmorVariantManager-World/releases/latest) 下载所需正式版的安装 ZIP。
-3. 退出游戏，解压安装包，把其中的 `nativePC` 文件夹合并到游戏根目录（`MonsterHunterWorld.exe` 所在目录）。从 Steam 启动游戏。使用 1.4.8 及以上版本且已接入 World Plugin Hub 0.4.0 时，按 **Home 或 F9** 中的任意一个，在目录中选择「差分管理器」。改过键时使用平台设置的按键。独立使用时按 **F9 或 Home**，设置过单键时按原来的自定义键。
+3. 退出游戏，解压安装包，把其中的 `nativePC` 文件夹合并到游戏根目录（`MonsterHunterWorld.exe` 所在目录）。从 Steam 启动游戏。
 
-使用 Steam 原版游戏文件和 Stracker's Loader 即可加载差分管理器。
+[World Plugin Hub](https://github.com/moon135246/WorldPluginHub) 是可选组件。未安装时，按 **F9 或 Home** 打开独立面板。安装后，按 **Home 或 F9** 打开 Hub，在目录中选择「差分管理器」。改过键时请使用对应的自定义键。
+
+独立模式默认在左上角显示约 9 秒的启动提示，可在「设置 → 显示启动提示」关闭。使用 Hub 时只由平台控制提示，关闭平台提示后差分管理器也不会弹窗。
 
 第三方署名和许可位于 `nativePC/plugins/WorldDiff/THIRD_PARTY_NOTICES.md` 与同目录的 `licenses` 文件夹，随 `nativePC` 一并安装。
 
@@ -91,7 +93,7 @@
 
 ## 更新日志
 
-- **1.4.9** 新增进阶变身接管、按 ID 更新和独立自定义条件。
+- **1.4.9** 新增进阶变身接管、按 ID 更新和自定义条件，恢复独立模式的启动提示。
 - **1.4.8** 接入 World Plugin Hub，跟随平台双键检查预设冲突，移除启动时的加载提示。
 - **1.4.7** 优化换装识别、预设管理和联机性能。
 - **1.4.6** 修复混搭外观更新后可能一直等待识别的问题。

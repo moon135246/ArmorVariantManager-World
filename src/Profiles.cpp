@@ -7,6 +7,7 @@
 #include <optional>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 namespace worlddiff::app {
 std::string Utf8(const std::wstring& text){if(text.empty())return {};int n=WideCharToMultiByte(CP_UTF8,0,text.data(),(int)text.size(),nullptr,0,nullptr,nullptr);std::string r(n,' ');WideCharToMultiByte(CP_UTF8,0,text.data(),(int)text.size(),r.data(),n,nullptr,nullptr);return r;}
 std::filesystem::path PathUtf8(const std::string& text){int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),(int)text.size(),nullptr,0);if(n<=0)return {};std::wstring r(n,L' ');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),(int)text.size(),r.data(),n);return r;}

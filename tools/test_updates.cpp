@@ -35,6 +35,8 @@ bool UpdateTrackedSlider(const char* label,float* value,float low,float high,con
 #undef TextUnformatted
 #include "save_imgui_frame.inl"
 #include "../src/EmbeddedFonts.h"
+#include "../src/StartupNotice.h"
+#include <chrono>
 namespace worlddiff::overlay {
 void NativeInputClose(){}void SetVisible(bool){}const char* BackendStatus(){return "update verifier";}
 bool TextField(const char* label,const char* hint,char* value,size_t capacity){return ImGui::InputTextWithHint(label,hint,value,capacity);}
@@ -42,24 +44,46 @@ bool TextField(const char* label,const char* hint,char* value,size_t capacity){r
 using namespace worlddiff;using namespace worlddiff::app;namespace ui=worlddiff::overlay;namespace fs=std::filesystem;
 static void Write(const fs::path& path,const std::string& text){fs::create_directories(path.parent_path());std::ofstream out(path,std::ios::binary);out<<text;if(!out)throw std::runtime_error("fixture write");}
 static std::string Read(const fs::path& path){std::ifstream in(path,std::ios::binary);return {(std::istreambuf_iterator<char>(in)),{}};}
+#include "test_startup_notice.inl"
 int main(int argc,char** argv){try{
  unsigned checks=0;auto check=[&](bool good,const char* reason){checks++;if(!good)throw std::runtime_error(reason);};
  auto root=fs::temp_directory_path()/(L"WorldDiff121Updates_"+std::to_wstring(GetTickCount64()));auto& state=Get();state.directory=root;state.configPath=root/L"Settings.cfg";state.loaded=true;
  const std::string old="WorldDiffSettings 117\nSET 0 0 1 119 1.2 1 0 0\n";Write(state.configPath,old);
- check(LoadSettings(),"pre-notice settings still load");
+ CheckNoticeTiming(check);
+ check(LoadSettings()&&state.data.showStartupNotice,"pre-notice settings default on");
  check(!state.data.enabled&&!state.data.autoDefault&&state.data.autoOpen&&state.data.menuKey==119&&state.data.scale==1.2f&&state.data.hideDragHint&&!state.data.transformsEnabled&&!state.data.autoFind,"all personal settings survive legacy load");
  check(Read(state.configPath)==old,"reading old settings never rewrites them");
+ Write(state.configPath,"WorldDiffSettings 121\nSET 1 0 0 119 1 0 1 1 0\n");
+ check(LoadSettings()&&!state.data.showStartupNotice,"respect older explicit off");
+ Write(state.configPath,"WorldDiffSettings 132\nSET 0 0 1 119 1.2 1 0 0 0 1 2 0 1 890 1\n");
+ fs::last_write_time(state.configPath,std::chrono::clock_cast<fs::file_time_type::clock>(std::chrono::sys_days{std::chrono::year{2025}/1/1}));
+ check(LoadSettings()&&!state.data.showStartupNotice,"132 opt-out predating Hub builds is preserved");
  for(int legacy:{0,1}){
   const auto file="WorldDiffSettings 132\nSET 0 0 1 119 1.2 1 0 0 "+std::to_string(legacy)+" 1 2 0 1 890 1\nWINDOW 1398 1083\n";
   Write(state.configPath,file);
+  fs::last_write_time(state.configPath,std::chrono::clock_cast<fs::file_time_type::clock>(std::chrono::sys_days{std::chrono::year{2027}/1/1}));
   check(LoadSettings()&&state.data.hotkeysEnabled&&state.data.theme==UiTheme::ClassicBlack&&!state.data.worldDiffPriority&&state.data.dissolveMs==890&&state.panelWidth==1398,"retired field never shifts later preferences");
+  check(state.data.showStartupNotice,"the 1.4.8 and initial 1.4.9 placeholder is not an explicit opt-out");
   check(Read(state.configPath)==file,"loading either old preference does not rewrite it");
  }
  state.data.worldDiffPriority=true;state.data.theme=UiTheme::ClassicWhite;
  check(SaveSettings(),"save compatible settings");auto current=Read(state.configPath);
- check(current.starts_with("WorldDiffSettings 132\nSET 0 0 1 119 1.2 1 0 0 0 1 1 1 "),"keep a zero in the former notice column");
+ check(current.starts_with("WorldDiffSettings 132\nSET 0 0 1 119 1.2 1 0 0 1 1 1 1 "),"setting is back in its original column");
+ state.data.showStartupNotice=false;
+ check(SaveSettings(),"save explicit off");
+ auto off=Read(state.configPath);
+ std::istringstream legacyReader(off);
+ std::string skip;
+ for(int i=0;i<11;++i)legacyReader>>skip; // header, SET, first eight fields
+ bool oldNotice=true,oldHotkeys=false;int oldTheme=0;
+ check((legacyReader>>oldNotice>>oldHotkeys>>oldTheme)&&!oldNotice&&oldHotkeys&&oldTheme==1,"older bool reader accepts opt-out and subsequent columns");
+ state.data.showStartupNotice=true;
+ check(LoadSettings()&&!state.data.showStartupNotice&&state.data.hotkeysEnabled&&state.panelHeight==1083,"explicit off survives a fresh load");
+ check(SaveSettings()&&Read(state.configPath)==off,"stable round trip without rewriting");
+ state.data.showStartupNotice=true;
+ check(SaveSettings()&&Read(state.configPath)==current,"on round trip preserves all other settings");
  for(auto broken:{std::string("WorldDiffSettings 121\nSET 1 1 0 120 1 0 1 1\n"),std::string("WorldDiffSettings 121\nSET 1 1 0 120 1 0 1 1 2\n"),current+"UNKNOWN 1\n",std::string("WorldDiffSettings 999\nSET 1 1 0 120 1 0 1 1 0\n")}){
-  Write(state.configPath,broken);auto before=state.data;check(!LoadSettings()&&state.data.hotkeysEnabled==before.hotkeysEnabled&&state.data.scale==before.scale&&state.data.menuKey==before.menuKey,"invalid settings are rejected without partial replacement");check(Read(state.configPath)==broken,"invalid input file is preserved");
+  Write(state.configPath,broken);auto before=state.data;check(!LoadSettings()&&state.data.showStartupNotice==before.showStartupNotice&&state.data.hotkeysEnabled==before.hotkeysEnabled&&state.data.scale==before.scale&&state.data.menuKey==before.menuKey,"invalid settings are rejected without partial replacement");check(Read(state.configPath)==broken,"invalid input file is preserved");
  }
  Write(state.configPath,current);check(LoadSettings(),"valid settings can be reloaded after rejection");
  auto parsed=notes::Parse("\xef\xbb\xbf## V测试\r\n- 100% 中文更新\r\n\r\n普通段落\n* 第二条\n");
@@ -98,6 +122,7 @@ int main(int argc,char** argv){try{
  check(notes::ValidUtf8(wrap("汉😀汉字",1))&&compact(wrap("汉😀汉字",1))=="汉😀汉字","narrow wrapping never splits a UTF-8 character");
  check(wrap("甲\n\n乙",600)=="甲\n\n乙"&&wrap("",600).empty(),"explicit line breaks and empty text are preserved");
  io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+ CheckNoticeRendering(check,argc>3?argv[3]:nullptr);
  struct Case {float x,y,scale,width,height;};Case cases[]={{1920,1080,.7f,1022,595},{1920,1080,1,1460,850},{1920,1080,1,1050,620},{1280,720,1,1050,620},{3840,2160,1.5f,2190,1275}};
  auto draw=[&](Case c,int tab,bool waiting){io.DisplaySize={c.x,c.y};state.data.scale=c.scale;state.trackingPlayer=waiting;ui::tab=tab;updateqa::items.clear();updateqa::texts.clear();ImGui::NewFrame();ImGui::SetNextWindowSize({c.width,c.height});ImGui::SetNextWindowPos({20,20});ui::DrawPanel();ImGui::Render();};
  for(auto c:cases)for(bool waiting:{false,true}){
@@ -110,7 +135,18 @@ int main(int argc,char** argv){try{
  }
  state.trackingPlayer=false;state.data.scale=1;
  for(int i=0;i<3;i++)draw(cases[1],3,false);
- check(!updateqa::items.count("显示启动提示")&&updateqa::items.count("进入游戏后自动打开面板"),"remove only the startup toast option");
+ check(updateqa::items.count("显示启动提示")&&updateqa::items.count("进入游戏后自动打开面板"),"standalone settings include both launch options");
+ auto clickNotice=[&]{
+  auto pos=updateqa::items.at("显示启动提示").GetCenter();
+  io.AddMousePosEvent(pos.x,pos.y);io.AddMouseButtonEvent(0,true);draw(cases[1],3,false);
+  io.AddMouseButtonEvent(0,false);draw(cases[1],3,false);
+ };
+ clickNotice();check(!state.data.showStartupNotice,"real checkbox disables hint");
+ state.data.showStartupNotice=true;check(LoadSettings()&&!state.data.showStartupNotice,"disabled checkbox persists immediately");
+ auto noticePath=state.configPath;state.configPath=root;
+ clickNotice();check(!state.data.showStartupNotice,"failed save rolls back checkbox");
+ state.configPath=noticePath;
+ clickNotice();check(state.data.showStartupNotice&&LoadSettings()&&state.data.showStartupNotice,"re-enable and reload");
  ImVec2 center;
  for(int i=0;i<3;i++)draw(cases[1],3,false);
  check(updateqa::items.count("启用网格溶解")&&updateqa::items.count("过渡时长"),"dissolve controls are visible in Settings");

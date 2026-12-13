@@ -150,7 +150,9 @@ int wmain(int argc,wchar_t** argv)try{
  auto& state=Get();
  hub::Registration rejected;
  registrationResult=WPH_DUPLICATE_ID;
+ ui::startupNotice.Show(0,true,false);
  rejected.Poll(0,Find);rejected.Poll(1200,Find);
+ Check(ui::startupNotice.Finished()&&!ui::startupNotice.Show(4000,true,false),"even a duplicate ID leaves hints to the loaded Hub");
  Check(!hub::OwnsPanel()&&!rejected.handle&&registrations==1,"duplicate ID retains original entry without retrying");
  hub::Registration host;
  host.Poll(0,Missing);
@@ -418,6 +420,7 @@ int wmain(int argc,wchar_t** argv)try{
  Check(!entry.create_page(parent,entry.context),"reject callbacks while stopping");
  stopResult=WPH_OK;poll();poll();
  Check(!host.handle&&!page.gui&&!hub::OwnsPanel()&&IsMenuKey(VK_F8,state.data)&&registrations==4,"restore previous menu only after successful unregister");
+ Check(!ui::startupNotice.Show(now,true,false),"retiring a page cannot rearm a startup notice");
  Check(!ValidateHotkey(*FindHotkey(hotkey),state.data,true)&&FindHotkey(hotkey)->key==VK_F8,"fallback protects its key without deleting the saved binding");
  DestroyWindow(parent);
  ImGui::DestroyContext(gameGui);

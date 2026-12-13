@@ -1,5 +1,6 @@
 #include "WorldHub.h"
 #include "Overlay.h"
+#include "StartupNotice.h"
 #include "PanelStyle.h"
 #include "State.h"
 #include "EmbeddedFonts.h"
@@ -305,6 +306,15 @@ struct Registration {
   if(page.stopping&&!handle)return;
   if(!handle&&overlay::Visible())return; // finish a standalone edit before late adoption
   const auto* api=findApi();
+  if(!overlay::startupNotice.Finished()){
+   const bool loaded=api||GetModuleHandleW(L"WorldPluginHub.dll");
+   // An installed DLL may be waiting its turn in the loader. Its presence
+   // on disk alone must not take away the standalone fallback indefinitely.
+   std::error_code ec;
+   const bool awaiting=!loaded&&overlay::startupNotice.Checking()&&
+       std::filesystem::is_regular_file(PluginDirectory()/L"WorldPluginHub.dll",ec);
+   overlay::startupNotice.ObserveHub(now,loaded,awaiting);
+  }
   if(!api||!api->register_plugin||!api->unregister_plugin)return;
   if(page.stopping){
    // WorldDiff normally runs for the lifetime of the game. A failed page

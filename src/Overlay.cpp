@@ -5,6 +5,8 @@
 #include "Overlay.h"
 #include "WorldHub.h"
 #include "PanelStyle.h"
+#include "ClassicTheme.h"
+#include "StartupNotice.h"
 #include "SceneRenderer.h"
 #ifdef WORLDDIFF_SILVER_FLOW
 #include "SilverFlow.h"
@@ -172,6 +174,11 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
 #endif
     worlddiff::scene_renderer::NextFrame(is12);
     const bool embedded=hub::OwnsPanel();
+    // Keep a coherent snapshot if the worker holds the state lock for a frame.
+    static bool noticeReady=false,noticeEnabled=false;
+    static std::string noticeKey;
+    static float noticeScale=1;
+    static app::UiTheme noticeTheme=app::UiTheme::ClassicWhite;
     if(embedded){
      if(open)SetVisible(false);
     }else{
@@ -179,6 +186,14 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
      static int key=0;static bool capturing=false;
      auto& state=app::Get();
      if(std::unique_lock stateLock(state.mutex,std::try_to_lock);stateLock){
+      if(!startupNotice.Finished()&&state.loaded){
+       noticeReady=true;
+       noticeEnabled=state.storageReady&&state.data.showStartupNotice;
+       if(noticeEnabled){
+        if(noticeKey.empty()||key!=state.data.menuKey)noticeKey=app::MenuKeyName(state.data);
+        noticeScale=state.data.scale;noticeTheme=state.data.theme;
+       }
+      }
       key=state.data.menuKey;capturing=state.captureHotkey!=0;
       if(!autoOpened&&RuntimeState()&&RuntimeState()->rowCount>0){
        autoOpened=true;if(state.data.autoOpen)SetVisible(true);
@@ -207,6 +222,8 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
     if(!embedded){
      NativeInputBeginFrame();
      if(draw)DrawPanel();
+     else if(!startupNotice.Finished()&&noticeReady&&startupNotice.Show(GetTickCount64(),noticeEnabled,open))
+      paper::DrawStartupNotice(noticeKey.c_str(),noticeScale,noticeTheme);
      NativeInputEndFrame();
      ImGui::Render();if(ImGui::GetDrawData()->CmdListsCount){if(is12)dx12::Render(ImGui::GetDrawData());else if(context11&&rtv){ID3D11RenderTargetView* before=nullptr;ID3D11DepthStencilView* depth=nullptr;context11->OMGetRenderTargets(1,&before,&depth);context11->OMSetRenderTargets(1,&rtv,nullptr);ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());context11->OMSetRenderTargets(1,&before,depth);if(before)before->Release();if(depth)depth->Release();}}
     }
@@ -260,7 +277,7 @@ void Capture11(safetyhook::Context& ctx){CapturePresent(ctx,false);}
 #include "SilverBindingEvents.inl"
 #endif
 bool Visible(){return open.load();}
-void SetVisible(bool show){if(show&&hub::OwnsPanel())return;bool old=open.exchange(show);if(!show){std::lock_guard stateLock(app::Get().mutex);app::Get().captureHotkey=0;app::Get().keysAllowed=false;}if(show)inputRequested=true;if(old!=show){if(show){ownInput=true;if(originalClip)originalClip.load()(nullptr);else ClipCursor(nullptr);ownInput=false;}else{NativeInputClose();std::lock_guard lock(clipMutex);if(originalClip)originalClip.load()(hasGameClip&&GetForegroundWindow()==window?&lastGameClip:nullptr);}RuntimeLog("Panel %s (blocked cursor warps=%llu)",show?"opened":"closed",blockedWarps.load());}}
+void SetVisible(bool show){if(show&&hub::OwnsPanel())return;if(show)startupNotice.Dismiss();bool old=open.exchange(show);if(!show){std::lock_guard stateLock(app::Get().mutex);app::Get().captureHotkey=0;app::Get().keysAllowed=false;}if(show)inputRequested=true;if(old!=show){if(show){ownInput=true;if(originalClip)originalClip.load()(nullptr);else ClipCursor(nullptr);ownInput=false;}else{NativeInputClose();std::lock_guard lock(clipMutex);if(originalClip)originalClip.load()(hasGameClip&&GetForegroundWindow()==window?&lastGameClip:nullptr);}RuntimeLog("Panel %s (blocked cursor warps=%llu)",show?"opened":"closed",blockedWarps.load());}}
 const char* BackendStatus(){return ready?(is12?"DirectX 12 · 游戏命令队列":"DirectX 11"):deviceLost?"设备已重置，面板停止":"等待游戏渲染";}
 void WorkerTick(){
 #ifdef WORLDDIFF_SILVER_FLOW

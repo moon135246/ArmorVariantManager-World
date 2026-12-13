@@ -12,6 +12,8 @@ build.cmd
 
 生成 `build/WorldDiff.dll` 并复制到 `发布/nativePC/plugins/WorldDiff.dll`。编译不会自动安装到真实游戏。项目已包含实际需要的 ImGui、SafetyHook 和 Zydis 源码，不需要下载第三方二进制或运行重复的 Zydis 目录。
 
+1.4.9 独立启动提示更新的正式 DLL 使用相同的 `build.cmd`。复核该包时，可在当前构建进程设置 `LINK=/Brepro` 和 `CL=/MP6`，使用相同版本的编译器、SDK 和项目源码，按 `发布/SHA256.txt` 核对文件。
+
 ## 不需要游戏资源的检查
 
 在仓库根目录用 PowerShell 运行以下命令。输出目录请换成尚不存在的绝对路径。
@@ -33,6 +35,8 @@ build\test_hotkeys.exe
 可同样运行 `test-variant-profiles`、`test-state`、`test-storage`、`test-transforms`、`test-multiplayer`、`test-scene`、`test-mesh-display`、`test-reorder`、`test-hotkey-ui`、`test-layout`、`test-updates`、`test-appearance` 对应脚本和下划线名称的 EXE。各脚本共用 build/*.obj，必须顺序编译，避免同时运行。
 
 ImGui／原生输入检查需要可交互 Windows 桌面。原生输入检查会创建临时测试窗口。离线预览渲染脚本另外需要 Python、NumPy 和 Pillow；普通 DLL 编译不依赖 Python。
+
+独立启动提示的计时、旧设置兼容、四套主题和开关交互由 `-Only updates` 覆盖。预览时运行 `build/test_updates.exe <更新日志路径> <日志预览目录> <启动提示预览目录>`，传入绝对路径，再用 `tools/render_imgui_preview.py` 渲染各目录里的绘制数据。
 
 单独测试 Hub 时，在上述 PowerShell 命令后加 `-IncludeDesktop -Only hub`。也可用 `tools\test-hub.cmd` 编译后运行 `build\test_hub.exe`，可选参数为已有预览目录的绝对路径。测试使用模拟的 ABI v1 接口、真实的 Win32 子窗口和 DX11 绘制，不需要安装 Hub。测试会在临时目录模拟 0.4.0 双键、旧版单键与连续改键。紧急恢复检查只对测试线程设置修饰键并向测试子窗口发送消息，不发送系统级按键。编译 DLL 及这组测试时，所有 ImGui 源文件和后端均使用 `IMGUI_USER_CONFIG="ImGuiConfig.h"`，保证游戏和页面线程各有独立的当前上下文。
 

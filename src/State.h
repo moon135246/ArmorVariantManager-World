@@ -66,7 +66,7 @@ struct Document {
  bool dissolveEnabled=true;
  int dissolveMs=900;
  dissolve::Style dissolveStyle=dissolve::DefaultStyle;
- bool enabled=true,autoDefault=true,autoOpen=false,autoFind=true,hideDragHint=false,transformsEnabled=true,hotkeysEnabled=false;int menuKey=0; // 0: default F9 or Home; otherwise one custom key.
+ bool enabled=true,autoDefault=true,autoOpen=false,autoFind=true,hideDragHint=false,transformsEnabled=true,showStartupNotice=true,hotkeysEnabled=false;int menuKey=0; // 0: default F9 or Home; otherwise one custom key.
  float scale=1.0f;
  uint64_t nextId=1;std::vector<Group> groups;
  std::map<std::string,std::string> bindings;
