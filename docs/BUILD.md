@@ -12,7 +12,7 @@ build.cmd
 
 生成 `build/WorldDiff.dll` 并复制到 `发布/nativePC/plugins/WorldDiff.dll`。编译不会自动安装到真实游戏。项目已包含实际需要的 ImGui、SafetyHook 和 Zydis 源码，不需要下载第三方二进制或运行重复的 Zydis 目录。
 
-1.4.9 独立启动提示更新的正式 DLL 使用相同的 `build.cmd`。复核该包时，可在当前构建进程设置 `LINK=/Brepro` 和 `CL=/MP6`，使用相同版本的编译器、SDK 和项目源码，按 `发布/SHA256.txt` 核对文件。
+1.4.9 独立启动提示更新使用 MSVC 19.43.34810 构建。`build.cmd` 已将编译路径映射为相对路径并启用可复现链接。按 `.gitattributes` 保留着色器文件的 LF 换行，它们会作为原始资源嵌入 DLL。使用相同工具链和源码时，可按 `发布/SHA256.txt` 核对生成文件。
 
 ## 不需要游戏资源的检查
 
