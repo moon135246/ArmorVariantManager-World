@@ -213,7 +213,7 @@ bool Save(){
  auto& s=Get();if(!s.storageReady)return false;
  if(!SaveEquipmentProfiles()||!SaveSettings())return false;s.dirty=false;return true;
 }
-bool ReadDocument(std::istream& f,Document& result){
+bool ReadDocument(std::istream& f,Document& result,bool startupDefaults){
  std::string magic;unsigned version=0;f>>magic>>version;bool equipment=magic=="WorldDiffEquipment";
  if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128&&version!=142&&version!=143&&version!=144&&version!=149)||(equipment&&version!=117&&version!=122&&version!=142&&version!=143&&version!=144&&version!=149))return false;
  Document d;std::string line;std::getline(f,line);bool valid=true;size_t records=0;
@@ -325,7 +325,7 @@ bool ReadDocument(std::istream& f,Document& result){
   if(!checkRules(g.working))return false;
   for(auto& preset:g.presets)if(!checkRules(preset.rules))return false;
  }
- uint64_t highest=0;for(auto& g:d.groups){highest=std::max(highest,g.id);for(auto& p:g.presets)highest=std::max(highest,p.id);if(g.defaultPreset)for(auto& p:g.presets)if(p.id==g.defaultPreset){g.working=p.rules;g.selected=p.id;}}
+ uint64_t highest=0;for(auto& g:d.groups){highest=std::max(highest,g.id);for(auto& p:g.presets)highest=std::max(highest,p.id);if(startupDefaults&&g.defaultPreset)for(auto& p:g.presets)if(p.id==g.defaultPreset){g.working=p.rules;g.selected=p.id;}}
  for(auto& r:d.transforms)highest=std::max(highest,r.id);
  for(auto& h:d.hotkeys){if(!ValidateHotkey(h,d))return false;for(auto& g:d.groups){if(g.id==h.id)return false;for(auto& p:g.presets)if(p.id==h.id)return false;}for(auto& r:d.transforms)if(r.id==h.id)return false;highest=std::max(highest,h.id);}
  if(!equipment&&d.hotkeysEnabled&&d.transformsEnabled)return false;
@@ -338,7 +338,15 @@ bool ReadDocument(std::istream& f,Document& result){
  result=std::move(d);
  return true;
 }
-bool Load(){auto& s=Get();if(!LoadSettings())return false;auto scopes=s.loadedScopes;if(scopes.empty())for(auto& g:s.data.groups)scopes.insert(g.scope);bool okay=true;for(auto& scope:scopes)if(!LoadEquipmentProfile(scope))okay=false;ResetTransforms();return okay;}
+bool Load(){
+ auto& s=Get();if(!LoadSettings())return false;
+ // Explicit full reload follows startup defaults. Routine outfit changes
+ // go through FollowPlayerOutfit and preserve this session's working IDs.
+ BeginPeerSession();
+ auto scopes=s.loadedScopes;if(scopes.empty())for(auto& g:s.data.groups)scopes.insert(g.scope);
+ bool okay=true;for(auto& scope:scopes)if(!LoadEquipmentProfile(scope))okay=false;
+ ResetTransforms();return okay;
+}
 void Import102(const std::filesystem::path& file){
  auto& s=Get();std::ifstream f(file,std::ios::binary);if(!f){s.notice="未找到旧配置，请将 WorldDiff102.ini 放入本插件配置目录";return;}
  std::string line,section;std::map<std::string,Rules> sections;
@@ -347,6 +355,7 @@ void Import102(const std::filesystem::path& file){
 }
 void Initialize(SharedState* live,const std::filesystem::path& dir,const std::filesystem::path& root){
  auto& s=Get();std::lock_guard lock(s.mutex);ResetPlayerPolicies();s.live=live;s.directory=dir/L"WorldDiff";s.gameRoot=root;s.configPath=s.directory/L"Settings.cfg";s.trackingPlayer=true;
+ BeginPeerSession();
  // The live outfit provides its own validated models. Only legacy migration
  // needs a full on-disk inventory before any avatar is available.
  std::error_code ec;

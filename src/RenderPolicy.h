@@ -6,6 +6,20 @@
 #include <string>
 #include <vector>
 namespace worlddiff {
+// A lease is per attachment, not per submission. Revocation also reaches
+// immutable snapshots still held by render threads.
+struct PartLease {
+ uint64_t serial{};
+ uintptr_t controller{};
+ DWORD created{};
+ std::atomic<DWORD> seen{};
+ std::atomic<bool> active{true};
+ bool Current(DWORD now)const{
+  const auto elapsed=static_cast<LONG>(now-seen.load(std::memory_order_acquire));
+  return elapsed<1500&&active.load(std::memory_order_acquire);
+ }
+};
+enum class DrawRoute : unsigned { None, Model, UV, SilverBand, Sorted, Native, Count };
 struct MeshObservation {
  std::atomic<bool> seen{};
 #ifdef WORLDDIFF_SILVER_FLOW
@@ -13,7 +27,6 @@ struct MeshObservation {
  std::atomic<unsigned> amberStages{};
  std::atomic<unsigned> uvStages{}; // Silver in the low nibble, amber/ink in the high nibble.
  std::atomic<unsigned> silverBindings{};
- std::atomic<DWORD> silverColorTransition{};
 #endif
  std::atomic<DWORD> controllerTick{}, admittedTick{};
 };
@@ -31,7 +44,13 @@ struct ModelPolicy {
  static constexpr uint8_t Override=1,PassThrough=2;
  bool HasStockMotion(uint32_t index)const{return index<stockMotion.size()&&stockMotion[index]==Override;}
  bool PassesThrough(uint32_t index)const{return index<stockMotion.size()&&stockMotion[index]==PassThrough;}
- uint64_t geometrySignature=0;
+ uint64_t geometrySignature=0,stamp=0;
+ std::shared_ptr<const PartLease> registration;
+ bool attached=false,npc=false;
+ uint32_t Kind()const{return npc?1u:local?2u:3u;}
+ bool CanAnimate()const{
+  return !preview&&actor&&part<5&&(attached?bool(registration):!npc&&(local||(record&&container)));
+ }
  std::shared_ptr<MeshObservation[]> observations;
  std::vector<dissolve::Transition> transitions;
  const dissolve::Transition* TransitionFor(uint32_t mesh) const {
@@ -42,18 +61,23 @@ struct ModelPolicy {
  bool local=false,preview=false;
 };
 struct RenderPolicies {
- bool enabled=true,worldDiffPriority=true;
+ bool enabled=true,worldDiffPriority=true,acceptParts=false;
  bool dissolveEnabled=false;
  unsigned dissolveMs=900;
  dissolve::Style dissolveStyle=dissolve::DefaultStyle;
  DWORD tick=0;uintptr_t localEntity=0;std::vector<ModelPolicy> models;
+ bool holdingNpcs=false;
+ DWORD holdStarted=0;
+ bool Fresh(DWORD now)const{return now-tick<1500&&(!holdingNpcs||now-holdStarted<750);}
  const ModelPolicy* Find(uintptr_t ctx)const{
   auto it=std::lower_bound(models.begin(),models.end(),ctx,[](auto& p,uintptr_t value){return p.context<value;});
   return it!=models.end()&&it->context==ctx?&*it:nullptr;
  }
 };
 inline bool SameDissolveInstance(const ModelPolicy& a,const ModelPolicy& b) {
- return a.local && b.local && !a.preview && !b.preview && a.context==b.context &&
+ return a.local==b.local && a.npc==b.npc && a.attached==b.attached &&
+        (!a.attached || (a.registration && a.registration==b.registration)) && a.stamp==b.stamp &&
+        !a.preview && !b.preview && a.context==b.context &&
         a.actor==b.actor && a.token==b.token && a.record==b.record && a.container==b.container &&
         a.resource==b.resource && a.meshes==b.meshes && a.names==b.names && a.part==b.part &&
         a.path==b.path && a.geometrySignature==b.geometrySignature;

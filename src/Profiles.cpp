@@ -47,7 +47,7 @@ bool ReadStockMotion(std::istringstream& row,StockMotionPresets& presets){
  return !(row>>extra)&&presets.emplace(std::move(path),std::move(preset)).second;
 }
 constexpr size_t MaxProfileBytes=8u*1024u*1024u;
-bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback){
+bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback,bool startupDefaults=true){
  if(raw.empty()||raw.size()>MaxProfileBytes)return false;
  file={};file.fingerprint=Fingerprint(raw);
  std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;StockMotionPresets legacyMotion;
@@ -59,8 +59,8 @@ bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback){
   if(file.source.empty()||!(row>>height.enabled>>height.tenthsCm)||height.tenthsCm< -100||height.tenthsCm>500||storedHeight.has_value())return false;
   std::string extra;if(row>>extra)return false;storedHeight=height;
   continue;
- }else if(tag=="STAMP"&&version>=117){std::string stampPath;uint64_t stamp=0;row>>std::quoted(stampPath)>>stamp;stampPath=Normalize(stampPath);if(stampPath.size()>255||!stamp||file.stamps.count(stampPath))return false;file.stamps[stampPath]=stamp;}else if(tag=="MAT"){std::string part,name;uint32_t hash=0;row>>std::quoted(part)>>hash>>std::quoted(name);if(name.size()>127||MaterialNameHash(name)!=hash)return false;if(file.materialNames.count(hash)&&file.materialNames.at(hash)!=name)return false;file.materialNames[hash]=name;file.materials.insert(hash);}else if(tag=="MESH"){MeshBinding m;row>>std::quoted(m.model)>>m.index>>m.material>>m.ordinal>>m.vertices>>m.indices>>m.lod;m.model=Normalize(m.model);if(m.model.size()>255||m.index>=65536)return false;file.meshes.push_back(m);}else if(tag=="DOCUMENT"){doc=ReadDocument(in,file.document);break;}else if(!tag.empty())return false;if(row.fail())return false;}if(!doc||(version==140&&!storedHeight))return false;if(storedHeight)file.document.equipmentHeights[file.source]=*storedHeight;}
- else{std::istringstream legacy(raw);if(!ReadDocument(legacy,file.document))return false;if(file.document.groups.empty())return false;file.source=file.document.groups.front().scope;}
+ }else if(tag=="STAMP"&&version>=117){std::string stampPath;uint64_t stamp=0;row>>std::quoted(stampPath)>>stamp;stampPath=Normalize(stampPath);if(stampPath.size()>255||!stamp||file.stamps.count(stampPath))return false;file.stamps[stampPath]=stamp;}else if(tag=="MAT"){std::string part,name;uint32_t hash=0;row>>std::quoted(part)>>hash>>std::quoted(name);if(name.size()>127||MaterialNameHash(name)!=hash)return false;if(file.materialNames.count(hash)&&file.materialNames.at(hash)!=name)return false;file.materialNames[hash]=name;file.materials.insert(hash);}else if(tag=="MESH"){MeshBinding m;row>>std::quoted(m.model)>>m.index>>m.material>>m.ordinal>>m.vertices>>m.indices>>m.lod;m.model=Normalize(m.model);if(m.model.size()>255||m.index>=65536)return false;file.meshes.push_back(m);}else if(tag=="DOCUMENT"){doc=ReadDocument(in,file.document,startupDefaults);break;}else if(!tag.empty())return false;if(row.fail())return false;}if(!doc||(version==140&&!storedHeight))return false;if(storedHeight)file.document.equipmentHeights[file.source]=*storedHeight;}
+ else{std::istringstream legacy(raw);if(!ReadDocument(legacy,file.document,startupDefaults))return false;if(file.document.groups.empty())return false;file.source=file.document.groups.front().scope;}
  if(!EquipmentId(file.source))return false;
  if(std::count_if(file.document.groups.begin(),file.document.groups.end(),[](auto& g){return g.main;})!=1)return false;
  for(auto& g:file.document.groups){if(g.scope!=file.source)return false;auto collect=[&](const Rules& r){for(auto* set:{&r.hidden,&r.shown})for(auto& t:*set)if(!t.mesh)file.materials.insert(t.value);};for(auto& t:g.members)if(!t.mesh)file.materials.insert(t.value);collect(g.working);for(auto& p:g.presets)collect(p.rules);}
@@ -293,6 +293,12 @@ static bool WriteProfile(const std::string& scope,const std::string& requested,s
   if(reportCollision())return false;
   s.notice="预设文件保存失败："+name;return false;}
  if(backup){TrimBackups(key);if(requested.empty())s.backedUpScopes.insert(scope);}
+ // Selecting the previously saved working preset after startup can yield
+ // identical bytes. A successful logical save still ends startup mode.
+ if(requested.empty()&&!s.migrating){
+  s.initialPeerProfiles.erase(scope);
+  s.sessionWorking[scope]=verified.fingerprint;
+ }
  if(requested.empty()){s.data.bindings[scope]=name;s.loadedScopes.insert(scope);s.loadedFingerprints[scope]=verified.fingerprint;s.acceptedProfiles[scope]=content;
   s.profileWatches.erase(scope);if(s.conflict.scope==scope)s.conflict={};s.profileSnapshots[scope]=ProfileSnapshot(scope);s.mismatchedScopes.erase(scope);s.profileStatus[scope]="已载入装备预设："+name;}
  return true;
@@ -555,18 +561,65 @@ void TickProfiles(){
 #include "AdvancedMotion.inl"
 #include "StockMotion.inl"
 uint64_t StableModelStamp(const Model& model){return ModelStamp(model);}
+void BeginPeerSession(){
+ // A peer may first enter hours after a working preset was saved. Do not
+ // mistake "first seen by this character" for "present at game startup".
+ Get().sessionWorking.clear();
+ auto& initial=Get().initialPeerProfiles;initial.clear();
+ std::error_code ec;
+ for(std::filesystem::directory_iterator it(Folder(),ec),end;!ec&&it!=end;it.increment(ec)){
+  const auto& path=it->path();
+  auto name=Lower(Utf8(path.filename().wstring()));
+  if(name.size()!=14||!name.ends_with(".wdp")||!EquipmentId(name.substr(0,10)))continue;
+  std::error_code error;
+  ProfileWatch info;info.modified=it->last_write_time(error);if(error)continue;
+  info.size=it->file_size(error);
+  if(!error&&info.size&&info.size<=MaxProfileBytes)initial.emplace(name.substr(0,10),info);
+ }
+}
+static bool PeerMatches(const File& file,const Model& model){
+ if(model.equip!=file.source||model.meshes.empty())return false;
+ const auto path=Normalize(model.relativePath);
+ if(auto stamp=file.stamps.find(path);stamp!=file.stamps.end())return stamp->second==ModelStamp(model);
+ // Legacy files without STAMP require an unambiguous match for every row.
+ std::vector<const MeshBinding*> bindings(model.meshes.size());
+ for(auto& b:file.meshes)if(b.model==path){
+  if(b.index>=bindings.size()||bindings[b.index])return false;
+  bindings[b.index]=&b;
+ }
+ for(auto& mesh:model.meshes){
+  if(mesh.index>=bindings.size()||mesh.materialId>=model.materials.size())return false;
+  auto* b=bindings[mesh.index];
+  if(!b||b->material!=model.materials[mesh.materialId].hash||b->vertices!=mesh.vertexCount||
+     b->indices!=mesh.indexCount||b->lod!=mesh.lod)return false;
+ }
+ return true;
+}
+bool AcceptedPeerModel(const std::string& scope,const Model& model){
+ const auto& accepted=Get().acceptedProfiles;
+ auto it=accepted.find(scope);File file;
+ return it!=accepted.end()&&ParseProfile(it->second,file,false,false)&&file.source==scope&&PeerMatches(file,model);
+}
 bool ReadPeerProfile(const std::string& scope,const std::vector<const Model*>& models,Document& document,std::string& revision){
  // Canonical files only: no template search, import, backup, migration or save.
- if(!EquipmentId(scope)||models.empty())return false;File file;
- if(!ReadFile(Folder()/PathUtf8(scope+".wdp"),file,false)||file.source!=scope)return false;
- for(auto* model:models){
-  if(!model||model->equip!=scope||model->meshes.empty())return false;auto path=Normalize(model->relativePath);auto stamp=file.stamps.find(path);
-  if(stamp!=file.stamps.end()){if(stamp->second!=ModelStamp(*model))return false;continue;}
-  std::vector<const MeshBinding*> bindings;for(auto& b:file.meshes)if(b.model==path)bindings.push_back(&b);if(bindings.size()!=model->meshes.size())return false;
-  std::set<uint32_t> seen;
-  for(auto* b:bindings)if(!seen.insert(b->index).second)return false;
-  for(auto& mesh:model->meshes){if(mesh.materialId>=model->materials.size())return false;auto b=std::find_if(bindings.begin(),bindings.end(),[&](auto* row){return row->index==mesh.index;});if(b==bindings.end()||(*b)->material!=model->materials[mesh.materialId].hash||(*b)->vertices!=mesh.vertexCount||(*b)->indices!=mesh.indexCount||(*b)->lod!=mesh.lod)return false;}
+ if(!EquipmentId(scope)||models.empty())return false;
+ auto path=Folder()/PathUtf8(scope+".wdp");
+ std::error_code ec;auto modified=std::filesystem::last_write_time(path,ec);
+ std::string raw;
+ if(ec||!ReadProfileBytes(path,raw)||modified!=std::filesystem::last_write_time(path,ec)||ec)return false;
+ auto& initial=Get().initialPeerProfiles;bool startup=false;
+ if(auto it=initial.find(scope);it!=initial.end()){
+  auto& info=it->second;
+  if(info.modified==modified&&info.size==raw.size()){
+   const auto hash=Fingerprint(raw);
+   if(info.pending.empty())info.pending=hash;
+   startup=info.pending==hash;
+  }
+  if(!startup)initial.erase(it);
  }
+ File file;
+ if(!ParseProfile(raw,file,false,startup)||file.source!=scope)return false;
+ for(auto* model:models)if(!model||!PeerMatches(file,*model))return false;
  document=std::move(file.document);revision=file.fingerprint;return true;
 }
 }

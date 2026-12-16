@@ -17,5 +17,5 @@ void PrepareModels(const std::filesystem::path& nativePC);
 void SetDevice(ID3D12Device*);
 unsigned Stage(ID3D12PipelineState*,dissolve::Style style=dissolve::Style::Silver,bool uv=false);
 bool CanBind(const dissolve::SceneDraw&);
-bool Draw(const dissolve::SceneDraw&,const ModelPolicy&,float hidden,bool pixelPath,bool uvPath,const dissolve::Transition* move);
+bool Draw(const dissolve::SceneDraw&,const ModelPolicy&,float hidden,bool pixelPath,bool uvPath,const dissolve::Transition* move,DrawRoute& route);
 }

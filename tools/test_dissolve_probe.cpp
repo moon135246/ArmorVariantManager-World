@@ -68,6 +68,24 @@ static bool CheckNativeDrawIdentity() {
  if (read()) return false;
  field(backend, 0x20, list);
  localModelContexts[2] = 0;
+ if(read())return false;
+ // One index buffer, the same slot, three independently owned contexts.
+ // Without an actual roster identity or attachment lease a foreign draw
+ // must never become eligible just because the index buffer was seen.
+ auto& owner=policies.models.front();
+ owner.local=false;owner.actor=0x200;
+ if(read())return false;
+ owner.record=0x500;owner.container=0x800;
+ if(!read()||hit.binding.model!=p.context)return false;
+ owner.preview=true;if(read())return false;owner.preview=false;
+ owner.record=0;owner.container=0;owner.npc=true;owner.attached=true;
+ if(read())return false;
+ owner.registration=std::make_shared<PartLease>();
+ if(!read()||hit.mesh!=1)return false;
+ owner.groups={0,3};if(read())return false;owner.groups={0,0};
+ owner.local=true;owner.npc=false;owner.actor=policies.localEntity;
+ if(!read())return false; // actual helmet can be absent from localModelContexts
+ field(model,0x2a0,uintptr_t{0});
  return !read();
 }
 static bool CheckIndexHandoff() {

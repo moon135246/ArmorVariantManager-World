@@ -1,4 +1,5 @@
 #include "SceneRenderer.h"
+#include "PolicyIdentity.h"
 #include "GamePresentSource.h"
 #include "Overlay.h"
 #ifdef WORLDDIFF_SILVER_FLOW
@@ -16,11 +17,71 @@ namespace worlddiff::scene_renderer {
 namespace {
 struct Frame {
     std::shared_ptr<const RenderPolicies> policies;
-    std::array<D3D12_GPU_VIRTUAL_ADDRESS,5> views{};
+    std::vector<UINT64> views;
+    bool Contains(UINT64 address)const{
+        return address&&std::binary_search(views.begin(),views.end(),address);
+    }
     DWORD tick{};
 };
 std::atomic<std::shared_ptr<const Frame>> currentFrame;
-std::array<std::atomic<UINT64>,5> localViews{};
+// Cheap rejection in the indexed-draw hot path. Hash collisions are
+// resolved against the immutable address list, then the actual CBModel.
+using ViewMask=std::array<UINT64,16>;
+std::array<std::atomic<UINT64>,16> viewMask{};
+unsigned Bucket(UINT64 address){
+    return unsigned(((address>>8)*11400714819323198485ull)>>54);
+}
+struct Reports {
+    std::atomic<unsigned> routes[static_cast<unsigned>(DrawRoute::Count)]{};
+};
+Reports submissions[3][3];
+void Submitted(const ModelPolicy& owner,const dissolve::Transition* move,DrawRoute route,unsigned colors){
+    if(!move||!colors||route==DrawRoute::None)return;
+    const auto style=static_cast<unsigned>(move->style);
+    if(style<3)submissions[owner.Kind()-1][style].routes[static_cast<unsigned>(route)].fetch_add(1,std::memory_order_relaxed);
+}
+constexpr const char* actors[]={"npc","local","peer"};
+constexpr const char* styles[]={"silver","amber","ink"};
+void ReportTargets(){
+    // Aggregate on the worker. Never write a per-mesh log from the draw hook.
+    const auto frame=renderPolicies.load(std::memory_order_acquire);
+    std::array<unsigned,6> population{};
+    unsigned started[3][3]{};
+    if(frame&&frame->enabled)for(const auto& p:frame->models)if(!p.preview){
+        auto kind=p.Kind()-1;
+        ++population[kind];
+        if(p.registration)++population[3+kind];
+        for(const auto& move:p.transitions){
+            auto style=static_cast<unsigned>(move.style);
+            if(move.changedAt==frame->tick&&style<3)++started[kind][style];
+        }
+    }
+    static std::array<unsigned,6> previous{};
+    static bool holding=false;
+    const bool held=frame&&frame->holdingNpcs;
+    if(population!=previous||held!=holding){
+        RuntimeLog("PartsV1 policies npc=%u local=%u peer=%u registered=%u/%u/%u hold=%u",
+                   population[0],population[1],population[2],population[3],population[4],population[5],unsigned(held));
+        previous=population;holding=held;
+    }
+    for(unsigned k=0;k<3;++k)for(unsigned style=0;style<3;++style)if(started[k][style])
+        RuntimeLog("PartsV1 target kind=%s style=%s rows=%u",actors[k],styles[style],started[k][style]);
+}
+void ReportSubmissions(){
+    static DWORD last{};
+    const auto now=GetTickCount();if(now-last<750)return;
+    last=now;
+    for(unsigned k=0;k<3;++k)for(unsigned style=0;style<3;++style){
+        auto take=[&](DrawRoute route){
+            return submissions[k][style].routes[static_cast<unsigned>(route)].exchange(0,std::memory_order_relaxed);
+        };
+        auto mod3=take(DrawRoute::Model),uv=take(DrawRoute::UV),band=take(DrawRoute::SilverBand);
+        auto sorted=take(DrawRoute::Sorted),native=take(DrawRoute::Native);
+        if(mod3||uv||band||sorted||native)
+            RuntimeLog("PartsV1 DX12 color kind=%s style=%s mod3=%u uv=%u silverBand=%u sortedFallback=%u nativeFallback=%u",
+                       actors[k],styles[style],mod3,uv,band,sorted,native);
+    }
+}
 std::atomic<bool> rendererInstalled{};
 bool ReadView(const ModelPolicy& p,D3D12_GPU_VIRTUAL_ADDRESS& view) {
     __try {
@@ -61,7 +122,6 @@ bool RecordCoverage(const dissolve::SceneDraw& h,const ModelPolicy& live,const F
     auto ready=observation.silverBindings.load(std::memory_order_relaxed);
     if(bindingRecords && kind!=4 && !(stages&4) && !(ready&kind) && silver::CanBind(h)) {
         ready=observation.silverBindings.fetch_or(kind,std::memory_order_relaxed)|kind;
-        if(ready==3)RuntimeLog("Silver pixel: material ready model=%s row=%u",live.path.c_str(),h.mesh);
     }
 #endif
     if(!observation.seen.load(std::memory_order_relaxed))observation.seen.store(true,std::memory_order_relaxed);
@@ -76,8 +136,10 @@ bool RecordCoverage(const dissolve::SceneDraw& h,const ModelPolicy& live,const F
 #ifdef WORLDDIFF_SILVER_FLOW
     const auto styleStages=move && move->style!=dissolve::Style::Silver?amberStages:stages;
     const auto uvStyleStages=move && move->style!=dissolve::Style::Silver?uvStages>>4:uvStages&15;
+    DrawRoute route=DrawRoute::None;
     if(silver::Draw(h,live,hidden,bindingRecords && styleStages==3 && ready==3,
-                    bindingRecords && uvStyleStages==3 && ready==3,move)) {
+                    bindingRecords && uvStyleStages==3 && ready==3,move,route)) {
+        Submitted(live,move,route,h.colors);
         out={h.draw.IndexCountPerInstance,f.tick,0};
         return true;
     }
@@ -89,20 +151,29 @@ bool RecordCoverage(const dissolve::SceneDraw& h,const ModelPolicy& live,const F
         const auto s=spans.ranges[i];
         h.commands->DrawIndexedInstanced(s.count,1,h.draw.StartIndexLocation+s.first,h.draw.BaseVertexLocation,0);
     }
+    if(spans.indices&&hidden>0.f&&hidden<1.f)Submitted(live,move,DrawRoute::Native,h.colors);
     return true;
 }
 }
 void NextFrame(bool dx12) {
     const auto policies=renderPolicies.load(std::memory_order_acquire);
     const auto tick=GetTickCount();
-    if (!dx12 || !policies || !policies->enabled || !policies->dissolveEnabled || tick-policies->tick>=1500) {
-        for(auto& v:localViews)v.store(0,std::memory_order_relaxed);
+    if (!dx12 || !policies || !policies->enabled || !policies->dissolveEnabled || !policies->Fresh(tick)) {
+        for(auto& v:viewMask)v.store(0,std::memory_order_relaxed);
         currentFrame.store({},std::memory_order_release);return;
     }
     auto next=std::make_shared<Frame>();
     next->policies=policies;next->tick=tick;
-    for(const auto& p:policies->models)if(p.local&&!p.preview&&p.part<next->views.size())ReadView(p,next->views[p.part]);
-    for(size_t i=0;i<localViews.size();++i)localViews[i].store(next->views[i],std::memory_order_relaxed);
+    ViewMask mask{};
+    next->views.reserve(policies->models.size());
+    for(const auto& p:policies->models){
+        UINT64 address{};
+        if(!p.CanAnimate()||!p.observations||!ReadView(p,address))continue;
+        next->views.push_back(address);
+        const auto bit=Bucket(address);mask[bit/64]|=UINT64{1}<<(bit%64);
+    }
+    std::sort(next->views.begin(),next->views.end());
+    for(size_t i=0;i<mask.size();++i)viewMask[i].store(mask[i],std::memory_order_relaxed);
     currentFrame.store(std::move(next),std::memory_order_release);
 }
 bool Admit(const ModelPolicy& owner,unsigned row,bool shown,bool resolved,bool controllerWins) {
@@ -112,12 +183,13 @@ bool Admit(const ModelPolicy& owner,unsigned row,bool shown,bool resolved,bool c
     if(controllerWins) { observed.controllerTick.store(now,std::memory_order_relaxed);return resolved; }
     if(!shown || resolved || !owner.hidden[row] || !observed.seen.load(std::memory_order_relaxed) ||
        Recent(now,observed.controllerTick.load(std::memory_order_relaxed),250))return resolved;
-    const auto f=currentFrame.load(std::memory_order_acquire);
-    if(!f || owner.part>=f->views.size() || !f->views[owner.part] || now-f->tick>=250)return resolved;
-    const auto* sampled=f->policies->Find(owner.context);
-    if(!sampled || sampled->observations!=owner.observations)return resolved;
     const auto* move=owner.TransitionFor(row);
     if(!move || move->Finished(now))return resolved;
+    const auto f=currentFrame.load(std::memory_order_acquire);
+    UINT64 address{};
+    if(!f || now-f->tick>=250 || !ReadView(owner,address) || !f->Contains(address))return resolved;
+    const auto* sampled=f->policies->Find(owner.context);
+    if(!sampled || sampled->observations!=owner.observations)return resolved;
     observed.admittedTick.store(now,std::memory_order_relaxed);
     return true;
 }
@@ -151,8 +223,8 @@ constexpr size_t capacity = 4096;
 void AtDraw(safetyhook::Context& ctx) {
     const auto backend=dissolve::SceneField<uintptr_t>(ctx.rsi,8);
     const auto address=dissolve::SceneField<UINT64>(backend,0x88);
-    bool relevant=address && std::any_of(localViews.begin(),localViews.end(),
-                           [address](const auto& v){return v.load(std::memory_order_relaxed)==address;});
+    const auto bit=Bucket(address);
+    bool relevant=address && (viewMask[bit/64].load(std::memory_order_relaxed)&(UINT64{1}<<(bit%64)));
 #ifdef WORLDDIFF_DISSOLVE_PROBE
     const auto session=window.load(std::memory_order_acquire);
     if(session){visits.fetch_add(1,std::memory_order_relaxed);relevant=true;}
@@ -162,11 +234,16 @@ void AtDraw(safetyhook::Context& ctx) {
 #endif
     if(!relevant)return;
     auto f=currentFrame.load(std::memory_order_acquire);
+#ifndef WORLDDIFF_DISSOLVE_PROBE
+    if(!f||!f->Contains(address))return;
+#endif
     const DWORD now=GetTickCount();
     auto policies=renderPolicies.load(std::memory_order_acquire);
-    if(!policies || !policies->enabled || now-policies->tick>=1500)return;
+    if(!policies || !policies->enabled || !policies->Fresh(now))return;
     dissolve::SceneDraw hit{};
     if(!dissolve::ReadSceneDraw(ctx.rcx,backend,ctx.rbx,ctx.rdi,*policies,hit))return;
+    const auto* owner=policies->Find(hit.binding.model);
+    if(!owner||!PolicyOwnerMatches(*owner,policies->localEntity))return;
     Submission submitted{hit.draw.IndexCountPerInstance};
     bool took=false;
 #ifdef WORLDDIFF_HANDOFF_TRIAL
@@ -177,8 +254,7 @@ void AtDraw(safetyhook::Context& ctx) {
     } else
 #endif
     if(f && now-f->tick<250 && policies->dissolveEnabled) {
-        const auto* p=policies->Find(hit.binding.model);
-        if(p)took=RecordCoverage(hit,*p,*f,submitted);
+        took=RecordCoverage(hit,*owner,*f,submitted);
     }
     if(took)ctx.rip=resume;
 #ifdef WORLDDIFF_DISSOLVE_PROBE
@@ -222,6 +298,8 @@ void Flush() {
 }
 
 void Tick([[maybe_unused]] const std::filesystem::path& folder) {
+    ReportTargets();
+    ReportSubmissions();
 #ifdef WORLDDIFF_SILVER_FLOW
     silver::PrepareModels(folder.parent_path().parent_path());
 #endif

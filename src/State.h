@@ -109,6 +109,8 @@ bool ReadRuntimeModel(uintptr_t resource,const std::string& path,Model&,ModelTab
 bool InspectTextInputActive(uintptr_t moduleBase,MemoryReader);
 bool GameTextInputActive();
 uint64_t StableModelStamp(const Model&);
+void BeginPeerSession();
+bool AcceptedPeerModel(const std::string& scope,const Model& model);
 bool ReadPeerProfile(const std::string& scope,const std::vector<const Model*>& models,Document&,std::string& revision);
 inline constexpr size_t MaxPresetsPerGroup=2048;
 struct ProfileWatch {
@@ -130,6 +132,8 @@ struct State {
  std::map<std::string,std::shared_ptr<const Document>> profileSnapshots;
  std::map<std::string,std::string> acceptedProfiles; // source metadata for the accepted draft, including unworn parts
  std::map<std::string,ProfileWatch> profileWatches;
+ std::map<std::string,std::string> sessionWorking; // scope -> last successful canonical save
+ std::map<std::string,ProfileWatch> initialPeerProfiles; // read-only startup file revisions
  ProfileConflict conflict;
  std::string switchError;
  uint64_t documentRevision=1;
@@ -234,7 +238,7 @@ std::string ProfilePart(const std::string& model);
 std::string Utf8(const std::wstring&);
 std::filesystem::path PathUtf8(const std::string&);
 void WriteDocument(std::ostream&,const Document&,bool equipment=false);
-bool ReadDocument(std::istream&,Document&);
+bool ReadDocument(std::istream&,Document&,bool startupDefaults=true);
 bool SaveSettings();bool LoadSettings();bool MigrateStorage();
 bool SaveEquipmentProfiles();
 bool LoadEquipmentProfile(const std::string& scope);

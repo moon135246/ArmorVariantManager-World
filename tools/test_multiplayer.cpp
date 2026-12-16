@@ -86,9 +86,9 @@ int main(){try{
  doc.transformsEnabled=false;check(!mask(build({local,a}),2000),"global transform pause affects peers");doc.enabled=false;check(!mask(build({local,a}),2000),"global visibility pause affects peers");
  check(!build({local,a})->enabled,"pause state is published atomically with masks and priority");doc=HealthDocument(*model);
  auto other=TestModel("pl106_0000");b=Frame(300,3000,false,other);b.player.healthPercent=20;check(!build({local,b})->Find(3000),"unmatched remote equipment follows original visibility");
- auto profile=std::make_shared<PeerProfile>();profile->matched=true;profile->document=HealthDocument(*other);b.profiles[other->equip]=profile;policy=build({local,a,b});check(mask(policy,3000)&&!mask(policy,1000),"different equipment may reuse numeric group IDs without runtime collision");
+ auto profile=std::make_shared<PeerProfile>();profile->matched=true;profile->document=HealthDocument(*other);b.profiles[{other->relativePath,StableModelStamp(*other)}]=profile;policy=build({local,a,b});check(mask(policy,3000)&&!mask(policy,1000),"different equipment may reuse numeric group IDs without runtime collision");
  auto mismatch=std::make_shared<Model>(*model);mismatch->meshes[0].vertexCount++;b=Frame(300,3000,false,mismatch);check(!build({local,b})->Find(3000),"same equipment with incompatible geometry cannot inherit local configuration");
- b=Frame(300,3000,false,other);b.profiles[other->equip]=profile;auto arm=TestModel("pl107_0000","arm");auto armProfile=std::make_shared<PeerProfile>();armProfile->matched=true;armProfile->document=HealthDocument(*arm);b.instance.outfit.paths[2]=arm->relativePath;b.instance.outfit.resources[2]=10001;b.instance.outfit.contexts[2]=3001;b.models[2]={arm,30001,40001};b.profiles[arm->equip]=armProfile;b.player.healthPercent=20;policy=build({local,b});check(policy->Find(3000)&&policy->Find(3001)&&policy->Find(3001)->hidden[0],"mixed equipment evaluates separate scoped documents on one actor");
+ b=Frame(300,3000,false,other);b.profiles[{other->relativePath,StableModelStamp(*other)}]=profile;auto arm=TestModel("pl107_0000","arm");auto armProfile=std::make_shared<PeerProfile>();armProfile->matched=true;armProfile->document=HealthDocument(*arm);b.instance.outfit.paths[2]=arm->relativePath;b.instance.outfit.resources[2]=10001;b.instance.outfit.contexts[2]=3001;b.models[2]={arm,30001,40001};b.profiles[{arm->relativePath,StableModelStamp(*arm)}]=armProfile;b.player.healthPercent=20;policy=build({local,b});check(policy->Find(3000)&&policy->Find(3001)&&policy->Find(3001)->hidden[0],"mixed equipment evaluates separate scoped documents on one actor");
  auto invalidLocal=local.instance.outfit;invalidLocal.ready=false;check(controller.Build({local,b},invalidLocal,doc,localRuntime,{model->equip},epoch,100)->models.empty()&&controller.RuntimeCount()==0,"invalid local scene clears all peer runtime and rendering policies");
  local.instance.outfit.savePreview=true;policy=build({local,b});check(policy->Find(1000)&&!policy->Find(3000),"save selection controls only its explicit avatar");local.instance.outfit.savePreview=false;
  policy=build({local,a});auto* p=policy->Find(2000);check(p&&!PolicyHides(*p,999,0,0,2)&&!PolicyHides(*p,10000,9,0,2)&&!PolicyHides(*p,10000,0,1,2)&&!PolicyHides(*p,10000,0,0,3),"render mask rejects resource, index, material and mesh table mismatch");
@@ -110,7 +110,8 @@ int main(){try{
   const auto& localPolicy=*switchFrame->Find(5000);
   auto out=localPolicy.TransitionFor(0),in=localPolicy.TransitionFor(1);
   check(out&&in&&out->durationMs==400&&in->durationMs==400&&out->keepSuffix&&!in->keepSuffix&&in->delayMs==0,"configured duration for independent outgoing and incoming rows");
-  check(switchFrame->Find(6000)->transitions.empty(),"shared outfit on peer never inherits local phase");
+  check(switchFrame->Find(6000)->transitions.size()==2&&switchFrame->Find(6000)->observations!=localPolicy.observations,
+        "shared outfit on peer has independent transitions and observations");
   check(out->At(400)==.5f&&in->At(400)==.5f,"original snapshot retains the sampled frame's phases");
   d.dissolveStyle=dissolve::Style::Silver;
   const auto steady=update(350);
@@ -135,6 +136,49 @@ int main(){try{
   check(update(3000)->Find(5000)->transitions.empty(),"stale snapshots never animate");
   auto wrap=dissolve::Retarget(0,UINT32_MAX-100,0,true,false);
   check(wrap.At(99)==.5f&&wrap.Finished(299),"32-bit clock rollover preserves B progress");
+ }
+ {
+  // All hunters and five NPCs share a single resource and the same slot.
+  // Motion is per context even on identical configurations and reversals.
+  auto actors=full;
+  for(size_t index=0;index<5;++index){
+   auto& npc=actors.emplace_back();npc.npc=true;
+   auto& outfit=npc.instance.outfit;outfit.ready=true;outfit.entity=60000+index;
+   auto part=std::make_shared<SubmittedPart>();part->hidden={0,0};part->lease=std::make_shared<PartLease>();
+   auto& id=part->item;
+   id.actor=outfit.entity;id.context=8000+index;id.resource=10000;id.serial=1;id.signature=StableModelStamp(*model);
+   id.part=1;id.kind=1;id.count=2;strcpy_s(id.path,model->relativePath.c_str());
+   npc.attachments.push_back({{model,30000,40000},part});
+  }
+  for(auto style:{dissolve::Style::Silver,dissolve::Style::Amber,dissolve::Style::Ink}){
+   auto d=HealthDocument(*model);d.transforms.clear();d.dissolveStyle=style;d.dissolveMs=500;
+   PlayerPolicyController control;TransformRuntime state;
+   auto frame=[&](DWORD tick){return control.Build(actors,local.instance.outfit,d,state,{model->equip},0,tick,true);};
+   const auto original=frame(100);
+   check(original->models.size()==21&&control.matched==15&&control.peers==15,"NPCs never inflate the roster");
+   d.groups[0].working.hidden.insert({model->relativePath,0,true});
+   const auto outgoing=frame(200);
+   std::set<const MeshObservation*> seen;
+   for(auto& m:outgoing->models){
+    auto* t=m.TransitionFor(0);
+    check(t&&t->style==style&&t->from==0.f&&t->to==1.f&&seen.insert(m.observations.get()).second,"independent 21-actor outgoing rows");
+   }
+   auto edited=std::make_shared<Model>(*model);
+   edited->meshes[0].raw[0x2a]^=1;edited->meshes[0].raw[0x48]^=1;edited->meshes[0].raw[0x18]^=1;
+   edited->signature=MeshOrderSignature(*edited);actors[1].models[1].model=edited;
+   d.groups[0].working.hidden.clear();
+   auto reversal=frame(450);
+   for(auto& m:reversal->models){
+    auto* t=m.TransitionFor(0);
+    check(t&&t->style==style&&t->from==.5f&&t->to==0.f&&t->durationMs==250&&seen.contains(m.observations.get()),"stable reversal across mutable header changes");
+   }
+   auto changedGeometry=std::make_shared<Model>(*edited);
+   changedGeometry->meshes[0].raw[0x1c]^=1;
+   actors[1].models[1].model=changedGeometry;
+   const auto altered=frame(500);
+   check(altered->Find(5000)->transitions.empty()&&altered->Find(5001)->TransitionFor(0),"real index range replacement cancels only its own fade");
+   actors[1].models[1].model=model;
+  }
  }
  auto temporary=std::filesystem::temp_directory_path()/(L"WorldDiff119-profile-test-"+std::to_wstring(GetCurrentProcessId()));std::filesystem::create_directories(temporary);
  auto& s=Get();s.directory=temporary;s.trackingPlayer=false;s.data=HealthDocument(*other);s.models={*other};s.storageReady=true;

@@ -30,8 +30,11 @@ struct Asset {
 struct Part {
     std::shared_ptr<MeshObservation[]> identity;
     std::shared_ptr<const Asset> asset;
+    bool pending=false;
 };
-using Parts=std::array<Part,5>;
+// Context, not armor slot: many characters can share both a slot and a
+// GPU mesh buffer. Geometry is reusable, per-instance observations are not.
+using Parts=std::map<uintptr_t,Part>;
 std::atomic<std::shared_ptr<const Parts>> published;
 std::mutex deviceMutex;
 ComPtr<ID3D12Device> activeDevice;
@@ -188,11 +191,18 @@ void PrepareModels(const std::filesystem::path& nativePC) {
         RuntimeLog("Silver flow: device generation %llu, cached %zu bytes in %zu uploads",generation,allocated,cache.size());
     }
     auto next=std::make_shared<Parts>();
-    bool changed=!previous;
-    for(const auto& p:policies->models) {
-        if(!p.local||p.preview||p.part>=next->size()||!p.observations)continue;
-        auto& part=(*next)[p.part];
-        if(previous&&(*previous)[p.part].identity==p.observations) {part=(*previous)[p.part];continue;}
+    bool changed=!previous,loadedRemote=false;
+    // Local pieces have first claim on upload capacity. Spread uncached
+    // remote files over worker ticks to avoid stalling the whole scene.
+    for(bool local:{true,false})for(const auto& p:policies->models) {
+        if(p.local!=local||!p.CanAnimate()||!p.observations)continue;
+        auto& part=(*next)[p.context];
+        if(previous){
+            auto it=previous->find(p.context);
+            if(it!=previous->end()&&it->second.identity==p.observations&&!it->second.pending){
+                part=it->second;continue;
+            }
+        }
         changed=true;part.identity=p.observations;
         auto rel=std::filesystem::path(std::u8string(p.path.begin(),p.path.end()));
         if(rel.empty()||rel.has_root_path()||*rel.begin()!=L"pl")continue;
@@ -202,8 +212,11 @@ void PrepareModels(const std::filesystem::path& nativePC) {
         if(ec)continue;
         const Key key{device.Get(),path,revision,p.geometrySignature};
         if(auto it=cache.find(key);it!=cache.end()) {part.asset=it->second;continue;}
+        if(!local&&loadedRemote){part.pending=true;continue;}
+        if(!local)loadedRemote=true;
+        const auto budget=local?maxUploadBytes:maxUploadBytes*3/4;
         bool exhausted=false;
-        auto asset=Load(path,p,*device.Get(),maxUploadBytes-allocated,exhausted);
+        auto asset=Load(path,p,*device.Get(),allocated<budget?budget-allocated:0,exhausted);
         if(asset) {
             allocated+=static_cast<size_t>(asset->buffer->GetDesc().Width);
             part.asset=asset;cache.emplace(key,asset);
@@ -212,17 +225,18 @@ void PrepareModels(const std::filesystem::path& nativePC) {
             RuntimeLog("Silver flow: upload budget hit %llu, %zu/%zu bytes; fallback on part %u",++budgetMisses,allocated,maxUploadBytes,p.part);
         } else RuntimeLog("Silver flow: native coverage for part %u (%s)",p.part,p.path.c_str());
     }
-    if(previous)for(size_t i=0;i<next->size();++i)changed|=(*next)[i].identity!=(*previous)[i].identity;
+    if(previous)changed|=next->size()!=previous->size();
     if(changed){
         std::lock_guard lock(deviceMutex);
         if(deviceGeneration==generation)published.store(next);
     }
 }
-bool Draw(const dissolve::SceneDraw& hit,const ModelPolicy& model,float hidden,bool pixelPath,bool uvPath,const dissolve::Transition* move) {
+bool Draw(const dissolve::SceneDraw& hit,const ModelPolicy& model,float hidden,bool pixelPath,bool uvPath,const dissolve::Transition* move,DrawRoute& route) {
     auto parts=published.load();
-    if(!parts || hit.part>=parts->size() || !(hidden>0.f && hidden<1.f))return false;
-    const auto& p=(*parts)[hit.part];
-    if(p.identity!=model.observations)return false;
+    if(!parts||hit.binding.model!=model.context||hit.part!=model.part||!(hidden>0.f&&hidden<1.f))return false;
+    const auto it=parts->find(model.context);
+    if(it==parts->end()||it->second.identity!=model.observations)return false;
+    const auto& p=it->second;
     const auto phase=1.f-hidden;
     const auto style=move?move->style:dissolve::DefaultStyle;
     const auto* local=p.asset && hit.mesh<p.asset->rows.size()?&p.asset->rows[hit.mesh]:nullptr;
@@ -232,9 +246,7 @@ bool Draw(const dissolve::SceneDraw& hit,const ModelPolicy& model,float hidden,b
     const auto addr=local?p.asset->buffer->GetGPUVirtualAddress()+uint64_t(local->positionOffset)*sizeof(Position):0;
     if((local?pixelPath:uvPath) && RecordMaterial(hit,addr,{phase,local?local->low:0.f,local?local->inverseHeight:1.f,
                      .035f,style==dissolve::Style::Ink?1.f:-1.f},style)) {
-        if(hit.colors && move && model.observations[hit.mesh].silverColorTransition.exchange(move->changedAt)!=move->changedAt)
-            RuntimeLog("%s: color draw model=%s part=%u row=%u begin=%u from=%.4f to=%.4f hidden=%.4f source=%s",
-                       style==dissolve::Style::Ink?"Ink bloom":style==dissolve::Style::Amber?"Amber crystal":"Silver moon",model.path.c_str(),hit.part,hit.mesh,move->changedAt,move->from,move->to,hidden,local?"mod3":"material-uv");
+        route=local?DrawRoute::Model:DrawRoute::UV;
         return true;
     }
     if(!local || style!=dissolve::Style::Silver)return false; // Retain generic coverage when the tessellated material is unavailable.
@@ -248,9 +260,7 @@ bool Draw(const dissolve::SceneDraw& hit,const ModelPolicy& model,float hidden,b
         hit.commands->DrawIndexedInstanced(count,1,row.sortedFirst,hit.draw.BaseVertexLocation,0);
         const bool lit=RecordBands(hit,row.sortedFirst+cut(phase-.027f),row.sortedFirst+cut(phase-.010f),row.sortedFirst+count);
         hit.commands->IASetIndexBuffer(&hit.binding.indices);
-        static std::atomic_uint colorReports{},plainReports{};
-        if(hit.colors && (lit?colorReports:plainReports).fetch_add(1)<4)
-            RuntimeLog("Silver flow: spatial %s part=%u row=%u",lit?"silver band":"original material",hit.part,hit.mesh);
+        route=lit?DrawRoute::SilverBand:DrawRoute::Sorted;
     }
     return true;
 }

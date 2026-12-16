@@ -504,7 +504,7 @@ void SettingsPanel(){
  ImGui::Separator();SectionTitle("网格溶解");
  ImGui::BeginDisabled(!s.storageReady);
  if(SidebarCheckbox("启用网格溶解",&s.data.dissolveEnabled) && !SaveSettings())s.data.dissolveEnabled=!s.data.dissolveEnabled;
- Tip("在 DX12 场景中，当前角色的网格会随显示和隐藏逐步变化。");
+ Tip("DX12 下，本机猎人、匹配的队友和外观管理器接入的 NPC 会分别播放网格显隐动画。");
  ImGui::BeginDisabled(!s.data.dissolveEnabled);
  ImGui::SetNextItemWidth(std::min(S(210),ImGui::GetContentRegionAvail().x*.55f));
  if(SidebarCombo("溶解风格",dissolve::StyleNames[static_cast<int>(s.data.dissolveStyle)])){

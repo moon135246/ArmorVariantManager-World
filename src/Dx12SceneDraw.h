@@ -48,8 +48,8 @@ inline bool ReadSceneDraw(uintptr_t list, uintptr_t backend, uintptr_t worker, u
             if (!owner) return false;
         }
         const auto* p = owner ? policies.Find(owner) : nullptr;
-        if (!p || !p->local || p->preview || !p->actor || p->actor != policies.localEntity ||
-            p->part >= 5 || localModelContexts[p->part].load(std::memory_order_relaxed) != owner ||
+        if (!p || !p->CanAnimate() || p->local != (p->actor == policies.localEntity) ||
+            (p->local && !p->attached && localModelContexts[p->part].load(std::memory_order_relaxed) != owner) ||
             !p->resource || !p->meshes ||
             SceneField<uintptr_t>(owner, 0x2a0) != p->resource ||
             SceneField<uintptr_t>(p->resource, 0xc8) != p->meshes ||
@@ -69,7 +69,8 @@ inline bool ReadSceneDraw(uintptr_t list, uintptr_t backend, uintptr_t worker, u
             const auto row = p->meshes + size_t(i) * 80;
             if (range.first != SceneField<UINT>(row, 0x1c) || range.count != SceneField<UINT>(row, 0x20) ||
                 range.base != SceneField<INT>(row, 0x24)) continue;
-            if (matched != UINT_MAX || p->materials[i] != SceneField<uint16_t>(row, 6)) return false;
+            if (matched != UINT_MAX || p->materials[i] != SceneField<uint16_t>(row, 6) ||
+                (i<p->groups.size() && p->groups[i]!=SceneField<uint16_t>(row,4))) return false;
             matched = i;
         }
         if (matched == UINT_MAX) return false;

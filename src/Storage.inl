@@ -85,7 +85,10 @@ bool LoadEquipmentProfile(const std::string& scope){
  s.documentRevision++;
  if(!std::filesystem::exists(path,ec)&&!ec){EraseScope(scope);Main(scope);s.loadedScopes.insert(scope);s.blockedScopes.erase(scope);s.loadedFingerprints.erase(scope);s.profileSnapshots.erase(scope);s.profileStatus[scope]="当前装备尚无预设，可手动查找或自动查找模板";return true;}
  File file;std::string raw;
- bool readable=!ec&&ReadProfileBytes(path,raw)&&ParseProfile(raw,file,true);
+ const bool read=!ec&&ReadProfileBytes(path,raw);
+ const auto saved=s.sessionWorking.find(scope);
+ const bool resume=read&&saved!=s.sessionWorking.end()&&saved->second==Fingerprint(raw);
+ bool readable=read&&ParseProfile(raw,file,true,!resume);
  if(!readable||!MatchesEquipment(scope,file)){
   if(readable&&CompleteMapping(scope,file)&&ApplyFile(scope,file,scope+".wdp",true))return true;
   EraseScope(scope);Main(scope);s.loadedScopes.insert(scope);s.profileSnapshots.erase(scope);

@@ -1,4 +1,7 @@
+#define WORLDDIFF_EXPORT_PARTS
 #include "Multiplayer.h"
+#include "PolicyIdentity.h"
+#include "WorldDiffParts.inl"
 #include <algorithm>
 
 namespace worlddiff::app {
@@ -22,30 +25,38 @@ bool ActorHidden(const Document& d,const TransformRuntime& rt,const Model& model
 }
 using ResourceKey=std::pair<uintptr_t,std::string>;
 struct CachedModel {ActorModel value;DWORD checked=0;};
-struct CachedProfile {std::shared_ptr<const PeerProfile> value;DWORD checked=0;ProfileWatch watch;};
+struct CachedProfile {std::shared_ptr<const PeerProfile> value;DWORD checked=0;ProfileWatch watch;std::string working;};
 PlayerPolicyController controller;
 std::map<ResourceKey,CachedModel> models;
 std::map<std::string,CachedProfile> profiles;
-ActorModel RuntimeModel(uintptr_t resource,const std::string& path,DWORD now){
+uint64_t DrawSignature(const Model& model,uint64_t stamp){
+ // Match the immutable vertex/index fields used by SilverGeometry::LiveRows.
+ // Layout handles and visibility flags in a runtime row can change mid-fade.
+ for(auto& mesh:model.meshes)for(auto [at,end]:{std::pair{2,10},{14,24},{28,40}})
+  for(int i=at;i<end;++i)stamp=(stamp^mesh.raw[i])*1099511628211ull;
+ return stamp;
+}
+ActorModel RuntimeModel(uintptr_t resource,const std::string& path,DWORD now,const PartLease* lease=nullptr){
  auto& cache=models[{resource,path}];ModelTables tables;
  if(!ReadModelTables(resource,tables)){cache={};return {};}
  const auto& value=cache.value;
- if(!value.model||value.meshes!=tables.meshes||value.names!=tables.names||
+ if(!value.model||(lease&&static_cast<LONG>(lease->created-cache.checked)>0)||value.meshes!=tables.meshes||value.names!=tables.names||
     value.model->materials.size()!=tables.materials||value.model->meshes.size()!=tables.count||now-cache.checked>=1000){
   Model model;cache.checked=now;
   if(!ReadRuntimeModel(resource,path,model,&tables)){cache.value={};return {};}
   const auto stamp=StableModelStamp(model);
-  cache.value={std::make_shared<const Model>(std::move(model)),tables.meshes,tables.names,stamp};
+  const auto geometry=DrawSignature(model,stamp);
+  cache.value={std::make_shared<const Model>(std::move(model)),tables.meshes,tables.names,stamp,geometry};
  }
  return cache.value;
 }
 uint64_t Stamp(const ActorModel& m){return m.stamp?m.stamp:StableModelStamp(*m.model);}
 }
-// Keep each local row's orientation on reversal. Independently appearing and
+// Keep each instance row's orientation on reversal. Independently appearing and
 // disappearing rows can therefore share complementary native triangle ranges.
 static void UpdateDissolves(RenderPolicies& next,const RenderPolicies* previous) {
  for(auto& after:next.models) {
-  if(!after.local || after.preview)continue;
+  if(!after.CanAnimate())continue;
   const auto* before=previous?previous->Find(after.context):nullptr;
   if(!before || next.localEntity!=previous->localEntity || next.tick-previous->tick>=1500 ||
      next.worldDiffPriority!=previous->worldDiffPriority || !SameDissolveInstance(after,*before) ||
@@ -78,65 +89,97 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
  if(!result->dissolveEnabled || !document.enabled)previousDissolvePolicies.reset();
  const ActorFrame* localFrame=nullptr;for(auto& frame:frames)if(frame.instance.local&&frame.instance.outfit.entity==local.entity){localFrame=&frame;break;}
  if(!local.ready||!localFrame){actors.clear();previousDissolvePolicies.reset();return result;}
+ result->acceptParts=document.enabled&&!local.savePreview;
+ const TransformRuntime noTransform{};
  std::set<Key> alive;std::set<uintptr_t> contexts;std::map<uintptr_t,size_t> owners;
  for(auto& frame:frames)if(frame.instance.outfit.ready)for(auto ctx:frame.instance.outfit.contexts)if(ctx)owners[ctx]++;
  for(auto& frame:frames){
   auto& instance=frame.instance;auto& outfit=instance.outfit;bool isLocal=instance.local&&outfit.entity==local.entity;
-  if(!outfit.ready||(!isLocal&&(local.savePreview||instance.local||!instance.record||frame.player.entity!=outfit.entity)))continue;
-  if(!isLocal)peers++;
+  if(!outfit.ready||(!isLocal&&(local.savePreview||instance.local||outfit.entity==local.entity)))continue;
+  if(!isLocal&&!frame.npc&&(!instance.record||frame.player.entity!=outfit.entity))continue;
+  if(!isLocal&&!frame.npc)peers++;
   Key key{outfit.entity,instance.record,instance.token,instance.container};ActorRuntime* actor=nullptr;
-  if(!isLocal){
+  if(!isLocal&&!frame.npc){
    std::array<uint64_t,5> stamps{};for(size_t i=0;i<5;i++)if(frame.models[i].model)stamps[i]=Stamp(frame.models[i]);
    alive.insert(key);actor=&actors[key];if(actor->contexts!=outfit.contexts||actor->resources!=outfit.resources||actor->stamps!=stamps){*actor={};actor->contexts=outfit.contexts;actor->resources=outfit.resources;actor->stamps=stamps;}
   }
-  std::map<std::string,const Document*> documents;std::map<std::string,const TransformRuntime*> runtimes;std::set<std::string> scopes;
-  for(auto& model:frame.models)if(model.model)scopes.insert(model.model->equip);
-  for(auto& scope:scopes){
-   if(isLocal){if(allowedScopes.count(scope)){documents[scope]=&document;runtimes[scope]=&localTransform;}continue;}
-   std::string revision="local";bool shared=allowedScopes.count(scope)!=0;bool localScope=std::any_of(local.paths.begin(),local.paths.end(),[&](auto& p){return !p.empty()&&Equip(p)==scope;});
-   if(localScope){
-    for(auto& model:frame.models)if(model.model&&model.model->equip==scope){
-     auto same=std::find_if(localFrame->models.begin(),localFrame->models.end(),[&](auto& m){return m.model&&m.model->relativePath==model.model->relativePath&&(m.model==model.model||Stamp(m)==Stamp(model));});
-     if(same==localFrame->models.end())shared=false;
-    }
-    if(shared)documents[scope]=&document;
-   }else if(auto it=frame.profiles.find(scope);it!=frame.profiles.end()&&it->second&&it->second->matched){
-    documents[scope]=&it->second->document;
-    revision="peer/"+it->second->revision;
+  struct View {const Document* doc{};const TransformRuntime* runtime{};};
+  std::map<std::string,View> sources;
+  auto viewFor=[&](const ActorModel& source,bool attached)->View{
+   const auto& model=*source.model;
+   const auto& scope=model.equip;
+   // Decide by part. One unworn or incompatible piece cannot disqualify
+   // the compatible pieces from the same equipment series.
+   const bool shared=allowedScopes.contains(scope)&&((isLocal&&!attached)||
+     std::any_of(localFrame->models.begin(),localFrame->models.end(),[&](const auto& m){
+      return m.model&&m.model->relativePath==model.relativePath&&(m.model==source.model||Stamp(m)==Stamp(source));
+     })||frame.verifiedParts.contains({model.relativePath,Stamp(source)}));
+   if(isLocal&&shared)return {&document,&localTransform};
+   // NPCs follow the working preset. They never sample hunter memory,
+   // inherit a hunter's HP/action latch or acquire an editor selection.
+   if(frame.npc&&shared)return {&document,&noTransform};
+   const Document* doc=&document;std::string revision="local";
+   if(!shared){
+    const auto it=frame.profiles.find({model.relativePath,Stamp(source)});
+    if(it==frame.profiles.end()||!it->second||!it->second->matched)return {};
+    doc=&it->second->document;revision="peer/"+it->second->revision;
+    if(frame.npc||isLocal)return {doc,&noTransform};
    }
-   auto doc=documents.find(scope);
-   if(doc==documents.end()){actor->scopes.erase(scope);continue;}
-   // Borrow the immutable view for this build only. EvaluateTransforms tracks
-   // individual local rule edits and latches; no peer borrows another's runtime.
-   auto& runtime=actor->scopes[scope];
+   const auto keyName=scope+(shared?"/live":"/disk/"+revision);
+   if(auto it=sources.find(keyName);it!=sources.end())return it->second;
+   // A peer owns its transform runtime even when it shares a live document.
+   auto& runtime=actor->scopes[keyName];
    if(runtime.revision!=revision){runtime.transform={};runtime.revision=std::move(revision);}
-   EvaluateTransforms(*doc->second,runtime.transform,frame.player,&document,&scope);
-   runtimes[scope]=&runtime.transform;
-  }
-  if(actor)std::erase_if(actor->scopes,[&](auto& value){return !documents.count(value.first);});
+   EvaluateTransforms(*doc,runtime.transform,frame.player,&document,&scope);
+   return sources[keyName]={doc,&runtime.transform};
+  };
+  std::array<View,5> views{};
+  for(size_t i=0;i<5;++i)if(frame.models[i].model)views[i]=viewFor(frame.models[i],false);
   std::array<std::vector<const Group*>,5> meshGroups;
   std::set<uint64_t> motionConflicts;
   if(isLocal&&document.enabled)for(size_t part=0;part<5;part++){
    auto& model=frame.models[part].model;
    if(!model)continue;
-   auto doc=documents.find(model->equip);
-   if(doc==documents.end())continue;
-   meshGroups[part]=StockMotionGroups(*doc->second,*model);
-   const auto& runtime=*runtimes.at(model->equip);
+   const auto view=views[part];
+   if(!view.doc)continue;
+   meshGroups[part]=StockMotionGroups(*view.doc,*model);
+   const auto& runtime=*view.runtime;
    for(auto* group:meshGroups[part]){
     if(runtime.activePresets.contains(group->id)&&!runtime.previewPresets.contains(group->id)&&!motionConflicts.contains(group->id)&&
-       !StockMotionConflicts(*doc->second,*model,group->members).empty())motionConflicts.insert(group->id);
+       !StockMotionConflicts(*view.doc,*model,group->members).empty())motionConflicts.insert(group->id);
    }
   }
   bool any=false;
-  for(size_t part=0;part<5;part++){
-   auto& source=frame.models[part];if(!source.model||!outfit.contexts[part]||owners[outfit.contexts[part]]!=1||!contexts.insert(outfit.contexts[part]).second)continue;
-   auto& model=*source.model;auto scope=model.equip;auto doc=documents.find(scope);if(doc==documents.end())continue;
-   ModelPolicy policy;policy.context=outfit.contexts[part];policy.resource=outfit.resources[part];policy.actor=outfit.entity;policy.record=instance.record;policy.token=instance.token;policy.container=instance.container;policy.local=isLocal;policy.preview=outfit.savePreview;policy.meshes=source.meshes;policy.names=source.names;policy.materialCount=(uint32_t)model.materials.size();policy.part=(uint32_t)part;policy.path=model.relativePath;
-   policy.geometrySignature=model.signature;
+  auto append=[&](const ActorModel& source,size_t part,uintptr_t ctx,uintptr_t resource,View view,
+                  const SubmittedPart* extra){
+   if(!ctx||!source.model||(!view.doc&&!extra))return;
+   const auto& model=*source.model;
+   if(extra){
+    const auto& id=extra->item;
+    if(!extra->lease||!extra->lease->Current(now)||id.actor!=outfit.entity||id.context!=ctx||
+       id.resource!=resource||id.signature!=Stamp(source)||id.part!=part||id.kind!=(frame.npc?1u:isLocal?2u:3u)||
+       id.path!=model.relativePath||id.count!=model.meshes.size()||id.count!=extra->hidden.size())return;
+    // Native policies (including stock motion) always win on a duplicate.
+    if(contexts.contains(ctx)){
+     for(auto& prior:result->models)if(prior.context==ctx&&prior.actor==id.actor&&prior.part==part&&
+        prior.resource==resource&&prior.stamp==id.signature&&prior.path==model.relativePath&&
+        prior.meshes==source.meshes&&prior.names==source.names&&!prior.attached)prior.registration=extra->lease;
+     return;
+    }
+    if(owners.contains(ctx)&&(owners[ctx]!=1||outfit.contexts[part]!=ctx||outfit.resources[part]!=resource))return;
+   }else if(owners[ctx]!=1)return;
+   if(!contexts.insert(ctx).second)return;
+   ModelPolicy policy;policy.context=ctx;policy.resource=resource;policy.actor=outfit.entity;
+   policy.record=instance.record;policy.token=instance.token;policy.container=instance.container;
+   policy.local=isLocal;policy.preview=outfit.savePreview;policy.npc=frame.npc;
+   policy.meshes=source.meshes;policy.names=source.names;policy.materialCount=(uint32_t)model.materials.size();
+   policy.part=(uint32_t)part;policy.path=model.relativePath;policy.stamp=Stamp(source);
+   if(extra){policy.attached=true;policy.registration=extra->lease;}
+   policy.geometrySignature=source.geometry?source.geometry:DrawSignature(model,policy.stamp);
    policy.materials.resize(model.meshes.size(),UINT16_MAX);policy.groups.resize(model.meshes.size(),UINT16_MAX);policy.hidden.resize(model.meshes.size());
-   const auto& runtime=*runtimes.at(scope);
-   auto& groups=meshGroups[part];
+   const auto& runtime=view.runtime?*view.runtime:noTransform;
+   auto extraGroups=extra&&view.doc?StockMotionGroups(*view.doc,model):std::vector<const Group*>{};
+   auto& groups=extra?extraGroups:meshGroups[part];
    std::erase_if(groups,[&](auto* group){return motionConflicts.contains(group->id);});
    if(!groups.empty())policy.stockMotion.resize(policy.hidden.size());
    for(auto& mesh:model.meshes)if(mesh.index<policy.materials.size()&&mesh.materialId<model.materials.size()){
@@ -160,11 +203,20 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
       stockOwner=nullptr;
      }
     }
-    policy.hidden[index]=document.enabled&&(hiddenByPreset||ActorHidden(*doc->second,runtime,model,mesh,isLocal,stockOwner!=nullptr));
+    policy.hidden[index]=document.enabled&&(view.doc?
+      (hiddenByPreset||ActorHidden(*view.doc,runtime,model,mesh,isLocal,stockOwner!=nullptr)):
+      extra->hidden[index]!=0);
    }
    result->models.push_back(std::move(policy));any=true;
+  };
+  for(size_t part=0;part<5;part++)append(frame.models[part],part,outfit.contexts[part],outfit.resources[part],views[part],nullptr);
+  for(const auto& extra:frame.attachments){
+   if(!extra.input||!extra.source.model)continue;
+   const auto& item=extra.input->item;
+   append(extra.source,item.part,item.context,item.resource,viewFor(extra.source,true),extra.input.get());
   }
-  if(!isLocal&&any)matched++;
+  if(actor)std::erase_if(actor->scopes,[&](auto& value){return !sources.contains(value.first);});
+  if(!isLocal&&!frame.npc&&any)matched++;
  }
  std::erase_if(actors,[&](auto& item){return !alive.count(item.first);});
  std::sort(result->models.begin(),result->models.end(),[](auto& a,auto& b){return a.context<b.context;});
@@ -174,7 +226,103 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
  }
  return result;
 }
-void ResetPlayerPolicies(){controller={};models.clear();profiles.clear();renderPolicies.store({},std::memory_order_release);}
+namespace {
+struct Verified {std::string fingerprint;bool valid=false;};
+std::map<std::pair<std::string,uint64_t>,Verified> verified;
+void MatchPart(ActorFrame& frame,const ActorModel& source,bool attached,DWORD now,std::set<std::string>& used){
+ if(!source.model)return;
+ const auto& s=Get();
+ const auto& path=source.model->relativePath;
+ const auto& scope=source.model->equip;
+ const auto stamp=Stamp(source);
+ // The accepted profile retains validated metadata for unworn pieces.
+ // It may differ from an external replacement awaiting review on disk.
+ if(s.loadedScopes.contains(scope)){
+  if(s.blockedScopes.contains(scope))return;
+  for(auto& local:s.acceptedModels)if(local.model&&local.model->relativePath==path)return;
+  if(auto it=s.loadedFingerprints.find(scope);it!=s.loadedFingerprints.end()&&s.acceptedProfiles.contains(scope)){
+   auto& check=verified[{path,stamp}];
+   if(check.fingerprint!=it->second)check={it->second,AcceptedPeerModel(scope,*source.model)};
+   if(check.valid){frame.verifiedParts.emplace(path,stamp);return;}
+  }
+ }
+ const auto saved=s.sessionWorking.find(scope);
+ const auto working=saved==s.sessionWorking.end()?std::string{}:saved->second;
+ // WMP owns the base fallback, except when WorldDiff knows a selection
+ // was saved this session (even if that save did not alter a single byte).
+ if(attached&&working.empty())return;
+ const auto key=path+':'+std::to_string(stamp);
+ used.insert(key);auto& cache=profiles[key];
+ const bool changed=cache.working!=working;
+ if(changed||!cache.value||now-cache.checked>=1500){
+  cache.working=working;
+  cache.checked=now;
+  const auto file=s.directory/L"Presets"/PathUtf8(scope+".wdp");
+  std::error_code ec;
+  const auto modified=std::filesystem::last_write_time(file,ec);
+  const auto bytes=ec?0:std::filesystem::file_size(file,ec);
+  auto& watch=cache.watch;
+  if(changed||!cache.value||!cache.value->matched||!watch.pending.empty()||ec||modified!=watch.modified||bytes!=watch.size||now-watch.verified>=15000){
+   auto profile=std::make_shared<PeerProfile>();
+   profile->matched=ReadPeerProfile(scope,{source.model.get()},profile->document,profile->revision);
+   // A writer might be between its temp file and rename. Retry a transient
+   // failure once without flashing the original outfit.
+   if(!profile->matched&&cache.value&&cache.value->matched&&watch.pending.empty())watch.pending="retry";
+   else{cache.value=std::move(profile);watch.pending.clear();}
+   watch.modified=modified;watch.size=bytes;watch.verified=now;
+  }
+ }
+ if(!attached||cache.value->revision==working)frame.profiles[{path,stamp}]=cache.value;
+}
+void AddAttachments(std::vector<ActorFrame>& frames,DWORD now,std::set<ResourceKey>& usedModels,std::set<std::string>& usedProfiles){
+ const auto pending=parts::Snapshot(now);
+ for(const auto& [ctx,input]:pending){
+  const auto& item=input->item;
+  uintptr_t ctrl{};
+  if(!AttachmentOwner(item.kind,item.actor,ctx,item.resource,item.part,ctrl)||ctrl!=input->lease->controller)continue;
+  auto owner=std::find_if(frames.begin(),frames.end(),[&](auto& frame){return frame.instance.outfit.entity==item.actor;});
+  if(owner==frames.end()){
+   if(item.kind!=1)continue; // no synthetic hunter without a live roster identity
+   auto& npc=frames.emplace_back();npc.npc=true;
+   npc.instance.outfit.entity=item.actor;npc.instance.outfit.ready=true;
+   owner=std::prev(frames.end());
+  }
+  if((item.kind==1)!=owner->npc||(item.kind==2)!=owner->instance.local)continue;
+  usedModels.emplace(item.resource,item.path);
+  auto source=RuntimeModel(item.resource,item.path,now,input->lease.get());
+  if(!source.model||Stamp(source)!=item.signature||source.model->meshes.size()!=item.count)continue;
+  MatchPart(*owner,source,true,now,usedProfiles);
+  owner->attachments.push_back({std::move(source),input});
+ }
+}
+// The local outfit debounce is not a scene change. Retain only the last
+// verified NPC endpoints for a bounded window, never hunter state, old
+// animation phases or unverified arrivals. Heartbeats cannot extend it.
+std::shared_ptr<const RenderPolicies> HoldNpcs(const State& s,DWORD now){
+ if(!s.outfitChanging||!s.storageReady||!s.data.enabled||s.outfit.savePreview||s.pendingOutfit.savePreview)return {};
+ const auto prior=renderPolicies.load(std::memory_order_acquire);
+ if(!prior||!prior->Fresh(now)||!prior->acceptParts||!prior->enabled||!prior->localEntity||
+    prior->localEntity!=s.outfit.entity||(s.pendingOutfit.entity&&s.pendingOutfit.entity!=prior->localEntity))return {};
+ auto held=std::make_shared<RenderPolicies>();
+ held->tick=now;held->localEntity=prior->localEntity;held->worldDiffPriority=s.data.worldDiffPriority;
+ // Keep the renderer installed during this short pause. No held policy
+ // has observations or transitions, so only its static mask is used.
+ held->dissolveEnabled=s.data.dissolveEnabled;
+ held->acceptParts=true;held->holdingNpcs=true;
+ held->holdStarted=prior->holdingNpcs?prior->holdStarted:now;
+ for(const auto& p:prior->models){
+  if(!p.npc||!p.attached||p.preview||p.local||!PolicyOwnerMatches(p,prior->localEntity))continue;
+  auto& fixed=held->models.emplace_back(p);
+  fixed.transitions.clear();fixed.observations.reset();
+ }
+ if(held->models.empty())return {};
+ return held;
+}
+}
+void ResetPlayerPolicies(){
+ renderPolicies.store({},std::memory_order_release);parts::Clear();
+ controller={};models.clear();profiles.clear();verified.clear();
+}
 void UpdatePlayerPolicies(){
  auto& s=Get();if(!s.trackingPlayer)return;DWORD now=GetTickCount();std::vector<ActorFrame> frames;std::set<ResourceKey> usedModels;std::set<std::string> usedProfiles;
  auto outfit=s.outfit;if(s.outfitChanging||!s.storageReady)outfit.ready=false;
@@ -186,7 +334,6 @@ void UpdatePlayerPolicies(){
   for(auto& instance:instances){
    if(instance.local&&(instance.outfit.contexts!=outfit.contexts||instance.outfit.resources!=outfit.resources))continue;
    ActorFrame frame;frame.instance=instance;frame.player=instance.local?s.transform.player:ReadActorSnapshot(instance.outfit.entity,true);
-   std::map<std::string,std::vector<const Model*>> byScope;
    for(size_t part=0;part<5;part++)if(!instance.outfit.paths[part].empty()){
     auto resource=instance.outfit.resources[part];auto& path=instance.outfit.paths[part];
     if(instance.local){
@@ -197,37 +344,22 @@ void UpdatePlayerPolicies(){
      usedModels.insert({resource,path});
      frame.models[part]=RuntimeModel(resource,path,now);
     }
-    if(frame.models[part].model)byScope[Equip(path)].push_back(frame.models[part].model.get());
-   }
-   if(!instance.local)for(auto& [scope,worn]:byScope){
-    if(s.loadedScopes.contains(scope))continue;
-    std::string key=scope;
-    for(const auto& model:frame.models)if(model.model&&model.model->equip==scope)
-     key+='|'+model.model->relativePath+':'+std::to_string(Stamp(model));
-    usedProfiles.insert(key);auto& cache=profiles[key];
-    if(!cache.value||(DWORD)(now-cache.checked)>=1500){
-     cache.checked=now;
-     const auto path=s.directory/L"Presets"/PathUtf8(scope+".wdp");
-     std::error_code ec;
-     const auto modified=std::filesystem::last_write_time(path,ec);
-     const auto bytes=ec?0:std::filesystem::file_size(path,ec);
-     auto& watch=cache.watch;
-     if(!cache.value||!cache.value->matched||ec||modified!=watch.modified||bytes!=watch.size||now-watch.verified>=15000){
-      auto profile=std::make_shared<PeerProfile>();
-      profile->matched=ReadPeerProfile(scope,worn,profile->document,profile->revision);
-      cache.value=std::move(profile);watch.modified=modified;watch.size=bytes;watch.verified=now;
-     }
-    }
-    frame.profiles[scope]=cache.value;
+    if(!instance.local)MatchPart(frame,frame.models[part],false,now,usedProfiles);
    }
    frames.push_back(std::move(frame));
   }
  }
+ if(outfit.ready&&!outfit.savePreview&&s.data.enabled)AddAttachments(frames,now,usedModels,usedProfiles);
  std::set<std::string> allowed;for(auto& scope:s.loadedScopes)if(!s.blockedScopes.count(scope))allowed.insert(scope);
  const bool trackDissolve=s.data.dissolveEnabled;
  auto snapshot=controller.Build(frames,outfit,s.data,s.transform,allowed,s.transformEpoch,now,trackDissolve);
+ if(!snapshot->acceptParts){
+  if(auto held=HoldNpcs(s,now))snapshot=std::move(held);
+  else parts::Clear();
+ }
  s.peerCount=controller.peers;s.matchedPeers=controller.matched;
  renderPolicies.store(std::move(snapshot),std::memory_order_release);
+ std::erase_if(verified,[&](const auto& entry){return !s.loadedScopes.contains(Equip(entry.first.first));});
  std::erase_if(models,[&](auto& value){return !usedModels.count(value.first);});std::erase_if(profiles,[&](auto& value){return !usedProfiles.count(value.first);});
 }
 }

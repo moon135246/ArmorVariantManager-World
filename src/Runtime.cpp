@@ -7,7 +7,7 @@
 #include <string>
 #include <cstdarg>
 #include "Protocol.h"
-#include "RenderPolicy.h"
+#include "PolicyIdentity.h"
 #include "State.h"
 #include "Overlay.h"
 #include "WorldHub.h"
@@ -67,16 +67,6 @@ bool ReadIdentity(uintptr_t ctx,uintptr_t query,Identity* out,bool withPath){
   return true;
  }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
-bool PathMatches(uintptr_t resource,const char* path){
- __try{
-  for(unsigned i=0;i<255;i++){
-   char c=*((char*)resource+0x0C+i);c=c=='/'?'\\':(c>='A'&&c<='Z'?c+32:c);
-   if(!path[i])return !c||(c=='.'&&!strcmp((char*)resource+0x0C+i,".mod3"));
-   if(c!=path[i])return false;
-  }
-  return false;
- }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
-}
 bool NameMatches(uintptr_t resource,uint32_t material,const char* name){
  __try{
   if(material>=*(uint32_t*)(resource+0xE4))return false;
@@ -114,34 +104,18 @@ LiveRow* FindRow(uintptr_t ctx,uintptr_t q){
  }
  return nullptr;
 }
-bool PolicyOwnerMatches(const ModelPolicy& p,uintptr_t localEntity){
- __try{
-  const auto base=(uintptr_t)GetModuleHandleW(nullptr);auto manager=*(uintptr_t*)(base+0x50139A0);auto local=manager?*(uintptr_t*)(manager+0x50):0;
-  if(p.preview){
-   if(local)return false;
-   const auto previews=*(uintptr_t*)(base+0x500ECA0);
-   if(!previews||*(uintptr_t*)previews!=base+0x33FE5B0||*(uintptr_t*)(previews+0x58)!=p.actor)return false;
-  }else if(local!=localEntity||!local)return false;
-  if(p.record){
-   if(*(uintptr_t*)(base+0x500ECA0)!=p.container||*(uintptr_t*)p.container!=base+0x33FE5B0||*(uintptr_t*)p.record!=base+0x33FE588||*(uintptr_t*)(p.record+0x18)!=p.actor||*(uintptr_t*)(p.record+8)!=p.token||*(uintptr_t*)p.actor!=base+0x34A6D18)return false;
-  }else if(!p.local)return false;
-  constexpr uintptr_t offsets[]={0x300,0,0x80,0x100,0x180};if(p.part>=5)return false;
-  auto armor=*(uintptr_t*)(p.actor+0xC928);
-  return armor&&*(uintptr_t*)armor==p.actor&&*(uintptr_t*)(armor+offsets[p.part])==p.context&&*(uintptr_t*)(p.context+0x2A0)==p.resource&&*(uintptr_t*)(p.resource+0xC8)==p.meshes&&*(uintptr_t*)(p.resource+0x400)==p.names&&*(uint32_t*)(p.resource+0xE4)==p.materialCount;
- }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
-}
 bool FilterVisibility(uintptr_t ctx,uintptr_t q,[[maybe_unused]] uintptr_t drawContext,bool visible,bool controllerHandled){
  if(!shared||shared->ready!=1)return visible;
  auto policies=renderPolicies.load(std::memory_order_acquire);auto* policy=policies?policies->Find(ctx):nullptr;auto now=GetTickCount();
- if(!policy||(DWORD)(now-policies->tick)>=1500||!PolicyOwnerMatches(*policy,policies->localEntity))return visible;
+ if(!policy||!policies->Fresh(now)||!PolicyOwnerMatches(*policy,policies->localEntity))return visible;
  Identity id{};if(!ReadIdentity(ctx,q,&id,false))return visible;
- const bool active=policies->enabled&&shared->enabled&&(DWORD)(now-(DWORD)shared->heartbeat)<5000&&PolicyMatches(*policy,id.resource,id.index,id.material,id.count)&&id.index<policy->groups.size()&&policy->groups[id.index]==id.group&&PathMatches(id.resource,policy->path.c_str());
+ const bool active=policies->enabled&&shared->enabled&&(DWORD)(now-(DWORD)shared->heartbeat)<5000&&PolicyMatches(*policy,id.resource,id.index,id.material,id.count)&&id.index<policy->groups.size()&&policy->groups[id.index]==id.group;
  const bool hidden=active&&policy->hidden[id.index]!=0;
  const bool handled=controllerHandled&&visualControllerLoaded.load(std::memory_order_relaxed);
  const bool stockMotion=active&&policy->HasStockMotion(id.index);
  const bool passThrough=active&&policy->PassesThrough(id.index);
  bool resolved=active?ResolveVisibility(visible,hidden,handled,policies->worldDiffPriority,stockMotion,passThrough):visible;
- if(active && !stockMotion && !passThrough && policy->local && !policy->preview) {
+ if(active && !stockMotion && !passThrough && policy->CanAnimate()) {
   const bool shown=ResolveVisibility(visible,false,handled,policies->worldDiffPriority);
 #ifdef WORLDDIFF_HANDOFF_TRIAL
   if(scene_handoff::Requested()) {
@@ -151,7 +125,7 @@ bool FilterVisibility(uintptr_t ctx,uintptr_t q,[[maybe_unused]] uintptr_t drawC
   if(policies->dissolveEnabled)resolved=scene_renderer::Admit(*policy,id.index,shown,resolved,handled&&!policies->worldDiffPriority);
  }
 #ifdef WORLDDIFF_DISSOLVE_PROBE
- if(policy->local&&!policy->preview)
+ if(policy->CanAnimate())
   dissolve_probe::Observe(ctx,q,drawContext,policy->part,id.index,id.material,visible,resolved,active?policy:nullptr);
 #endif
  // Telemetry exhaustion must never disable visibility control.
@@ -206,7 +180,7 @@ DWORD WINAPI Start(void* arg)try{
  RuntimeLog("Visibility arbitration installed: direct caller plus %zu virtual dispatch references; original vtable identities preserved.",dispatchSlots.size());
  wchar_t gameExe[32768];GetModuleFileNameW(nullptr,gameExe,32768);
  app::Initialize(shared,pluginDirectory,std::filesystem::path(gameExe).parent_path());
- SetMessage("WorldDiff " WORLDDIFF_VERSION_TEXT " internal ready.");InterlockedExchange(&shared->ready,1);
+ SetMessage("WorldDiff " WORLDDIFF_VERSION_TEXT " internal ready. PartsV1 local integration build.");InterlockedExchange(&shared->ready,1);
  if(!overlay::Install())RuntimeLog("Overlay initialization failed; visibility controls remain available to diagnostics.");
 #ifdef WORLDDIFF_HEIGHT_TRIAL
  height_trial::Install();
