@@ -9,6 +9,7 @@
 #include "Protocol.h"
 #include "PolicyIdentity.h"
 #include "State.h"
+#include "ShapePlan.h"
 #include "Overlay.h"
 #include "WorldHub.h"
 #include "SceneRenderer.h"
@@ -188,7 +189,7 @@ DWORD WINAPI Start(void* arg)try{
  ULONGLONG lastFailure=0;
  for(;;){
   try{
-   visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();hub::WorkerTick();overlay::WorkerTick();
+   visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();app::shape::Poll();hub::WorkerTick();overlay::WorkerTick();
 #ifdef WORLDDIFF_DISSOLVE_PROBE
   dissolve_probe::Tick(pluginDirectory / L"WorldDiff");
 #endif
@@ -200,6 +201,7 @@ DWORD WINAPI Start(void* arg)try{
   height_trial::Tick();
 #endif
   }catch(...){
+   app::shape::Suspend();
    // A failed update cannot leave a stale actor policy driving the render hook.
    renderPolicies.store({},std::memory_order_release);
    const auto now=GetTickCount64();

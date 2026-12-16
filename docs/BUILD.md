@@ -48,6 +48,10 @@ DX12 代理对象兼容性可运行 `tools\test-render-compat.cmd`，脚本编�
 
 变身插件优先级可运行 `tools\test-visibility-compat.cmd`，脚本编译后自动执行三种加载顺序。测试使用自行构造的可执行函数和真实 SafetyHook，覆盖直接／虚函数两条路径、只读表页保护恢复、自定义 ID、显隐双向覆盖、未命中与暂停透传、调用者淡出、嵌套查询和并发；不读取游戏或第三方 DLL。设置迁移、实际勾选框和策略发布分别由 `test-storage`、`test-updates`、`test-multiplayer` 覆盖。
 
+## 形态键联动
+
+`tools/test-offline.ps1` 包含 `shapes` 套件，使用合成角色和 ABI 测试实现，覆盖 WDP、组合、单键、归还、换装重扫及分人规则。形态键页面的主题与操作见 `hotkey-ui` 和 `hub`。源码包含 ABI 1 声明，构建不需要安装 World ShapeKeySystem。打包时不包含其 DLL。
+
 ## 需要自备夹具的检查
 
 - `test_profiles.exe <isolated-root>`：历史跨装备测试，需要符合其模型／材质约束的隔离夹具；省略参数时旧测试会使用开发期默认游戏路径，不建议这样运行。

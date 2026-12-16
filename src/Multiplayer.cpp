@@ -82,7 +82,8 @@ static void UpdateDissolves(RenderPolicies& next,const RenderPolicies* previous)
   }
  }
 }
-std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::vector<ActorFrame>& frames,const OutfitSnapshot& local,const Document& document,const TransformRuntime& localTransform,const std::set<std::string>& allowedScopes,uint64_t generation,DWORD now,bool trackDissolve){
+std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::vector<ActorFrame>& frames,const OutfitSnapshot& local,const Document& document,const TransformRuntime& localTransform,const std::set<std::string>& allowedScopes,uint64_t generation,DWORD now,bool trackDissolve,shape::Scene* shapes){
+ if(shapes)shapes->clear();
  auto result=std::make_shared<RenderPolicies>();result->tick=now;result->dissolveEnabled=trackDissolve&&document.dissolveEnabled;result->dissolveMs=static_cast<unsigned>(std::clamp(document.dissolveMs,50,10000));result->localEntity=local.entity;result->enabled=document.enabled;result->worldDiffPriority=document.worldDiffPriority;peers=matched=0;
  result->dissolveStyle=document.dissolveStyle;
  if(epoch!=generation){actors.clear();previousDissolvePolicies.reset();epoch=generation;}
@@ -149,6 +150,11 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
        !StockMotionConflicts(*view.doc,*model,group->members).empty())motionConflicts.insert(group->id);
    }
   }
+  shape::Plan shapePlan;
+  if(shapes){
+   shapePlan.actor=outfit.entity;shapePlan.record=instance.record;shapePlan.token=instance.token;
+   shapePlan.container=instance.container;shapePlan.local=isLocal;shapePlan.preview=outfit.savePreview;shapePlan.npc=frame.npc;
+  }
   bool any=false;
   auto append=[&](const ActorModel& source,size_t part,uintptr_t ctx,uintptr_t resource,View view,
                   const SubmittedPart* extra){
@@ -207,6 +213,18 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
       (hiddenByPreset||ActorHidden(*view.doc,runtime,model,mesh,isLocal,stockOwner!=nullptr)):
       extra->hidden[index]!=0);
    }
+   if(shapes){
+    auto doc=view.doc;
+    // A WMP mask has priority over disk visibility, but has no shape channel.
+    if(!doc&&extra){
+     auto it=frame.shapeProfiles.find({model.relativePath,policy.stamp});
+     if(it!=frame.shapeProfiles.end()&&it->second->matched)doc=&it->second->document;
+    }
+    if(doc){
+     auto& piece=shapePlan.parts.emplace_back(shape::Piece{policy.part,ctx,resource,policy.path});
+     if(document.enabled)shapePlan.intent.Add(piece,*doc,runtime,document);
+    }
+   }
    result->models.push_back(std::move(policy));any=true;
   };
   for(size_t part=0;part<5;part++)append(frame.models[part],part,outfit.contexts[part],outfit.resources[part],views[part],nullptr);
@@ -215,6 +233,7 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
    const auto& item=extra.input->item;
    append(extra.source,item.part,item.context,item.resource,viewFor(extra.source,true),extra.input.get());
   }
+  if(shapes&&!shapePlan.parts.empty())shapes->push_back(std::move(shapePlan));
   if(actor)std::erase_if(actor->scopes,[&](auto& value){return !sources.contains(value.first);});
   if(!isLocal&&!frame.npc&&any)matched++;
  }
@@ -250,7 +269,7 @@ void MatchPart(ActorFrame& frame,const ActorModel& source,bool attached,DWORD no
  const auto working=saved==s.sessionWorking.end()?std::string{}:saved->second;
  // WMP owns the base fallback, except when WorldDiff knows a selection
  // was saved this session (even if that save did not alter a single byte).
- if(attached&&working.empty())return;
+ if(attached&&working.empty()&&!shape::requested)return;
  const auto key=path+':'+std::to_string(stamp);
  used.insert(key);auto& cache=profiles[key];
  const bool changed=cache.working!=working;
@@ -272,7 +291,8 @@ void MatchPart(ActorFrame& frame,const ActorModel& source,bool attached,DWORD no
    watch.modified=modified;watch.size=bytes;watch.verified=now;
   }
  }
- if(!attached||cache.value->revision==working)frame.profiles[{path,stamp}]=cache.value;
+ if(!attached||(!working.empty()&&cache.value->revision==working))frame.profiles[{path,stamp}]=cache.value;
+ else if(shape::requested)frame.shapeProfiles[{path,stamp}]=cache.value;
 }
 void AddAttachments(std::vector<ActorFrame>& frames,DWORD now,std::set<ResourceKey>& usedModels,std::set<std::string>& usedProfiles){
  const auto pending=parts::Snapshot(now);
@@ -320,10 +340,12 @@ std::shared_ptr<const RenderPolicies> HoldNpcs(const State& s,DWORD now){
 }
 }
 void ResetPlayerPolicies(){
+ shape::scene.clear();
  renderPolicies.store({},std::memory_order_release);parts::Clear();
  controller={};models.clear();profiles.clear();verified.clear();
 }
 void UpdatePlayerPolicies(){
+ shape::scene.clear();
  auto& s=Get();if(!s.trackingPlayer)return;DWORD now=GetTickCount();std::vector<ActorFrame> frames;std::set<ResourceKey> usedModels;std::set<std::string> usedProfiles;
  auto outfit=s.outfit;if(s.outfitChanging||!s.storageReady)outfit.ready=false;
  if(outfit.ready){
@@ -352,7 +374,7 @@ void UpdatePlayerPolicies(){
  if(outfit.ready&&!outfit.savePreview&&s.data.enabled)AddAttachments(frames,now,usedModels,usedProfiles);
  std::set<std::string> allowed;for(auto& scope:s.loadedScopes)if(!s.blockedScopes.count(scope))allowed.insert(scope);
  const bool trackDissolve=s.data.dissolveEnabled;
- auto snapshot=controller.Build(frames,outfit,s.data,s.transform,allowed,s.transformEpoch,now,trackDissolve);
+ auto snapshot=controller.Build(frames,outfit,s.data,s.transform,allowed,s.transformEpoch,now,trackDissolve,shape::requested?&shape::scene:nullptr);
  if(!snapshot->acceptParts){
   if(auto held=HoldNpcs(s,now))snapshot=std::move(held);
   else parts::Clear();

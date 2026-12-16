@@ -4,6 +4,8 @@
 #include "Multiplayer.h"
 #include <algorithm>
 #include <climits>
+#include <cmath>
+#include <limits>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -119,9 +121,9 @@ void ResetMeshOrder(const Model& model){
  if(!CanEditScope(model.equip))return;
  auto path=Normalize(model.relativePath);for(auto it=Get().data.meshDisplay.begin();it!=Get().data.meshDisplay.end();){if(it->first.model==path){it->second.order=-1;if(it->second.note.empty()){it=Get().data.meshDisplay.erase(it);continue;}}++it;}Changed("已恢复材质顺序，网格备注保留");
 }
-bool CreateGroup(const std::string& name,const std::string& scope,bool global,const std::set<Target>& members,uint64_t& id){
+bool CreateGroup(const std::string& name,const std::string& scope,bool global,const std::set<Target>& members,uint64_t& id,bool allowShapeOnly){
  if(!CanEditScope(scope))return false;
- auto& s=Get();if(s.data.groups.size()>=2048||!GoodName(name)||scope.empty()||members.empty())return false;
+ auto& s=Get();if(s.data.groups.size()>=2048||!GoodName(name)||scope.empty()||(members.empty()&&!allowShapeOnly))return false;
  for(auto& g:s.data.groups)if(g.scope==scope&&g.name==name)return false;
  for(auto& t:members){if(t.mesh||Equip(t.model)!=scope)return false;if(!global&&Owner(t.model,t.value))return false;}
  Group g;g.id=s.data.nextId++;g.name=name;g.scope=scope;g.global=global;g.members=members;id=g.id;
@@ -159,9 +161,12 @@ bool DeletePreset(Group& g,uint64_t id){if(!CanEditScope(g.scope))return false;a
 bool SetDefault(Group& g,uint64_t id){if(!CanEditScope(g.scope))return false;if(id)for(auto& p:g.presets)if(p.id==id){g.defaultPreset=id;Changed("启动默认预设已保存");return true;}if(!id){g.defaultPreset=0;Changed();return true;}return false;}
 void Restore(Group& g){if(!CanEditScope(g.scope))return;EndPresetPreview(g);g.working={};g.selected=0;Changed("当前分组已恢复游戏显隐");}
 void RestoreAll(){auto& s=Get();for(auto& g:s.data.groups){g.working={};g.selected=0;}s.data.enabled=false;ResetTransforms();Changed("已暂停全部控制，游戏显隐已恢复；预设仍然保留");}
-static void WriteRules(std::ostream& f,const Rules& r,uint64_t gid,uint64_t pid){for(auto& t:r.hidden)f<<"RULE "<<gid<<' '<<pid<<" 0 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';for(auto& t:r.shown)f<<"RULE "<<gid<<' '<<pid<<" 1 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';}
+#include "ShapeStorage.inl"
+static void WriteRules(std::ostream& f,const Rules& r,uint64_t gid,uint64_t pid){WriteShapes(f,r.shapes,gid,pid);for(auto& t:r.hidden)f<<"RULE "<<gid<<' '<<pid<<" 0 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';for(auto& t:r.shown)f<<"RULE "<<gid<<' '<<pid<<" 1 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';}
 #include "Hotkeys.inl"
 unsigned MotionProfileVersion(const Document& d){
+ for(const auto& g:d.groups)if(!g.working.shapes.Empty()||std::any_of(g.presets.begin(),g.presets.end(),
+    [](const auto& p){return !p.rules.shapes.Empty();}))return 149;
  // Keep the previous nine-category layout until a profile actually uses 1.4.9.
  for(auto& [scope,m]:d.transformModes)
   if(m.selected==kCustomCategory||m.categories[kCustomCategory]||m.priorities[kCustomCategory]!=10)return 149;
@@ -218,6 +223,7 @@ bool ReadDocument(std::istream& f,Document& result,bool startupDefaults){
  if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128&&version!=142&&version!=143&&version!=144&&version!=149)||(equipment&&version!=117&&version!=122&&version!=142&&version!=143&&version!=144&&version!=149))return false;
  Document d;std::string line;std::getline(f,line);bool valid=true;size_t records=0;
  size_t expected=0,entries=0;
+ std::set<std::pair<uint64_t,uint64_t>> shapeHeaders;
  if(equipment){
   std::istringstream header(line);std::string marker,extra;
   if(header>>marker){
@@ -276,6 +282,11 @@ bool ReadDocument(std::istream& f,Document& result,bool startupDefaults){
    for(auto& x:d.groups)if(x.id==g.id||(x.main&&g.main&&x.scope==g.scope)||
        (g.MeshScoped()&&x.motionKind==g.motionKind&&x.motionId==g.motionId&&x.scope==g.scope))valid=false;
    d.groups.push_back(std::move(g));
+  }
+  else if(version>=149&&(tag=="SHAPES"||tag=="SHGROUP"||tag=="SHKEY")){
+   uint64_t gid=0;if(!(in>>gid))return false;
+   auto g=std::find_if(d.groups.begin(),d.groups.end(),[&](const auto& x){return x.id==gid;});
+   if(g==d.groups.end()||!ReadShapeRecord(in,tag,*g,shapeHeaders))return false;
   }
   else if(tag=="MEMBER"||tag=="PRESET"||tag=="RULE"||(tag=="MESHSTAMP"&&version>=142)||(tag=="BASEPRESET"&&version>=143)){
    uint64_t gid=0;in>>gid;Group* g=nullptr;for(auto& x:d.groups)if(x.id==gid)g=&x;if(!g){valid=false;break;}

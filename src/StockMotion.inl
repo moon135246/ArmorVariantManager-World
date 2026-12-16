@@ -135,7 +135,7 @@ bool BuildStockMotionGroup(Document& document,const std::string& scope,MotionGro
    }
   }
   if(k==0&&initializeDefault&&!group.defaultPreset&&!group.selected&&
-     group.working.hidden.empty()&&group.working.shown.empty()){
+     group.working.hidden.empty()&&group.working.shown.empty()&&group.working.shapes.Empty()){
    group.defaultPreset=group.selected=preset->id;
    group.working=preset->rules;
   }
@@ -194,6 +194,7 @@ bool BuildStockMotionBase(const StockMotionPlan& plan,Group& main,bool& added){
   added=true;
  }
  if(setDefault){
+  base->rules.shapes=main.working.shapes;
   for(auto& target:main.working.hidden){
    base->rules.hidden.insert(target);
    if(!main.working.shown.contains(target))base->rules.shown.erase(target);

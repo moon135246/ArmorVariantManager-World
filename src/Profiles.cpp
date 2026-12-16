@@ -15,7 +15,7 @@ std::string ProfilePart(const std::string& p){auto start=p.find("_equip\\");if(s
 namespace {
 struct File {std::map<uint32_t,std::string> materialNames;std::string source;Document document;std::set<uint32_t> materials;std::vector<MeshBinding> meshes;std::map<std::string,uint64_t> stamps;std::string fingerprint;bool catalogFallback=false;};
 bool InactiveModel(const std::string& path){return path.starts_with("?variant/")||path.starts_with("?variant\\");}
-bool HasConfiguration(const std::string& scope){if(Get().data.equipmentHeights.contains(scope))return true;for(auto& [t,v]:Get().data.meshDisplay)if(Equip(t.model)==scope)return true;for(auto& r:Get().data.transforms)if(r.scope==scope)return true;for(auto& h:Get().data.hotkeys)if(h.scope==scope)return true;if(auto it=Get().data.transformModes.find(scope);it!=Get().data.transformModes.end()&&it->second.enabled)return true;for(auto& g:Get().data.groups)if(g.scope==scope&&(!g.main||!g.presets.empty()||!g.working.hidden.empty()||!g.working.shown.empty()))return true;return false;}
+bool HasConfiguration(const std::string& scope){if(Get().data.equipmentHeights.contains(scope))return true;for(auto& [t,v]:Get().data.meshDisplay)if(Equip(t.model)==scope)return true;for(auto& r:Get().data.transforms)if(r.scope==scope)return true;for(auto& h:Get().data.hotkeys)if(h.scope==scope)return true;if(auto it=Get().data.transformModes.find(scope);it!=Get().data.transformModes.end()&&it->second.enabled)return true;for(auto& g:Get().data.groups)if(g.scope==scope&&(!g.main||!g.presets.empty()||!g.working.shapes.Empty()||!g.working.hidden.empty()||!g.working.shown.empty()))return true;return false;}
 std::string Lower(std::string x){for(auto& c:x)if(c>='A'&&c<='Z')c+=32;return x;}
 std::string Fingerprint(const std::string& x){uint64_t h=1469598103934665603ull;for(unsigned char c:x)h=(h^c)*1099511628211ull;return std::to_string(h);}
 bool SafeFile(const std::string& file){if(file.empty()||file.size()>220||file.find_first_of("<>:\"/\\|?*\r\n")!=std::string::npos||file.back()=='.'||file.back()==' ')return false;auto p=PathUtf8(file);auto stem=Lower(Utf8(p.stem().wstring()));if(stem=="con"||stem=="prn"||stem=="aux"||stem=="nul"||(stem.size()==4&&(stem.substr(0,3)=="com"||stem.substr(0,3)=="lpt")&&stem[3]>='1'&&stem[3]<='9'))return false;return !p.empty()&&Lower(Utf8(p.extension().wstring()))==".wdp";}
@@ -375,6 +375,7 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  VariantMapping plan(file,CurrentModels(scope,true));
  PendingTargets pending(file,scope);
  const auto worn=CurrentModels(scope,true);
+ bool shapeCollision=false;
  size_t skipped=0,mapped=0;std::vector<Group> groups;uint64_t next=s.data.nextId;std::map<uint64_t,uint64_t> groupIds;std::map<std::pair<uint64_t,uint64_t>,uint64_t> allPresets;
  for(const auto& original:file.document.groups){Group g=original;g.id=next++;g.scope=scope;g.members.clear();g.presets.clear();std::map<uint64_t,uint64_t> presetIds;
   if(g.MeshScoped()){
@@ -399,9 +400,28 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
    }
    return to;
   };
-  auto mapRules=[&](const Rules& from){Rules to;to.hidden=mapSet(from.hidden);to.shown=mapSet(from.shown);return to;};
+  auto mapRules=[&](const Rules& from){
+   Rules to;to.hidden=mapSet(from.hidden);to.shown=mapSet(from.shown);
+   to.shapes=from.shapes;
+   if(file.source!=scope){
+    // Runtime still requires the exact mesh signature and original key.
+    to.shapes.values.clear();
+    for(auto& [id,value]:from.shapes.values){
+     auto key=id;
+     // A template can be moved from e.g. pl105 to pl106. Both the folder
+     // and the basename can change. Require a unique destination part.
+     auto samePart=[&](auto model){return model->part==ProfilePart(id.path);};
+     if(std::count_if(worn.begin(),worn.end(),samePart)==1)
+      key.path=Normalize((*std::find_if(worn.begin(),worn.end(),samePart))->relativePath);
+     else key.path.replace(key.path.find("_equip\\")+7,file.source.size(),scope);
+     if(!to.shapes.values.emplace(std::move(key),value).second)shapeCollision=true;
+    }
+   }
+   return to;
+  };
   g.members=mapSet(original.members);g.working=mapRules(original.working);for(const auto& old:original.presets){Preset p=old;p.id=next++;p.rules=mapRules(old.rules);presetIds[old.id]=p.id;allPresets[{original.id,old.id}]=p.id;g.presets.push_back(std::move(p));}g.selected=presetIds.count(original.selected)?presetIds[original.selected]:0;g.defaultPreset=presetIds.count(original.defaultPreset)?presetIds[original.defaultPreset]:0;
-  if(g.main||!g.members.empty()){groupIds[original.id]=g.id;groups.push_back(std::move(g));}
+  if(shapeCollision){s.notice="同一部位存在重复形态键绑定，已取消导入";return false;}
+  if(g.main||!g.members.empty()||(!g.MeshScoped()&&original.members.empty())){groupIds[original.id]=g.id;groups.push_back(std::move(g));}
  }
  std::map<Target,MeshDisplay> meshDisplay;
  for(auto& [old,view]:file.document.meshDisplay){

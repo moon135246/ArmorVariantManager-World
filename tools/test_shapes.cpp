@@ -1,0 +1,226 @@
+#include "../src/Multiplayer.h"
+#include "../src/ShapeLink.h"
+#include <algorithm>
+#include <sstream>
+#include <iostream>
+#include <stdexcept>
+#include <cmath>
+using namespace worlddiff;
+using namespace worlddiff::app;
+namespace {
+unsigned count=0;
+void check(bool v,const char* name){if(!v)throw std::runtime_error(name);++count;}
+const std::string scope="pl105_0000",file=R"(pl\f_equip\pl105_0000\body\mod\f_body105_0000)";
+const ShapeId key{1,file,"stable","Size",false};
+Model Body(){
+ Model m;m.equip=scope;m.part="body";m.relativePath=file;m.materials={{"cloth",MaterialNameHash("cloth")}};
+ Mesh mesh;mesh.index=0;mesh.materialId=0;mesh.vertexCount=12;mesh.indexCount=18;
+ m.meshes.push_back(mesh);m.signature=MeshOrderSignature(m);return m;
+}
+void Profiles(){
+ auto& s=Get();
+ s.directory=std::filesystem::temp_directory_path()/("WorldDiffShapes_"+std::to_string(GetTickCount64()));
+ s.configPath=s.directory/L"Settings.cfg";InitializeProfiles();
+ s.models={Body()};Main(scope);
+ uint64_t plain{},mixed{};
+ Target material{file,MaterialNameHash("cloth"),false};
+ check(CreateGroup("形态",scope,false,{},plain,true),"shape-only group");
+ check(CreateGroup("混合",scope,false,{material},mixed),"mixed group");
+ auto& group=*Find(plain);auto& both=*Find(mixed);
+ auto& base=group.working.shapes;
+ base.preset="造型";base.groups["衣领"]={"造型","",1};
+ base.values[key]=0;base.values[{1,file,"clip","@time",true}]=12.375f;
+ base.transition={2,410,680,3};
+ check(SavePreset(group,"A"),"save A");
+ const auto a=group.selected;
+ auto first=base;
+ base.groups["衣领"].option="展开";base.groups["衣领"].strength=.65f;
+ base.values[key]=.7891234f;
+ check(SavePreset(group,"B"),"save B");
+ const auto b=group.selected;
+ base.values[key]=-.1234567f;
+ check(SavePreset(group,"B",true),"overwrite");
+ auto second=base;
+ check(SetDefault(group,a),"default");
+ SetVisible(both,material,false);both.working.shapes.values[key]=1.5f;
+ check(SavePreset(both,"C"),"save mixed");
+ auto shortcut=CreateHotkey(scope,"整套");
+ check(SetHotkeyTarget(shortcut,0,{plain,b})&&SetHotkeyTarget(shortcut,1,{mixed,both.selected}),"hotkey targets");
+ check(SetHotkeyBinding(shortcut,VK_F6,0),"hotkey");
+ std::ostringstream os;WriteDocument(os,s.data,true);
+ Document read;std::istringstream input(os.str());
+ check(ReadDocument(input,read)&&read.groups[1].working.shapes==first,"startup shapes with explicit zero and closed group");
+ std::istringstream raw(os.str());
+ check(ReadDocument(raw,read,false)&&read.groups[1].working.shapes==second,"working preset retains exact floats");
+ auto bad=os.str();auto pos=bad.find("SHKEY ");check(pos!=std::string::npos,"contains SHKEY");
+ bad.insert(pos,bad.substr(pos,bad.find('\n',pos)-pos+1));
+ std::istringstream duplicate(bad);check(!ReadDocument(duplicate,read),"reject duplicate key");
+ check(Save()&&ExportProfile(scope,"both"),"save and export");
+ s.data.hotkeysEnabled=true;s.data.transformsEnabled=false;
+ group.working.shapes={};s.dirty=false;
+ check(ApplyHotkey(shortcut)&&group.working.shapes==second&&s.dirty,"hotkey restores shapes without visibility change");
+ check(ApplyProfile(scope,"both.wdp"),"import profile");
+ auto& d=s.data;
+ auto pure=std::find_if(d.groups.begin(),d.groups.end(),[](auto& g){return g.name=="形态";});
+ auto mix=std::find_if(d.groups.begin(),d.groups.end(),[](auto& g){return g.name=="混合";});
+ check(pure!=d.groups.end()&&pure->members.empty()&&pure->presets.size()==2&&pure->presets.back().rules.shapes==second,"portable empty mesh group");
+ check(mix!=d.groups.end()&&mix->working.hidden.contains(material)&&mix->working.shapes.values.at(key)==1.5f,"mixed import");
+ check(!d.hotkeys.empty()&&d.hotkeys[0].targets.front().group==pure->id,"remapped shortcut");
+ check(Save()&&Load(),"on-disk reload");
+ check(std::any_of(d.groups.begin(),d.groups.end(),[&](auto& g){return g.name=="形态"&&g.working.shapes==first;}),"startup default restored offline");
+ auto other=Body();other.equip="pl106_0000";other.relativePath=R"(pl\f_equip\pl106_0000\body\mod\f_body106_0000)";
+ s.models.push_back(other);
+ check(ApplyProfile(other.equip,"both.wdp"),"template to another equipment");
+ ShapeId remapped=key;remapped.path=other.relativePath;
+ check(std::any_of(d.groups.begin(),d.groups.end(),[&](auto& g){
+  return g.name=="形态"&&g.scope==other.equip&&g.presets.back().rules.shapes.values.contains(remapped);
+ }),"unique part rebind keeps signature and raw name");
+ auto pureModel=Body();pureModel.equip="pl107_0000";pureModel.relativePath=R"(pl\f_equip\pl107_0000\body\mod\f_body107_0000)";
+ s.models.push_back(pureModel);Main(pureModel.equip);
+ uint64_t only{};
+ check(CreateGroup("仅形态",pureModel.equip,true,{},only,true),"shape-only global");
+ auto& g=*Find(only);g.working.shapes.groups["作者"]={"A","微笑",1};
+ check(SavePreset(g,"微笑")&&ExportProfile(pureModel.equip,"shapes-only")&&
+       ApplyProfile(pureModel.equip,"shapes-only.wdp"),"shape-only WDP without any mesh rules");
+}
+ActorFrame Frame(std::shared_ptr<Model> model,unsigned actor,bool local){
+ ActorFrame f;f.instance.local=local;auto& o=f.instance.outfit;o.ready=true;o.entity=actor;
+ o.paths[1]=file;o.contexts[1]=actor+300;o.resources[1]=600;f.models[1]={model,30000,40000};
+ f.player.entity=actor;f.player.healthPercent=90;f.player.health=90;f.player.maxHealth=100;f.player.map=101;f.player.weapon=11;
+ f.instance.container=9000;f.instance.record=9000+0x40+0x740;f.instance.token=900;
+ return f;
+}
+void Policies(){
+ Document d;Group g;g.id=1;g.main=true;g.scope=scope;g.name="main";
+ g.working.shapes.values[key]=.25f;Preset p;p.id=2;p.name="hurt";p.rules.shapes.values[key]=1;
+ g.presets.push_back(p);d.groups.push_back(g);
+ TransformRule r;r.id=3;r.name="hp";r.scope=scope;r.condition.kind=ConditionKind::Health;r.condition.healthMax=50;r.targets.push_back({1,2});
+ d.transforms.push_back(r);
+ auto model=std::make_shared<Model>(Body());auto local=Frame(model,1,true),peer=Frame(model,2,false),npc=Frame(model,3,false);
+ npc.npc=true;peer.player.health=peer.player.healthPercent=20;
+ TransformRuntime rt;PlayerPolicyController controller;shape::Scene scene;
+ auto build=[&](){controller.Build({local,peer,npc},local.instance.outfit,d,rt,{scope},1,100,true,&scene);};
+ build();check(scene.size()==3,"one plan per actor");
+ check(scene[0].intent.values.at(key).value==.25f&&scene[1].intent.values.at(key).value==1&&scene[2].intent.values.at(key).value==.25f,"peer uses own health; NPC inherits base");
+ check(scene[0].intent.values.at(key).timing.enter==d.dissolveMs,"follow dissolve");
+ rt.previewPresets[1]={2,{}};build();check(scene[0].intent.values.at(key).value==1&&scene[2].intent.values.at(key).value==.25f,"preview isolated");
+ rt={};d.dissolveEnabled=false;
+ g.main=false;g.id=4;g.working.shapes.values[key]=.5f;d.groups.push_back(g);
+ g.id=5;g.working.shapes.values[key]=.75f;d.groups.push_back(g);build();
+ check(scene[0].intent.values.at(key).value==.5f&&scene[0].intent.values.at(key).timing.enter==0,"first ordinary overrides main");
+ d.groups.back().global=true;d.groups.back().working.shapes.transition={2,101,202,3};build();
+ auto& v=scene[0].intent.values.at(key);
+ check(v.value==.75f&&v.timing.enter==101&&v.timing.exit==202&&v.timing.curve==3,"global priority; independent animation");
+ std::vector<ActorFrame> crowd{local};
+ for(unsigned i=0;i<15;++i){
+  auto member=Frame(model,100+i,false);member.instance.record=member.instance.container+0x40+i*0x740;
+  if(i%2==0)member.player.health=member.player.healthPercent=15;
+  crowd.push_back(member);
+ }
+ d.groups.resize(1);controller.Build(crowd,local.instance.outfit,d,rt,{scope},2,200,true,&scene);
+ check(scene.size()==16,"full shared-model session");
+ for(size_t i=1;i<scene.size();++i){
+  WSK_Actor who{};who.target={i,1};who.kind=WSK_PEER;who.actor=scene[i].actor;
+  who.slot=unsigned(i-1);who.token=scene[i].token;who.record=scene[i].record;
+  check(scene[i].Matches(who)&&scene[i].intent.values.at(key).value==(i%2?1.f:.25f),"individual peer decisions");
+ }
+ d.enabled=false;build();check(scene[0].intent.values.empty(),"pause clears intent");
+}
+// Small stateful ABI double. Keep lease revocation distinct from a failed scan.
+WSK_Actor person{};
+WSK_Key sample{};
+uint64_t generation=0;
+unsigned writes=0,renewals=0,drops=0,scans=0;
+std::map<unsigned,WSK_Edit> held;
+bool foreign=false;
+WSK_API Double(){
+ WSK_API a{WSK_ABI,sizeof(WSK_API),127,0,sizeof(WSK_Actor),sizeof(WSK_Key),sizeof(WSK_Entry),sizeof(WSK_Edit),sizeof(WSK_Result),sizeof(WSK_Target)};
+ a.claimSize=sizeof(WSK_Claim);
+ a.revision=[](){return generation;};
+ a.actors=[](WSK_Actor* p,unsigned n){if(n)*p=person;return 1;};
+ a.keys=[](WSK_Target,WSK_Key* p,unsigned n){
+  if(n>=2){++scans;p[0]=sample;p[1]=sample;p[1].flags=WSK_SEPARATOR;p[1].id=2;}
+  return 2;
+ };
+ a.catalog=[](WSK_Target,WSK_Entry* p,unsigned n){
+  if(n>=3)for(unsigned i=0;i<3;i++){
+   p[i]={};p[i].type=i+1;strcpy_s(p[i].preset,"Summer");strcpy_s(p[i].group,"Style");strcpy_s(p[i].option,"A");
+  }
+  return 3;
+ };
+ a.get=[](WSK_Target,unsigned,WSK_Key* k){*k=sample;return 0;};
+ a.submit=[](const char* source,WSK_Target target,const WSK_Edit* edits,unsigned n,WSK_Result* results){
+  check(!strcmp(source,"WorldDiff")&&target.revision==generation,"owner and target");
+  for(unsigned i=0;i<n;i++){
+   const auto& e=edits[i];++writes;
+   if(e.release)held.erase(e.op);else held[e.op]=e;
+   results[i].status=foreign?WSK_CONFLICT:WSK_PENDING;
+  }
+  return 0;
+ };
+ a.renew=[](const char*,WSK_Target,unsigned ttl){check(ttl==1000,"lease interval");++renewals;return 0;};
+ a.release=[](const char*,WSK_Target){held.clear();++drops;return 0;};
+ a.claims=[](WSK_Target,WSK_Claim* p,unsigned n){
+  unsigned i=0;
+  for(auto& [op,e]:held){
+   if(i<n){auto& c=p[i];c.op=op;c.key=e.key;c.status=foreign?WSK_CONFLICT:WSK_OK;strcpy_s(c.name,e.name);strcpy_s(c.owner,"WorldDiff");}
+   ++i;
+  }
+  return int(i);
+ };
+ return a;
+}
+void LeaseTest(){
+ using namespace shape;
+ auto a=Double();Scene plans(1);auto& plan=plans.front();
+ plan.actor=99;plan.local=true;plan.parts.push_back({1,200,300,file});
+ person.actor=99;person.kind=WSK_LOCAL;person.target={12,1};
+ sample.attachment=200;sample.model=300;sample.id=1;sample.part=1;sample.low=-1;sample.high=2;
+ strcpy_s(sample.signature,"stable");strcpy_s(sample.name,"Size");strcpy_s(sample.path,file.c_str());
+ strcpy_s(sample.alias,"中文");sample.flags=WSK_TRANSLATED;
+ auto& intent=plan.intent;intent.preset="Summer";intent.groups["Style"]={{"Summer","A",1},{},{}};
+ intent.values[key]={0,{2,101,202,3},{}};
+ uint64_t time=100;
+ auto tick=[&](bool inspect=false){time+=100;Sync(&a,plans,time,inspect);};
+ Sync(nullptr,plans,1,true);check(!requested,"absent");
+ auto old=a;old.size=16;check(!Compatible(&old),"old ABI");
+ tick();check(requested&&!writes,"late startup");
+ generation=1;tick(true);
+ check(held.size()==2&&held.at(WSK_VALUE).value==0&&held.at(WSK_VALUE).curve==3&&held.at(WSK_PRESET).value==1,"value zero and preset");
+ check(published.load()->rows.size()==1&&published.load()->rows.front().id==key,"skip separator and persist raw name");
+ strcpy_s(person.preset,"Summer");tick();check(held.at(WSK_GROUP).value==1,"deferred full strength");
+ auto before=writes;tick();tick();check(before==writes&&renewals>=2&&scans==1,"renewals without restart or rescan");
+ time+=1100;held.erase(WSK_VALUE);intent.groups.clear();tick();
+ check(held.contains(WSK_VALUE)&&!held.contains(WSK_GROUP),"partial expiry releases obsolete live address before renewal");
+ intent.groups["Style"]={{"Summer","A",1},{},{}};tick();
+ intent.groups["Style"].option.option.clear();tick();check(held.at(WSK_GROUP).option[0]==0,"explicit group off");
+ intent.groups.clear();tick();check(!held.contains(WSK_GROUP)&&held.contains(WSK_VALUE),"release omitted only");
+ foreign=true;tick(true);check(published.load()->conflicts>0,"reports conflicts");
+ foreign=false;held.clear();tick(true);tick(true);
+ check(held.empty()&&published.load()->returned==2,"manual reclaim respected");
+ ++retry;tick();check(held.size()==2,"explicit resume");
+ intent.values[key].value=-.8f;tick();check(held.at(WSK_VALUE).value==-.8f,"reverse direction");
+ person.target.revision=++generation;sample.model=400;tick();check(held.empty(),"stale resource");
+ plan.parts[0].model=400;tick();check(held.size()==2,"remount");
+ sample.flags=WSK_AMBIGUOUS;person.target.revision=++generation;tick();check(!held.contains(WSK_VALUE),"ambiguous key");
+ sample.flags=0;person.target.revision=++generation;tick();
+ plan.local=false;plan.npc=true;tick();check(held.empty(),"reject different kind");
+ person.kind=WSK_CINEMATIC;tick();check(held.size()==2,"cinematic exact instance");
+ plan.npc=false;person.kind=WSK_PEER;plan.token=person.token=1;plan.container=90;plan.record=person.record=90+0x40;
+ tick();check(held.size()==2,"verified peer");
+ ++person.token;tick();check(held.empty(),"roster reuse");
+ --person.token;person.slot=1;tick();check(held.empty(),"wrong slot");
+ person.slot=0;tick();check(!held.empty(),"peer resume");
+ person.status=WSK_DISABLED;tick();check(held.empty()&&drops>0,"paused driver");
+ Sync(nullptr,plans,time,false);person.status=WSK_OK;tick();check(held.size()==2,"return after plugin unavailable");
+ sample.flags=WSK_SEPARATOR;person.target.revision=++generation;tick();check(held.empty(),"missing key");
+ sample.flags=0;person.target.revision=++generation;tick();check(held.size()==2,"missing key restored after remount");
+ Sync(nullptr,{},time+1,false);
+}
+}
+int main(){
+ try{
+  Profiles();Policies();LeaseTest();
+  std::cout<<"PASS "<<count<<" shape checks: storage, presets, hotkeys, preview, per-actor plans, ABI and leases\n";return 0;
+ }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
+}

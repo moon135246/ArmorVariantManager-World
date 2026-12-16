@@ -2,6 +2,7 @@
 #include "PanelStyle.h"
 #include "Version.h"
 #include "State.h"
+#include "ShapePlan.h"
 #include "ArmorNames.h"
 #include "NativeInput.h"
 #include "UpdateNotes.h"
@@ -18,7 +19,7 @@
 namespace worlddiff::overlay {
 namespace {
 using namespace app;
-std::string outfit;uint64_t groupId=0;int tab=0,part=-1;bool meshMode=true,creating=false,globalGroup=false;
+std::string outfit;uint64_t groupId=0;int tab=0,part=-1;bool shapePage=false,meshMode=true,creating=false,globalGroup=false;
 char groupName[192]{},presetName[192]{},search[192]{},rename[192]{};std::set<Target> staged;
 char profileName[256]{};
 std::string exportSelection,exportConflict,exportError;
@@ -166,7 +167,7 @@ void GroupsPane(float width,float height){
  std::vector<uint64_t> keys;for(auto& g:s.data.groups)if(g.scope==outfit&&!g.main)keys.push_back(g.id);
  ReorderList order("groups/"+outfit,keys,S(42),S(6));
  for(auto key:keys){auto* g=Find(key);if(!g)continue;bool ghost=order.BeginRow(key);ImGui::PushID((int)g->id);std::string label=g->global?"[全局] "+g->name:g->name;
-  if(ListRow(label.c_str(),groupId==g->id,ghost)&&!order.Dragging()){groupId=g->id;creating=false;editingMembers=0;staged.clear();}
+  if(ListRow(label.c_str(),groupId==g->id,ghost)&&!order.Dragging()){groupId=g->id;if(!g->main&&!g->MeshScoped()&&g->members.empty())shapePage=true;creating=false;editingMembers=0;staged.clear();}
   order.Source(label);ImGui::PopID();order.EndRow();
  }
  if(auto move=order.End())MoveGroupBefore(move->source,move->before);
@@ -181,14 +182,14 @@ void GroupsPane(float width,float height){
   if(ActionButton("重命名",Icon::Edit,cell)){renameGroup=g->id;strcpy_s(rename,g->name.c_str());ImGui::OpenPopup("重命名分组");}
   ImGui::SameLine(0,S(8));if(ActionButton("删除分组",Icon::Trash,cell)){confirmGroup=g->id;ImGui::OpenPopup("删除分组？");}ImGui::EndDisabled();
  }else{
-  ImGui::TextColored(accent,editingMembers?"编辑分组成员":"选择材质并创建分组");ImGui::SetNextItemWidth(-1);TextField("##组名","分组名称",groupName,sizeof(groupName));
+  ImGui::TextColored(accent,editingMembers?"编辑分组成员":"新建分组 · 材质可选");ImGui::SetNextItemWidth(-1);TextField("##组名","分组名称",groupName,sizeof(groupName));
   ImGui::BeginDisabled(editingMembers!=0);PanelCheckbox("全局分组",&globalGroup);ImGui::EndDisabled();Tip("全局分组可与其他分组重叠，并叠加隐藏");
-  ImGui::Text("已选择 %zu 个材质",staged.size());
-  ImGui::BeginDisabled(staged.empty()||!groupName[0]);if(Button("确认")){
+  if(staged.empty())ImGui::TextColored(accent,"不选材质可建形态键组");else ImGui::Text("已选择 %zu 个材质",staged.size());
+  ImGui::BeginDisabled(!groupName[0]);if(Button("确认")){
    uint64_t id=0;bool ok=false;
    if(editingMembers){auto* edit=Find(editingMembers);if(edit){bool valid=true;for(auto& t:staged){auto* owner=Owner(t.model,t.value);if(!edit->global&&owner&&owner->id!=edit->id)valid=false;}if(valid&&RenameGroup(edit->id,groupName)){edit->members=staged;Changed("分组成员已更新");id=edit->id;ok=true;}}}
-   else ok=CreateGroup(groupName,outfit,globalGroup,staged,id);
-   if(ok){groupId=id;creating=false;staged.clear();}else s.notice="创建失败：检查重名、选择范围或普通组归属";
+   else ok=CreateGroup(groupName,outfit,globalGroup,staged,id,true);
+   if(ok){groupId=id;creating=false;shapePage=staged.empty();staged.clear();}else s.notice="创建失败：检查重名、选择范围或普通组归属";
   }ImGui::EndDisabled();ImGui::SameLine();if(Button("取消")){creating=false;editingMembers=0;staged.clear();}
  }
  if(PanelModal("删除分组？",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){auto* removing=Find(confirmGroup);ImGui::TextUnformatted(removing&&removing->MeshScoped()?"分组内的预设和相关变身绑定将一起删除，网格控制权归还原材质分组。":"分组内的预设将一起删除，材质控制权归还主列表。");if(Button("删除")){DeleteGroup(confirmGroup);groupId=Main(outfit).id;ImGui::CloseCurrentPopup();}ImGui::SameLine();if(Button("取消##删除组"))ImGui::CloseCurrentPopup();ImGui::EndPopup();}
@@ -213,12 +214,12 @@ void PresetsPane(float width,float height){
    order.Source(label);ImGui::PopID();order.EndRow();
   }if(auto move=order.End())MovePresetBefore(*g,move->source,move->before);
  }
- if(g&&g->presets.empty())ImGui::TextColored(muted,"尚无预设\n先调整右侧显隐，再保存");ImGui::EndChild();
+ if(g&&g->presets.empty())ImGui::TextColored(muted,"尚无预设\n调整显隐或形态后保存");ImGui::EndChild();
  BeginActions("预设操作",actionsHeight);
  ImGui::TextColored(muted,"保存当前分组的状态");float saveWidth=S(124),inputWidth=std::max(S(60),ImGui::GetContentRegionAvail().x-saveWidth-S(8));ImGui::SetNextItemWidth(inputWidth);TextField("##预设名称","新预设名称",presetName,sizeof(presetName));ImGui::SameLine(0,S(8));ImGui::BeginDisabled(!g||!presetName[0]);
  if(ActionButton("保存新预设",Icon::Save,saveWidth,ImGui::GetFrameHeight()/PanelScale())){if(SavePreset(*g,presetName)){presetName[0]=0;}else if(g->presets.size()<MaxPresetsPerGroup)s.notice="预设名为空或已存在，请使用覆盖";}ImGui::EndDisabled();
  Preset* selected=nullptr;if(g)for(auto& p:g->presets)if(p.id==g->selected)selected=&p;
- bool modified=selected&&(selected->rules.hidden!=g->working.hidden||selected->rules.shown!=g->working.shown);
+ bool modified=selected&&selected->rules!=g->working;
  const bool preview=g&&PreviewPreset(*g);
  ImGui::TextColored(muted,g&&(preview||ActivePreset(*g))?"基础预设：%s%s":"当前预设：%s%s",selected?selected->name.c_str():"未保存的调整",modified?"（已修改）":"");
  float cell=(ImGui::GetContentRegionAvail().x-S(16))/3.f;
@@ -301,6 +302,7 @@ void HeightFooter(bool narrow) {
  if(!narrow){ImGui::SameLine();help();}
  ImGui::PopID();
 }
+#include "ShapePanel.inl"
 void TargetsPanel(){
  auto& s=Get();auto* g=Find(groupId);if(!g){ImGui::TextDisabled("等待装备加载…");return;}
  const bool preview=PreviewPreset(*g);
@@ -310,8 +312,12 @@ void TargetsPanel(){
   ImGui::TextColored(accent,"变身正在控制当前组，可以点击预设临时预览。");
   if(Button("暂停变身并编辑")){s.data.transformsEnabled=false;ResetTransforms();Changed("变身已暂停，可以编辑基础显隐");}
  }
+ if(!creating&&!g->MeshScoped()){
+  if(ShapeTabs("网格显隐","形态键",shapePage))ImGui::SetScrollY(0);
+  if(shapePage){ShapePanel(*g,readOnly);return;}
+ }
  const bool meshGroup=g->MeshScoped()&&!creating;
- if(creating)ImGui::TextColored(accent,"分组选择模式：勾选要交给该组管理的材质");
+ if(creating)ImGui::TextColored(accent,"材质可选。创建后在形态键页添加组合或单键。");
  else if(meshGroup)ImGui::TextColored(accent,"此分组只控制对应的变身网格");
  else{if(ImGui::RadioButton("按子网格",meshMode))meshMode=true;ImGui::SameLine();if(ImGui::RadioButton("按材质",!meshMode))meshMode=false;}
  const bool byMesh=(meshGroup||meshMode)&&!creating;

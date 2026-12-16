@@ -1,5 +1,6 @@
 #pragma once
 #include "State.h"
+#include "ShapePlan.h"
 #include "RenderPolicy.h"
 #include "WorldDiffParts.h"
 namespace worlddiff::app {
@@ -21,6 +22,7 @@ struct ActorFrame {
  std::array<ActorModel,5> models;
  bool npc=false;
  std::vector<AttachedModel> attachments;
+ std::map<std::pair<std::string,uint64_t>,std::shared_ptr<const PeerProfile>> shapeProfiles;
  std::set<std::pair<std::string,uint64_t>> verifiedParts; // unworn models signed in the accepted document
  std::map<std::pair<std::string,uint64_t>,std::shared_ptr<const PeerProfile>> profiles;
 };
@@ -34,7 +36,7 @@ class PlayerPolicyController {
 public:
  size_t peers=0,matched=0;
  size_t RuntimeCount()const{return actors.size();}
- std::shared_ptr<const RenderPolicies> Build(const std::vector<ActorFrame>&,const OutfitSnapshot& local,const Document&,const TransformRuntime&,const std::set<std::string>& allowedScopes,uint64_t generation,DWORD now,bool trackDissolve=false);
+ std::shared_ptr<const RenderPolicies> Build(const std::vector<ActorFrame>&,const OutfitSnapshot& local,const Document&,const TransformRuntime&,const std::set<std::string>& allowedScopes,uint64_t generation,DWORD now,bool trackDissolve=false,shape::Scene* shapes=nullptr);
 };
 void UpdatePlayerPolicies();
 void ResetPlayerPolicies();

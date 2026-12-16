@@ -127,7 +127,7 @@ static bool ApplyHotkeyBatch(const std::vector<uint64_t>& ids){
  }
  if(targets.empty())return false;bool changed=false;
  for(auto& [gid,pid]:targets){auto* g=Find(gid);auto p=std::find_if(g->presets.begin(),g->presets.end(),[&](auto& row){return row.id==pid;});
-  changed|=g->selected!=pid||g->working.hidden!=p->rules.hidden||g->working.shown!=p->rules.shown||(s.data.autoDefault&&g->defaultPreset!=pid);
+  changed|=g->selected!=pid||g->working!=p->rules||(s.data.autoDefault&&g->defaultPreset!=pid);
   g->working=p->rules;g->selected=pid;if(s.data.autoDefault)g->defaultPreset=pid;
  }
  if(changed)Changed("已应用快捷键预设组合");else s.notice="当前已是该预设组合";return true;

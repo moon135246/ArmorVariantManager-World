@@ -8,6 +8,8 @@
 
 当前正式版本为 **1.4.9**，支持接管进阶版变身外观。普通外观也可以用[自定义条件](发布/nativePC/plugins/WorldDiff/自定义变身.md)组合血量、武器和动作，切换已有预设。
 
+**MHWI-Beta 联调版**沿用 1.4.9。支持在同一预设里保存网格显隐、作者组合和单键微调，也可以单独建立形态键分组。需要支持 ABI 1 的 [World ShapeKeySystem](https://github.com/moon135246/ShapeKeySystem-World) 测试版。详见[形态键联动](发布/nativePC/plugins/WorldDiff/形态键联动.md)。公开的同号正式包尚未包含这项联动。
+
 升级前请备份 `nativePC/plugins/WorldDiff`。使用新功能的装备预设采用 WDP 149 格式，回退到旧版时需恢复对应装备的旧预设。
 
 网格溶解默认开启，使用琥珀裂晶，每次完整过渡为 0.9 秒。可在「设置 → 网格溶解」切换风格或调整时长。

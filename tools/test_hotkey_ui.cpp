@@ -412,6 +412,7 @@ int main(int argc,char** argv){try{
  if(std::filesystem::exists(notesFile))std::filesystem::copy_file(notesFile,s.directory/L"更新日志.md",std::filesystem::copy_options::overwrite_existing);
  const char* names[]={"main","conditions","hotkeys","settings","about"};
  for(page=0;page<5;page++){settle();check(ImGui::GetDrawData()->TotalVtxCount>1000,"classic page rendered");capture(names[page]);}
+ #include "test_shape_ui.inl"
  const char* captions[]={"","//  CONDITIONS","//  SHORTCUTS","//  SETTINGS","//  ABOUT"};
  for(auto theme:{UiTheme::ClassicWhite,UiTheme::ClassicBlack,UiTheme::Glass}){
   s.data.theme=theme;

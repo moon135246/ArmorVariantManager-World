@@ -251,6 +251,22 @@ int wmain(int argc,wchar_t** argv)try{
  Check(labels.contains("配置自动保存 · Home / F9 开关 Hub · Ctrl+F9 紧急恢复"),"default text footer");
  Check(items.contains("部位与材质")&&items.contains("变身与条件")&&items.contains("预设快捷键"),"all pages present");
  preview(L"white.bmp");
+ {
+  auto view=std::make_shared<shape::View>();view->status.clear();
+  shape::Row row;row.id={1,state.models.front().relativePath,"body","Collar",false};
+  row.key.id=1;row.key.low=-1;row.key.high=2;row.key.target=.25f;
+  strcpy_s(row.key.alias,"衣领");strcpy_s(row.key.name,"Collar");strcpy_s(row.key.material,"Coat");
+  view->rows.push_back(row);shape::published.store(view);
+  click("形态键");click("自由调节");
+  Check(items.contains("接管"),"native shape page and slider");
+  click("接管");
+  auto& shapes=Main(ui::outfit).working.shapes;
+  Check(shapes.values.contains(row.id)&&shapes.values.at(row.id)==.25f,"raw key takeover from Hub");
+  preview(L"shapes.bmp");
+  click("归还");Check(shapes.values.empty(),"release from Hub");
+  click("组合选项");click("网格显隐");
+  shape::published.store({});
+ }
  state.data.scale=1.5f;settle();
  {hub::BindContext bind(page.gui);
   auto* manager=ImGui::FindWindowByName("###WorldDiffInternal");

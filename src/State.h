@@ -19,9 +19,34 @@ struct Target {
  bool operator<(const Target& b)const{return std::tie(model,mesh,value)<std::tie(b.model,b.mesh,b.value);}
  bool operator==(const Target& b)const{return model==b.model&&value==b.value&&mesh==b.mesh;}
 };
+// Persist only logical identities. WSK target/key IDs are valid for one mount.
+struct ShapeId {
+ uint32_t part{};
+ std::string path,signature,name;
+ bool absolute{};
+ auto operator<=>(const ShapeId&)const=default;
+};
+struct ShapeTransition {
+ int mode=0,enter=900,exit=900,curve=1; // follow dissolve, instant, independent
+ bool operator==(const ShapeTransition&)const=default;
+};
+struct ShapeOption {
+ std::string preset,option; // empty option explicitly disables this group
+ float strength=1;
+ bool operator==(const ShapeOption&)const=default;
+};
+struct ShapeRules {
+ std::string preset;
+ std::map<std::string,ShapeOption> groups;
+ std::map<ShapeId,float> values;
+ ShapeTransition transition;
+ bool operator==(const ShapeRules&)const=default;
+ bool Empty()const{return preset.empty()&&groups.empty()&&values.empty()&&transition==ShapeTransition{};}
+};
 struct Rules {
  bool operator==(const Rules&)const=default;
  std::set<Target> hidden,shown;
+ ShapeRules shapes;
 };
 struct MeshDisplay {
  bool operator==(const MeshDisplay&)const=default;
@@ -184,7 +209,7 @@ std::vector<const Mesh*> OrderedMeshes(const Model&,bool manual=true);
 bool MoveMeshBefore(const Model&,uint32_t source,uint32_t before);
 bool SetMeshNote(const Model&,uint32_t index,const std::string& note);
 void ResetMeshOrder(const Model&);
-bool CreateGroup(const std::string& name,const std::string& scope,bool global,const std::set<Target>& members,uint64_t& id);
+bool CreateGroup(const std::string& name,const std::string& scope,bool global,const std::set<Target>& members,uint64_t& id,bool allowShapeOnly=false);
 bool DeleteGroup(uint64_t);
 bool RenameGroup(uint64_t,const std::string&);
 bool MoveGroupBefore(uint64_t source,uint64_t before=UINT64_MAX);

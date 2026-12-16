@@ -66,3 +66,7 @@ WorldDiff embeds the unmodified Regular and Bold fonts from Noto Sans SC 2.004.
 Copyright © 2014–2021 Adobe (http://www.adobe.com/). Distributed under the SIL Open Font License 1.1.
 Source: https://github.com/notofonts/noto-cjk/tree/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/SubsetOTF/SC
 License: `licenses/NotoSansSC-OFL.txt`.
+
+## World ShapeKeySystem
+
+The optional integration uses the Win64 ABI 1 declaration from [World ShapeKeySystem](https://github.com/moon135246/ShapeKeySystem-World/blob/9da8720/sdk/WorldShapeKeys.h). Copyright (c) 2026 明月别枝(moon). The MIT license is included in `licenses/WorldShapeKeys.txt`. The plugin itself is distributed separately.
