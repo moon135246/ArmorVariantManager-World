@@ -181,7 +181,7 @@ DWORD WINAPI Start(void* arg)try{
  RuntimeLog("Visibility arbitration installed: direct caller plus %zu virtual dispatch references; original vtable identities preserved.",dispatchSlots.size());
  wchar_t gameExe[32768];GetModuleFileNameW(nullptr,gameExe,32768);
  app::Initialize(shared,pluginDirectory,std::filesystem::path(gameExe).parent_path());
- SetMessage("WorldDiff " WORLDDIFF_VERSION_TEXT " internal ready. PartsV1 local integration build.");InterlockedExchange(&shared->ready,1);
+ SetMessage("WorldDiff " WORLDDIFF_VERSION_TEXT " internal ready. PartsV1 ready.");InterlockedExchange(&shared->ready,1);
  if(!overlay::Install())RuntimeLog("Overlay initialization failed; visibility controls remain available to diagnostics.");
 #ifdef WORLDDIFF_HEIGHT_TRIAL
  height_trial::Install();
