@@ -71,12 +71,61 @@ void ShapeOptions(ShapeRules& r,const shape::View& view){
  if(!remove.empty()){r.groups.erase(remove);Changed();}
 }
 struct ShapeFilter {
- std::string category,mesh,scope;
+ std::string mesh,scope;
+ // New categories are visible by default. Brief gaps during a rescan must
+ // not restore categories the user hid on this outfit.
+ std::set<std::string,std::less<>> excluded;
  int slot=-1;
  char query[192]{};
  bool modified=false;
  std::set<std::string> expanded;
 };
+const char* ShapeCategory(const WSK_Key& key){
+ return *key.category?key.category:"未分类";
+}
+// Keep the original full-width combo rows, including the native hover,
+// keyboard and scrolling behavior. Reserve the right edge for the check.
+bool ShapeCategoryRow(const char* id,const char* label,bool checked,bool partial=false){
+ const auto pos=ImGui::GetCursorScreenPos();
+ const float h=ImGui::GetTextLineHeight(),width=ImGui::GetContentRegionAvail().x;
+ const bool hit=ImGui::Selectable(id,false,ImGuiSelectableFlags_NoAutoClosePopups,{width,h});
+ if(!ImGui::IsItemVisible())return hit;
+ auto* draw=ImGui::GetWindowDrawList();
+ const float side=std::round(h*.85f),y=pos.y+std::round((h-side)*.5f);
+ const ImVec2 lo{pos.x+width-side-S(2),y},hi{lo.x+side,y+side};
+ const float end=lo.x-S(6);
+ ImGui::RenderTextEllipsis(draw,pos,{end,pos.y+h},end,label,nullptr,nullptr);
+ if(ImGui::IsItemHovered()&&ImGui::CalcTextSize(label).x>end-pos.x)ImGui::SetTooltip("%s",label);
+ const float radius=paper::active&&!paper::IsGlass()?0.f:S(3);
+ if(checked||partial){
+  const auto fill=paper::active?paper::colors->primary:ImGui::GetColorU32(ImGuiCol_Text);
+  const auto ink=paper::active?paper::colors->onPrimary:ImGui::GetColorU32(ImGuiCol_PopupBg);
+  draw->AddRectFilled(lo,hi,fill,radius);
+  if(partial)draw->AddLine({lo.x+side*.22f,y+side*.5f},{lo.x+side*.78f,y+side*.5f},ink,side*.13f);
+  else ImGui::RenderCheckMark(draw,{lo.x+side*.16f,y+side*.16f},ink,side*.68f);
+ }else draw->AddRect(lo,hi,ImGui::GetColorU32(ImGuiCol_Text,.65f),radius);
+ return hit;
+}
+void ShapeCategories(ShapeFilter& f,const std::set<std::string>& categories,size_t count,float width){
+ const size_t total=categories.size();
+ const bool all=count==total;
+ std::string preview="全部分类";
+ if(!all)preview=count?"已选 "+std::to_string(count)+" / "+std::to_string(total)+" 类":"未选分类";
+ ImGui::SetNextItemWidth(width);
+ if(ImGui::BeginCombo("##全部分类",preview.c_str())){
+  if(ShapeCategoryRow("##分类全选","全部分类",all,!all&&count)){
+   f.excluded.clear();
+   if(all)f.excluded.insert(categories.begin(),categories.end());
+  }
+  for(auto& name:categories){
+   const bool checked=!f.excluded.contains(name);
+   if(ShapeCategoryRow(("##分类/"+name).c_str(),name.c_str(),checked)){
+    if(checked)f.excluded.insert(name);else f.excluded.erase(name);
+   }
+  }
+  ImGui::EndCombo();
+ }
+}
 std::string ShapeMesh(const shape::Row& r){
  return std::string(PartName(int(r.id.part)))+" · "+r.key.material+" #"+std::to_string(r.key.mesh+1);
 }
@@ -88,24 +137,24 @@ void ShapeFilterMenu(const char* label,std::string& selection,const std::set<std
   ImGui::EndCombo();
  }
 }
-void ShapeFilters(ShapeFilter& f,const shape::View& view){
+bool ShapeFilters(ShapeFilter& f,const shape::View& view){
  if(f.scope!=outfit){f={};f.scope=outfit;}
  std::set<std::string> categories,meshes;
  for(auto& r:view.rows)if(Equip(r.id.path)==outfit){
-  if(*r.key.category)categories.insert(r.key.category);
+  categories.insert(ShapeCategory(r.key));
   if(f.slot<0||int(r.id.part)==f.slot)meshes.insert(ShapeMesh(r));
  }
- if(!categories.contains(f.category))f.category.clear();
  if(!meshes.contains(f.mesh))f.mesh.clear();
- const bool filtered=f.modified||f.slot>=0||!f.category.empty()||!f.mesh.empty();
+ const size_t count=std::count_if(categories.begin(),categories.end(),[&](auto& name){return !f.excluded.contains(name);});
+ const bool filtered=f.modified||f.slot>=0||!f.mesh.empty()||count<categories.size();
  ImGui::SetNextItemWidth(std::max(S(70),ImGui::GetContentRegionAvail().x-S(88)));
  TextField("##形态搜索","搜索中文名、原名或备注",f.query,sizeof(f.query));
  ImGui::SameLine(0,S(6));
  if(PartButton(filtered?"筛选中":"筛选",filtered,S(82)))ImGui::OpenPopup("形态筛选");
  ImGui::SetNextWindowSizeConstraints({S(280),0},{S(380),ImGui::GetIO().DisplaySize.y*.8f});
- if(!ImGui::BeginPopup("形态筛选"))return;
+ if(!ImGui::BeginPopup("形态筛选"))return !categories.empty()&&!count;
  float width=S(260);
- ShapeFilterMenu("全部分类",f.category,categories,width);
+ ShapeCategories(f,categories,count,width);
  ImGui::SetNextItemWidth(width);
  if(ImGui::BeginCombo("##形态部位",f.slot<0?"全部部位":PartName(f.slot))){
   for(int i=-1;i<5;i++)if(ImGui::Selectable(i<0?"全部部位":PartName(i),i==f.slot)){f.slot=i;f.mesh.clear();}
@@ -116,6 +165,7 @@ void ShapeFilters(ShapeFilter& f,const shape::View& view){
  ImGui::TextWrapped("筛选只影响列表。同名键的总值作用于本套装备中所有跟随的网格。");
  if(Button("清空筛选")){auto open=std::move(f.expanded);f={};f.scope=outfit;f.expanded=std::move(open);}
  ImGui::EndPopup();
+ return !categories.empty()&&std::all_of(categories.begin(),categories.end(),[&](auto& name){return f.excluded.contains(name);});
 }
 struct ShapeChannel {
  std::string name;
@@ -141,7 +191,7 @@ std::vector<ShapeChannel> ShapeList(const ShapeRules& r,const shape::View& view,
   auto& channel=list[index];
   channel.rows.push_back(&row);
   if(channel.visible||(f.slot>=0&&int(id.part)!=f.slot)||
-     (!f.category.empty()&&f.category!=k.category)||(!f.mesh.empty()&&f.mesh!=ShapeMesh(row))||
+     f.excluded.contains(ShapeCategory(k))||(!f.mesh.empty()&&f.mesh!=ShapeMesh(row))||
      (f.modified&&!r.values.contains(id)&&(id.absolute||!r.linked.contains(channel.name))))continue;
   if(needle.empty()||Lower(id.name+" "+k.alias+" "+k.note).find(needle)!=std::string::npos)
    channel.visible=true;
@@ -292,7 +342,7 @@ void ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
 }
 void ShapeValues(ShapeRules& r,const shape::View& view){
  static ShapeFilter filters;
- ShapeFilters(filters,view);
+ const bool none=ShapeFilters(filters,view);
  auto list=ShapeList(r,view,filters);
  std::set<ShapeId> missing;
  std::set<std::string> unlinked;
@@ -317,7 +367,7 @@ void ShapeValues(ShapeRules& r,const shape::View& view){
    Tip(id.path.c_str());ImGui::PopID();
   }
  }
- if(list.empty()){ImGui::TextDisabled("没有匹配的形态键");return;}
+ if(list.empty()){ImGui::TextDisabled("%s",none?"未勾选分类，请在筛选中选择分类":"没有匹配的形态键");return;}
  // Flatten before clipping so every header and every expanded child has
  // exactly one row. The clipper stays cheap even on very large models.
  struct Line {const ShapeChannel* channel;const shape::Row* child;};

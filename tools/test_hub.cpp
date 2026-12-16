@@ -51,6 +51,16 @@ namespace ImGui {
  bool HubCheckbox(const char* label,bool* value){
   auto hit=Checkbox(label,value);fixture::Track(label);return hit;
  }
+ bool HubCombo(const char* label,const char* preview,ImGuiComboFlags flags=0){
+  auto open=BeginCombo(label,preview,flags);
+  if(!open)fixture::Track(label);
+  return open;
+ }
+ bool HubSelectable(const char* label,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2& size={}){
+  auto hit=Selectable(label,selected,flags,size);
+  if(ImGui::IsItemVisible())fixture::Track(label);
+  return hit;
+ }
 }
 namespace worlddiff {
  void RuntimeLog(const char*,...){}
@@ -68,9 +78,13 @@ namespace worlddiff {
 #define TextUnformatted HubUnformatted
 #define Button HubButton
 #define Checkbox HubCheckbox
+#define BeginCombo HubCombo
+#define Selectable HubSelectable
 #define TextField HubField
 #include "../src/Panel.cpp"
 #undef TextField
+#undef Selectable
+#undef BeginCombo
 #undef Checkbox
 #undef Button
 #undef TextUnformatted
@@ -256,9 +270,10 @@ int wmain(int argc,wchar_t** argv)try{
   shape::Row row;row.id={1,state.models.front().relativePath,"body","Collar",false};
   row.key.id=1;row.key.low=-1;row.key.high=2;row.key.target=.25f;
   strcpy_s(row.key.alias,"衣领");strcpy_s(row.key.name,"Collar");strcpy_s(row.key.material,"Coat");
-  view->rows.push_back(row);
+  strcpy_s(row.key.category,"服装");view->rows.push_back(row);
   auto trim=row;trim.id.signature="trim";trim.key.id=2;trim.key.mesh=1;
-  strcpy_s(trim.key.material,"Trim");view->rows.push_back(trim);shape::published.store(view);
+  strcpy_s(trim.key.material,"Trim");strcpy_s(trim.key.category,"身体");
+  view->rows.push_back(trim);shape::published.store(view);
   click("形态键");click("自由调节");
   Check(items.contains("接管"),"native shape page and slider");
   click("接管");
@@ -270,6 +285,17 @@ int wmain(int argc,wchar_t** argv)try{
   click("跟随");Check(shapes.values.empty()&&shapes.linked.at("Collar")==.25f,"rejoin master from Hub");
   click("收起");
   click("归还");Check(shapes.linked.empty()&&shapes.values.empty(),"release from Hub");
+  click("筛选");click("##全部分类");click("##分类/服装");
+  Check(items.contains("展开")&&items.contains("筛选中"),"one category left keeps entire linked slider");
+  preview(L"categories.bmp");
+  click("##分类/身体");
+  Check(!items.contains("接管")&&items.contains("##分类全选"),"empty selection without closing Hub combo");
+  click("##分类全选");Check(items.contains("接管")&&items.contains("筛选"),"select all from Hub");
+  auto outside=MAKELPARAM(4,4);
+  SendMessageW(wnd,WM_MOUSEMOVE,0,outside);frame();
+  SendMessageW(wnd,WM_LBUTTONDOWN,MK_LBUTTON,outside);frame();
+  SendMessageW(wnd,WM_LBUTTONUP,0,outside);settle();
+  Check(!items.contains("##全部分类")&&!items.contains("##分类全选"),"dismiss Hub popup");
   click("组合选项");click("网格显隐");
   shape::published.store({});
  }

@@ -12,7 +12,8 @@
    row.id={1,model.relativePath,std::to_string(i),raw,false};
    auto& k=row.key;k.id=i;k.low=-1;k.high=2;k.target=.75f;k.current=.5f;
    strcpy_s(k.name,raw.c_str());strcpy_s(k.alias,i==1?"束腰":i==2?"腰封":i==3?"":i==4?"腰围":i==5?"裙长":"体型");
-   strcpy_s(k.category,i==1?"上衣":"身体");
+   const char* categories[]={"服装","身体","身体","脸型","表情","ARKit","MMD"};
+   strcpy_s(k.category,i<=7?categories[i-1]:"身体");
    strcpy_s(k.material,i==1?"Clothes":i==2?"Skin":"Skirt");k.mesh=i-1;
    if(i<=3){strcpy_s(k.owner,"WorldDiff");k.target=k.current=i==1?0.f:.6f;}
    screen->rows.push_back(row);
@@ -36,7 +37,7 @@
   };
   strcpy_s(filters.query,"CORSET");filters.modified=true;
   check(ui::ShapeList(rules,*screen,filters).front().rows.size()==3,"explicit zero counts as edited");
-  filters.category="身体";check(ui::ShapeList(rules,*screen,filters).empty(),"category and modified on same mesh");
+  filters.excluded.insert("服装");check(ui::ShapeList(rules,*screen,filters).empty(),"category and modified on same mesh");
   filters.modified=false;filters.mesh=ui::ShapeMesh(*corset.rows.back());
   check(ui::ShapeList(rules,*screen,filters).front().rows.size()==3,"mesh filter only selects channel");
   check(master().mixed&&master().pins==1&&!master().assigned,"old exact zero preserved with mixed values");
@@ -57,6 +58,20 @@
   auto visible=ui::ShapeList(rules,more,{});
   check(visible.size()==498&&visible[0].rows.size()==3&&visible[1].name=="corset"&&
         visible[2].rows.size()==1&&visible[3].rows.size()==1,"LOD, case, absolute time, alias and outfit isolation");
+  ui::ShapeFilter mask;mask.excluded={"脸型","表情"};
+  auto selected=ui::ShapeList(rules,*screen,mask);
+  check(selected.size()==497&&selected[0].rows.size()==3&&selected[1].name=="Size6",
+        "hide only Face and Expression, leave ARKit, MMD, clothes and body");
+  more.rows[3].key.category[0]=0;
+  check(ui::ShapeList(rules,more,mask).size()==497,"unlabelled rows visible by default");
+  mask.excluded.insert("未分类");
+  check(ui::ShapeList(rules,more,mask).size()==496,"unlabelled rows independently filterable");
+  mask.excluded.insert("身体");
+  check(ui::ShapeList(rules,*screen,mask).front().rows.size()==3,"cross-category merged slider retains full membership");
+  mask.excluded.insert("服装");
+  check(ui::ShapeList(rules,*screen,mask).size()==2,"only ARKit and MMD remain");
+  mask.excluded.insert("ARKit");mask.excluded.insert("MMD");
+  check(ui::ShapeList(rules,*screen,mask).empty(),"all categories excluded");
   adjust(nullptr,.6f);
   for(auto theme:{UiTheme::ClassicWhite,UiTheme::ClassicBlack,UiTheme::Glass,UiTheme::Basic}){
    s.data.theme=theme;active=cases[3];ui::shapePage=false;settle();
@@ -69,6 +84,29 @@
    auto bounds=keyui::items.at("归还");
    check(bounds.Min.x>0&&bounds.Max.x<active.x&&bounds.Max.y<active.y,"return button in viewport");
    io.AddMousePosEvent(2,2);settle();capture((fileName+"_values").c_str());
+   const auto initialRules=rules;
+   const auto initialRevision=s.documentRevision;
+   auto dismissFilters=[&](){
+    io.AddMousePosEvent(2,2);io.AddMouseButtonEvent(0,true);draw();
+    io.AddMouseButtonEvent(0,false);settle();
+   };
+   click("筛选");settle();click("##全部分类");settle();
+   click("##分类/脸型");settle();click("##分类/表情");settle();
+   check(keyui::items.contains("##分类/身体")&&keyui::items.contains("筛选中")&&keyui::items.contains("归还"),
+         "two exclusions without reopening combo");
+   io.AddMousePosEvent(2,2);settle();capture((fileName+"_filter").c_str());
+   dismissFilters();
+   check(keyui::items.contains("筛选中")&&!keyui::items.contains("##全部分类"),"filter survives closing the popup");
+   click("筛选中");settle();click("##全部分类");settle();
+   click("##分类全选");settle();
+   check(keyui::items.contains("筛选"),"partial select-all restores every category");
+   click("##分类全选");settle();
+   check(!keyui::items.contains("归还")&&keyui::items.contains("##分类/表情"),"clear all keeps menu open");
+   click("##分类/身体");settle();
+   check(keyui::items.contains("归还")&&keyui::items.contains("筛选中"),"only one visible category");
+   dismissFilters();click("筛选中");settle();click("清空筛选");settle();dismissFilters();
+   check(keyui::items.contains("筛选")&&rules==initialRules&&s.documentRevision==initialRevision,
+         "clearing categories never changes active preset or revision");
    const float grabX=bounds.Min.x-ui::S(144);
    io.AddMousePosEvent(grabX,bounds.GetCenter().y);io.AddMouseButtonEvent(0,true);draw();
    io.AddMousePosEvent(grabX-ui::S(80),bounds.GetCenter().y);draw();
