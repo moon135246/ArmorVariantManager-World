@@ -313,7 +313,10 @@ void TargetsPanel(){
   if(Button("暂停变身并编辑")){s.data.transformsEnabled=false;ResetTransforms();Changed("变身已暂停，可以编辑基础显隐");}
  }
  if(!creating&&!g->MeshScoped()){
-  if(ShapeTabs("网格显隐","形态键",shapePage))ImGui::SetScrollY(0);
+  if(ShapeTabs("网格显隐","形态键",shapePage)){
+   s.shapeFreeEdit=true;
+   ImGui::SetScrollY(0);
+  }
   if(shapePage){ShapePanel(*g,readOnly);return;}
  }
  const bool meshGroup=g->MeshScoped()&&!creating;
@@ -658,6 +661,7 @@ static void ManagerFooter(){
 
 void DrawPanel(){
  auto& s=app::Get();std::lock_guard lock(s.mutex);if(!s.loaded||ImGui::GetIO().DisplaySize.x<=30||ImGui::GetIO().DisplaySize.y<=30)return;
+ if(tab!=0||creating||!shapePage)s.shapeFreeEdit=true;
  const float scale=PanelScale();
  paper::Scope theme(s.data.theme,scale);
  // Base style values are in 96-DPI pixels. Keep the content and hit areas

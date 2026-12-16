@@ -406,16 +406,16 @@ void ShapePanel(Group& g,bool readOnly){
   ImGui::TextColored(danger,"待匹配 %u   冲突 %u   已收回 %u",view.missing,view.conflicts,view.returned);
   if(view.returned&&Button("重新接管"))++shape::retry;
  }
- static bool freeEdit=false;
+ auto& freeEdit=Get().shapeFreeEdit;
  const bool compact=freeEdit&&ImGui::GetContentRegionAvail().y<S(235);
  if(compact){
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(6),S(3)});
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{S(6),S(4)});
  }
  float cell=std::max(S(72),(ImGui::GetContentRegionAvail().x-S(94))*.5f);
- if(PartButton("组合选项",!freeEdit,cell))freeEdit=false;
- ImGui::SameLine(0,S(6));
  if(PartButton("自由调节",freeEdit,cell))freeEdit=true;
+ ImGui::SameLine(0,S(6));
+ if(PartButton("组合选项",!freeEdit,cell))freeEdit=false;
  ImGui::SameLine(0,S(6));
  if(PartButton("更多",false,S(82)))ImGui::OpenPopup("形态工具");
  Tip("复制形态、全部跟随和切换动画");

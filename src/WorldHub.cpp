@@ -79,6 +79,7 @@ struct Page {
   auto& s=app::Get();
   std::lock_guard lock(s.mutex);
   s.captureHotkey=false;s.keysPrimed=false;s.keysAllowed=false;
+  s.shapeFreeEdit=true;
  }
 
  void Detach(){

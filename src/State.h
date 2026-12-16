@@ -195,6 +195,7 @@ struct State {
  bool stockMotionChoicesReady=true;
  uint64_t transformEpoch=0;size_t peerCount=0,matchedPeers=0;
  PresetHotkey hotkeyDraft; // Empty scope means the scheme list is open.
+ bool shapeFreeEdit=true; // View choice for this visit only. Never part of a preset.
  bool captureHotkey=false;std::array<bool,256> previousKeys{};bool keysPrimed=false,keysAllowed=false;
 };
 State& Get();

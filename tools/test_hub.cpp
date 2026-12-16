@@ -274,8 +274,15 @@ int wmain(int argc,wchar_t** argv)try{
   auto trim=row;trim.id.signature="trim";trim.key.id=2;trim.key.mesh=1;
   strcpy_s(trim.key.material,"Trim");strcpy_s(trim.key.category,"身体");
   view->rows.push_back(trim);shape::published.store(view);
-  click("形态键");click("自由调节");
-  Check(items.contains("接管"),"native shape page and slider");
+  click("形态键");
+  Check(items.contains("接管")&&items.contains("##形态搜索")&&!items.contains("##作者方案"),"Hub opens on free adjustment");
+  Check(items.at("自由调节").Max.x<items.at("组合选项").Min.x&&
+        items.at("组合选项").Max.x<items.at("更多").Min.x,"Hub free adjustment comes first");
+  preview(L"shape-entry.bmp");
+  click("组合选项");
+  Check(items.contains("##作者方案")&&!items.contains("##形态搜索"),"Hub author options remain accessible");
+  ShowWindow(wnd,SW_HIDE);ShowWindow(wnd,SW_SHOWNOACTIVATE);settle();
+  Check(items.contains("##形态搜索")&&items.contains("接管"),"reopening Hub returns to free adjustment");
   click("接管");
   auto& shapes=Main(ui::outfit).working.shapes;
   Check(shapes.linked.at("Collar")==.25f,"raw key takeover from Hub");

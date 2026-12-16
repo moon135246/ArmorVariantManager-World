@@ -85,11 +85,25 @@
    }
    check(ImGui::GetColorU32(ImGuiCol_InputTextCursor)==originalCursor,"restore caret color outside panel");
    s.data.theme=theme;active=cases[3];ui::shapePage=false;settle();
+   const auto beforeTabs=rules;
+   const auto tabRevision=s.documentRevision;
    click("形态键");settle();
-   check(ui::shapePage&&keyui::items.contains("##作者方案"),"shape page in small window");
+   check(ui::shapePage&&keyui::items.contains("##形态搜索")&&!keyui::items.contains("##作者方案"),
+         "shape page opens directly on free adjustment");
+   check(keyui::items.at("自由调节").Max.x<keyui::items.at("组合选项").Min.x&&
+         keyui::items.at("组合选项").Max.x<keyui::items.at("更多").Min.x,"free adjustment first, options second, tools last");
    std::string fileName="shape_"+std::to_string(int(theme));
+   io.AddMousePosEvent(2,2);settle();capture((fileName+"_entry").c_str());
+   click("组合选项");settle();
+   check(keyui::items.contains("##作者方案")&&!keyui::items.contains("##形态搜索"),"author options remain selected during editing");
    capture((fileName+"_options").c_str());
+   page=3;settle();page=0;settle();
+   check(keyui::items.contains("##形态搜索"),"returning from another page restores free adjustment");
+   click("组合选项");settle();click("网格显隐");settle();click("形态键");settle();
+   check(keyui::items.contains("##形态搜索"),"returning from meshes restores free adjustment");
+   click("组合选项");settle();
    click("自由调节");settle();
+   check(rules==beforeTabs&&s.documentRevision==tabRevision,"navigation does not change shape bindings or mark the preset dirty");
    check(keyui::items.contains("##形态搜索")&&keyui::items.contains("归还"),"shape sliders available");
    auto bounds=keyui::items.at("归还");
    check(bounds.Min.x>0&&bounds.Max.x<active.x&&bounds.Max.y<active.y,"return button in viewport");
