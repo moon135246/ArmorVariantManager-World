@@ -296,6 +296,16 @@ int wmain(int argc,wchar_t** argv)try{
   SendMessageW(wnd,WM_LBUTTONDOWN,MK_LBUTTON,outside);frame();
   SendMessageW(wnd,WM_LBUTTONUP,0,outside);settle();
   Check(!items.contains("##全部分类")&&!items.contains("##分类全选"),"dismiss Hub popup");
+  click("##形态搜索");
+  preview(L"caret-start.bmp");
+  for(wchar_t c:std::wstring(L"Collar"))SendMessageW(wnd,WM_CHAR,c,1);
+  settle();
+  Check(items.contains("接管")&&!ui::NativeInputActive(),"Hub search uses its own text cursor");
+  preview(L"caret-typed.bmp");
+  click("筛选");click("清空筛选");
+  SendMessageW(wnd,WM_MOUSEMOVE,0,outside);frame();
+  SendMessageW(wnd,WM_LBUTTONDOWN,MK_LBUTTON,outside);frame();
+  SendMessageW(wnd,WM_LBUTTONUP,0,outside);settle();
   click("组合选项");click("网格显隐");
   shape::published.store({});
  }

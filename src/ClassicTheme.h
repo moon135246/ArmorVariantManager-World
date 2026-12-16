@@ -88,6 +88,7 @@ public:
         const auto& c = PaletteFor(theme);
         colors = &c;
         color(ImGuiCol_Text, c.text); color(ImGuiCol_TextDisabled, c.muted);
+        color(ImGuiCol_InputTextCursor, c.text);
         color(ImGuiCol_WindowBg, c.window); color(ImGuiCol_ChildBg, IsGlass()?0:c.panel);
         color(ImGuiCol_PopupBg, c.panel); color(ImGuiCol_TitleBg, c.title);
         color(ImGuiCol_TitleBgActive, c.title); color(ImGuiCol_TitleBgCollapsed, c.title);

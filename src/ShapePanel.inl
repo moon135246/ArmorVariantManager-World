@@ -74,14 +74,14 @@ struct ShapeFilter {
  std::string mesh,scope;
  // New categories are visible by default. Brief gaps during a rescan must
  // not restore categories the user hid on this outfit.
- std::set<std::string,std::less<>> excluded;
+ std::set<std::string,std::less<>> excluded{"脸型","表情","未分类"};
  int slot=-1;
  char query[192]{};
  bool modified=false;
  std::set<std::string> expanded;
 };
 const char* ShapeCategory(const WSK_Key& key){
- return *key.category?key.category:"未分类";
+ return !*key.category||!strcmp(key.category,"不分类")?"未分类":key.category;
 }
 // Keep the original full-width combo rows, including the native hover,
 // keyboard and scrolling behavior. Reserve the right edge for the check.
@@ -163,7 +163,12 @@ bool ShapeFilters(ShapeFilter& f,const shape::View& view){
  ShapeFilterMenu("全部网格",f.mesh,meshes,width);
  PanelCheckbox("仅已修改",&f.modified);
  ImGui::TextWrapped("筛选只影响列表。同名键的总值作用于本套装备中所有跟随的网格。");
- if(Button("清空筛选")){auto open=std::move(f.expanded);f={};f.scope=outfit;f.expanded=std::move(open);}
+ const bool clear=Button("清空筛选");
+ ImGui::SameLine();
+ if(Button("恢复默认")||clear){
+  auto open=std::move(f.expanded);f={};f.scope=outfit;f.expanded=std::move(open);
+  if(clear)f.excluded.clear();
+ }
  ImGui::EndPopup();
  return !categories.empty()&&std::all_of(categories.begin(),categories.end(),[&](auto& name){return f.excluded.contains(name);});
 }
