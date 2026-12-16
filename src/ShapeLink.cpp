@@ -38,6 +38,7 @@ struct Session {
  std::vector<WSK_Key> keys;
  std::vector<WSK_Entry> catalog;
  std::map<ShapeId,unsigned> index;
+ std::map<Intent::Link,std::vector<unsigned>> relative;
  std::vector<Piece> parts;
  Batch sent,returned;
  uint64_t renewed{},lastRead{},lastCatalog{};
@@ -70,6 +71,11 @@ bool ReadKeys(const WSK_API& a,Session& s,const Plan& plan,uint64_t now){
   auto [it,ok]=s.index.emplace(std::move(id),k.id);
   if(!ok||k.flags&WSK_AMBIGUOUS)it->second=0;
  }
+ // Build after ambiguity detection. Never fan out to a duplicate identity,
+ // another outfit, a separator or an absolute animation track.
+ s.relative.clear();
+ for(auto& [id,index]:s.index)if(index&&!id.absolute)
+  s.relative[{id.part,id.path,ShapeName(id.name)}].push_back(index);
  s.keys=std::move(keys);
  return true;
 }
@@ -80,9 +86,22 @@ bool Catalog(const WSK_API& a,Session& s,const WSK_Actor& actor,uint64_t now,boo
 }
 Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& report){
  Batch want;
+ for(auto& [link,v]:intent.linked){
+  auto found=s.relative.find(link);
+  if(found==s.relative.end())continue; // a channel need not exist on every piece
+  for(auto index:found->second){
+   const auto& k=s.keys[index-1];
+   want[{WSK_VALUE,index,{}}]={{},std::clamp(v.value,k.low,k.high),v.timing};
+  }
+ }
  for(auto& [id,v]:intent.values){
   auto found=s.index.find(id);
   if(found==s.index.end()||!found->second){++report.missing;continue;}
+  // Keep group priority; within the same group an individual value wins.
+  if(!id.absolute&&!intent.linked.empty()){
+   auto master=intent.linked.find({id.part,id.path,ShapeName(id.name)});
+   if(master!=intent.linked.end()&&master->second.rank<v.rank)continue;
+  }
   const auto& k=s.keys[found->second-1];
   want[{WSK_VALUE,k.id,{}}]={{},std::clamp(v.value,k.low,k.high),v.timing};
  }
@@ -193,7 +212,7 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
  for(auto& plan:plans){
   const auto& intent=plan.intent;
   const bool localView=plan.local&&inspect;
-  if(!localView&&intent.values.empty()&&intent.groups.empty()&&intent.preset.empty())continue;
+  if(!localView&&intent.linked.empty()&&intent.values.empty()&&intent.groups.empty()&&intent.preset.empty())continue;
   auto matches=[&](const WSK_Actor& actor){return plan.Matches(actor);};
   if(std::count_if(roster.begin(),roster.end(),matches)!=1)continue;
   auto& actor=*std::find_if(roster.begin(),roster.end(),matches);
@@ -205,7 +224,8 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
   if(s.target.revision!=actor.target.revision||!SameParts(plan.parts,s.parts)){
    Drop(a,s);s.target=actor.target;
   }
-  if(s.keys.empty()||(localView&&(now-s.lastRead>=(intent.values.size()>16?200u:500u)||s.currentPreset!=actor.preset))){
+  const bool bulk=!intent.linked.empty()||intent.values.size()>16;
+  if(s.keys.empty()||(localView&&(now-s.lastRead>=(bulk?200u:500u)||s.currentPreset!=actor.preset))){
    if(!ReadKeys(a,s,plan,now))continue;
   }
   if(s.index.empty())continue;
@@ -223,7 +243,7 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
    for(auto& [id,key]:s.index){
     if(!key){++screen->missing;continue;}
     auto k=s.keys[key-1];
-    if(intent.values.size()<=16&&want.contains({WSK_VALUE,key,{}})&&a.get(s.target,key,&k)<0)continue;
+    if(!bulk&&want.contains({WSK_VALUE,key,{}})&&a.get(s.target,key,&k)<0)continue;
     screen->rows.push_back({id,k});
    }
   }

@@ -14,6 +14,10 @@ struct Intent {
  using Rank=std::tuple<int,int,size_t>;
  struct Value {float value;ShapeTransition timing;Rank rank;};
  struct Option {ShapeOption option;ShapeTransition timing;Rank rank;};
+ // Resolve each piece's effective preset independently (including WMP).
+ // The actual channels are only known after matching the actor and mount.
+ using Link=std::tuple<uint32_t,std::string,std::string>; // part, logical model path, channel
+ std::map<Link,Value> linked;
  std::map<ShapeId,Value> values;
  std::map<std::string,Option> groups;
  std::string preset;
@@ -34,6 +38,11 @@ struct Intent {
    for(auto& [name,option]:rules.groups){
     auto pos=groups.find(name);
     if(pos==groups.end()||order<pos->second.rank)groups[name]={option,fade,order};
+   }
+   for(auto& [name,v]:rules.linked){
+    Link id{piece.part,piece.path,name};
+    auto pos=linked.find(id);
+    if(pos==linked.end()||order<pos->second.rank)linked[id]={v,fade,order};
    }
    for(auto& [id,v]:rules.values){
     if(id.part!=piece.part||id.path!=piece.path)continue;

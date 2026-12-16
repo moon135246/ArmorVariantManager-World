@@ -31,11 +31,17 @@ void Profiles(){
  base.preset="造型";base.groups["衣领"]={"造型","",1};
  base.values[key]=0;base.values[{1,file,"clip","@time",true}]=12.375f;
  base.transition={2,410,680,3};
+ std::ostringstream old;WriteDocument(old,s.data,true);
+ std::istringstream legacy(old.str());Document restored;
+ check(old.str().find("SHLINK")==std::string::npos&&ReadDocument(legacy,restored,false)&&
+  restored.groups[1].working.shapes==base,"pre-link SHKEY values stay exact");
+ base.linked["Size"]=.6123456f;
  check(SavePreset(group,"A"),"save A");
  const auto a=group.selected;
  auto first=base;
  base.groups["衣领"].option="展开";base.groups["衣领"].strength=.65f;
  base.values[key]=.7891234f;
+ base.linked["Size"]=0.f;
  check(SavePreset(group,"B"),"save B");
  const auto b=group.selected;
  base.values[key]=-.1234567f;
@@ -55,6 +61,12 @@ void Profiles(){
  auto bad=os.str();auto pos=bad.find("SHKEY ");check(pos!=std::string::npos,"contains SHKEY");
  bad.insert(pos,bad.substr(pos,bad.find('\n',pos)-pos+1));
  std::istringstream duplicate(bad);check(!ReadDocument(duplicate,read),"reject duplicate key");
+ bad=os.str();pos=bad.find("SHLINK ");check(pos!=std::string::npos,"contains master value");
+ auto line=bad.substr(pos,bad.find('\n',pos)-pos+1);
+ for(auto invalid:{line+line,line+"SHLINK 2 0 \"\" 1\n",line+"SHLINK 2 0 \"X\" nan\n"}){
+  std::istringstream malformed(bad.substr(0,pos)+invalid+bad.substr(pos+line.size()));
+  check(!ReadDocument(malformed,read),"reject malformed linked key");
+ }
  check(Save()&&ExportProfile(scope,"both"),"save and export");
  s.data.hotkeysEnabled=true;s.data.transformsEnabled=false;
  group.working.shapes={};s.dirty=false;
@@ -73,15 +85,19 @@ void Profiles(){
  check(ApplyProfile(other.equip,"both.wdp"),"template to another equipment");
  ShapeId remapped=key;remapped.path=other.relativePath;
  check(std::any_of(d.groups.begin(),d.groups.end(),[&](auto& g){
-  return g.name=="形态"&&g.scope==other.equip&&g.presets.back().rules.shapes.values.contains(remapped);
+  return g.name=="形态"&&g.scope==other.equip&&g.presets.back().rules.shapes.values.contains(remapped)&&
+    g.presets.back().rules.shapes.linked==second.linked;
  }),"unique part rebind keeps signature and raw name");
  auto pureModel=Body();pureModel.equip="pl107_0000";pureModel.relativePath=R"(pl\f_equip\pl107_0000\body\mod\f_body107_0000)";
  s.models.push_back(pureModel);Main(pureModel.equip);
  uint64_t only{};
  check(CreateGroup("仅形态",pureModel.equip,true,{},only,true),"shape-only global");
- auto& g=*Find(only);g.working.shapes.groups["作者"]={"A","微笑",1};
+ auto& g=*Find(only);g.working.shapes.linked["Smile"]=0;
  check(SavePreset(g,"微笑")&&ExportProfile(pureModel.equip,"shapes-only")&&
-       ApplyProfile(pureModel.equip,"shapes-only.wdp"),"shape-only WDP without any mesh rules");
+       ApplyProfile(pureModel.equip,"shapes-only.wdp"),"linked-only WDP without any mesh rules");
+ check(std::any_of(d.groups.begin(),d.groups.end(),[](auto& group){
+  return group.name=="仅形态"&&group.working.shapes.linked.at("Smile")==0.f;
+ }),"linked zero survives import");
 }
 ActorFrame Frame(std::shared_ptr<Model> model,unsigned actor,bool local){
  ActorFrame f;f.instance.local=local;auto& o=f.instance.outfit;o.ready=true;o.entity=actor;
@@ -93,6 +109,8 @@ ActorFrame Frame(std::shared_ptr<Model> model,unsigned actor,bool local){
 void Policies(){
  Document d;Group g;g.id=1;g.main=true;g.scope=scope;g.name="main";
  g.working.shapes.values[key]=.25f;Preset p;p.id=2;p.name="hurt";p.rules.shapes.values[key]=1;
+ const shape::Intent::Link link{1,file,"Corset"};
+ g.working.shapes.linked["Corset"]=.4f;p.rules.shapes.linked["Corset"]=.8f;
  g.presets.push_back(p);d.groups.push_back(g);
  TransformRule r;r.id=3;r.name="hp";r.scope=scope;r.condition.kind=ConditionKind::Health;r.condition.healthMax=50;r.targets.push_back({1,2});
  d.transforms.push_back(r);
@@ -101,9 +119,12 @@ void Policies(){
  TransformRuntime rt;PlayerPolicyController controller;shape::Scene scene;
  auto build=[&](){controller.Build({local,peer,npc},local.instance.outfit,d,rt,{scope},1,100,true,&scene);};
  build();check(scene.size()==3,"one plan per actor");
+ check(scene[0].intent.linked.at(link).value==.4f&&scene[1].intent.linked.at(link).value==.8f&&
+       scene[2].intent.linked.at(link).value==.4f,"independent conditional master by actor");
  check(scene[0].intent.values.at(key).value==.25f&&scene[1].intent.values.at(key).value==1&&scene[2].intent.values.at(key).value==.25f,"peer uses own health; NPC inherits base");
  check(scene[0].intent.values.at(key).timing.enter==d.dissolveMs,"follow dissolve");
  rt.previewPresets[1]={2,{}};build();check(scene[0].intent.values.at(key).value==1&&scene[2].intent.values.at(key).value==.25f,"preview isolated");
+ check(scene[0].intent.linked.at(link).value==.8f&&scene[2].intent.linked.at(link).value==.4f,"preview master stays local");
  rt={};d.dissolveEnabled=false;
  g.main=false;g.id=4;g.working.shapes.values[key]=.5f;d.groups.push_back(g);
  g.id=5;g.working.shapes.values[key]=.75f;d.groups.push_back(g);build();
@@ -123,8 +144,9 @@ void Policies(){
   WSK_Actor who{};who.target={i,1};who.kind=WSK_PEER;who.actor=scene[i].actor;
   who.slot=unsigned(i-1);who.token=scene[i].token;who.record=scene[i].record;
   check(scene[i].Matches(who)&&scene[i].intent.values.at(key).value==(i%2?1.f:.25f),"individual peer decisions");
+  check(scene[i].intent.linked.at(link).value==(i%2?.8f:.4f),"individual peer master");
  }
- d.enabled=false;build();check(scene[0].intent.values.empty(),"pause clears intent");
+ d.enabled=false;build();check(scene[0].intent.values.empty()&&scene[0].intent.linked.empty(),"pause clears intent");
 }
 // Small stateful ABI double. Keep lease revocation distinct from a failed scan.
 WSK_Actor person{};
@@ -217,10 +239,68 @@ void LeaseTest(){
  sample.flags=0;person.target.revision=++generation;tick();check(held.size()==2,"missing key restored after remount");
  Sync(nullptr,{},time+1,false);
 }
+void LinkedTest(){
+ using namespace shape;
+ static std::vector<WSK_Key> keys;
+ static std::map<unsigned,float> active;
+ auto a=Double();
+ a.keys=[](WSK_Target,WSK_Key* p,unsigned n){
+  if(n>=keys.size())std::copy(keys.begin(),keys.end(),p);
+  return int(keys.size());
+ };
+ a.submit=[](const char*,WSK_Target,const WSK_Edit* edits,unsigned n,WSK_Result* results){
+  for(unsigned i=0;i<n;i++){
+   auto& e=edits[i];check(e.op==WSK_VALUE,"only individual ABI edits");++writes;
+   if(e.release)active.erase(e.key);else active[e.key]=e.value;
+   results[i].status=WSK_OK;
+  }
+  return 0;
+ };
+ a.release=[](const char*,WSK_Target){active.clear();return 0;};
+ a.claims=[](WSK_Target,WSK_Claim* p,unsigned n){
+  unsigned i=0;
+  for(auto& [id,v]:active)if(i<n){
+   auto& c=p[i++];c.op=WSK_VALUE;c.key=id;c.value=v;strcpy_s(c.owner,"WorldDiff");
+  }
+  return int(active.size());
+ };
+ person={};person.actor=99;person.kind=WSK_LOCAL;person.target={77,++generation};
+ Scene plans(1);auto& plan=plans.front();plan.actor=99;plan.local=true;
+ plan.parts={{1,200,400,file}};
+ auto add=[&](const char* name,const char* signature,unsigned flags=0){
+  auto& k=keys.emplace_back(sample);
+  k.id=unsigned(keys.size());k.flags=flags;
+  strcpy_s(k.name,name);strcpy_s(k.signature,signature);strcpy_s(k.alias,"Size");
+ };
+ add("Size","stable");add("Size_LOD1","cloth");keys.back().high=.55f;
+ add("Size","skin");add("Size","ambiguous",WSK_AMBIGUOUS);
+ add("Size","duplicate");add("Size","duplicate");add("size","case");add("Body.Size","prefix");
+ add("@time","time",WSK_ABSOLUTE);add("Size","separator",WSK_SEPARATOR);
+ add("Size","other");keys.back().model=901;
+ const Intent::Link link{1,file,"Size"};
+ auto& cmd=plan.intent.linked[link];cmd={.6f,{}, {1,0,0}};
+ uint64_t now=4000;
+ auto tick=[&]{Sync(&a,plans,now+=100,false);};
+ tick();
+ check(active.size()==3&&active.at(1)==.6f&&active.at(2)==.55f&&active.at(3)==.6f,
+       "master fans out to unique matching mesh channels only, with per-key limits");
+ const auto sent=writes;tick();tick();tick();check(writes==sent,"renew without restarting interpolation");
+ plan.intent.values[key]={0.f,{},cmd.rank};cmd.value=.8f;tick();
+ check(active.at(1)==0&&active.at(3)==.8f,"explicit zero overrides master");
+ plan.intent.values[key].rank={2,0,0};tick();check(active.at(1)==.8f,"higher group still wins");
+ plan.intent.values.clear();cmd.value=-.4f;tick();
+ check(active.at(1)==-.4f&&active.at(2)==-.4f,"rejoin and reverse");
+ add("Size_lOd12","remount");person.target.revision=++generation;tick();
+ check(active.size()==4&&active.at(unsigned(keys.size()))==-.4f,"new mesh follows after remount");
+ plan.intent.values[key]={.3f,{},cmd.rank};plan.intent.linked.clear();tick();
+ check(active.size()==1&&active.at(1)==.3f,"releasing master keeps independent mesh");
+ plan.intent.values.clear();tick();check(active.empty(),"release final independent mesh");
+ Sync(nullptr,{},now+1,false);
+}
 }
 int main(){
  try{
-  Profiles();Policies();LeaseTest();
+  Profiles();Policies();LeaseTest();LinkedTest();
   std::cout<<"PASS "<<count<<" shape checks: storage, presets, hotkeys, preview, per-actor plans, ABI and leases\n";return 0;
  }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

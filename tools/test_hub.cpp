@@ -256,14 +256,20 @@ int wmain(int argc,wchar_t** argv)try{
   shape::Row row;row.id={1,state.models.front().relativePath,"body","Collar",false};
   row.key.id=1;row.key.low=-1;row.key.high=2;row.key.target=.25f;
   strcpy_s(row.key.alias,"衣领");strcpy_s(row.key.name,"Collar");strcpy_s(row.key.material,"Coat");
-  view->rows.push_back(row);shape::published.store(view);
+  view->rows.push_back(row);
+  auto trim=row;trim.id.signature="trim";trim.key.id=2;trim.key.mesh=1;
+  strcpy_s(trim.key.material,"Trim");view->rows.push_back(trim);shape::published.store(view);
   click("形态键");click("自由调节");
   Check(items.contains("接管"),"native shape page and slider");
   click("接管");
   auto& shapes=Main(ui::outfit).working.shapes;
-  Check(shapes.values.contains(row.id)&&shapes.values.at(row.id)==.25f,"raw key takeover from Hub");
+  Check(shapes.linked.at("Collar")==.25f,"raw key takeover from Hub");
+  click("展开");click("独立");
+  Check(shapes.values.size()==1&&shapes.values.begin()->second==.25f,"independent mesh through Hub");
   preview(L"shapes.bmp");
-  click("归还");Check(shapes.values.empty(),"release from Hub");
+  click("跟随");Check(shapes.values.empty()&&shapes.linked.at("Collar")==.25f,"rejoin master from Hub");
+  click("收起");
+  click("归还");Check(shapes.linked.empty()&&shapes.values.empty(),"release from Hub");
   click("组合选项");click("网格显隐");
   shape::published.store({});
  }

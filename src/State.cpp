@@ -283,7 +283,7 @@ bool ReadDocument(std::istream& f,Document& result,bool startupDefaults){
        (g.MeshScoped()&&x.motionKind==g.motionKind&&x.motionId==g.motionId&&x.scope==g.scope))valid=false;
    d.groups.push_back(std::move(g));
   }
-  else if(version>=149&&(tag=="SHAPES"||tag=="SHGROUP"||tag=="SHKEY")){
+  else if(version>=149&&(tag=="SHAPES"||tag=="SHGROUP"||tag=="SHKEY"||tag=="SHLINK")){
    uint64_t gid=0;if(!(in>>gid))return false;
    auto g=std::find_if(d.groups.begin(),d.groups.end(),[&](const auto& x){return x.id==gid;});
    if(g==d.groups.end()||!ReadShapeRecord(in,tag,*g,shapeHeaders))return false;

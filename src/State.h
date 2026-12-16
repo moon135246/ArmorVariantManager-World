@@ -26,6 +26,15 @@ struct ShapeId {
  bool absolute{};
  auto operator<=>(const ShapeId&)const=default;
 };
+// Only strip a trailing numeric LOD tag. Dots, case and translated labels
+// are not reliable evidence that two World channels have the same meaning.
+inline std::string ShapeName(const std::string& raw){
+ auto pos=raw.find_last_not_of("0123456789");
+ if(pos!=std::string::npos&&pos>=4&&pos+1<raw.size()&&raw[pos-3]=='_'&&
+    (raw[pos-2]=='L'||raw[pos-2]=='l')&&(raw[pos-1]=='O'||raw[pos-1]=='o')&&
+    (raw[pos]=='D'||raw[pos]=='d'))return raw.substr(0,pos-3);
+ return raw;
+}
 struct ShapeTransition {
  int mode=0,enter=900,exit=900,curve=1; // follow dissolve, instant, independent
  bool operator==(const ShapeTransition&)const=default;
@@ -38,10 +47,13 @@ struct ShapeOption {
 struct ShapeRules {
  std::string preset;
  std::map<std::string,ShapeOption> groups;
+ // An outfit-wide relative value and any more specific mesh overrides.
+ // Old SHKEY records remain exact bindings, even when their values differ.
+ std::map<std::string,float> linked;
  std::map<ShapeId,float> values;
  ShapeTransition transition;
  bool operator==(const ShapeRules&)const=default;
- bool Empty()const{return preset.empty()&&groups.empty()&&values.empty()&&transition==ShapeTransition{};}
+ bool Empty()const{return preset.empty()&&groups.empty()&&linked.empty()&&values.empty()&&transition==ShapeTransition{};}
 };
 struct Rules {
  bool operator==(const Rules&)const=default;

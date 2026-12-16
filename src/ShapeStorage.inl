@@ -6,6 +6,8 @@ static void WriteShapes(std::ostream& f,const ShapeRules& s,uint64_t gid,uint64_
  const auto precision=f.precision(std::numeric_limits<float>::max_digits10);
  for(auto& [name,o]:s.groups)
   f<<"SHGROUP "<<gid<<' '<<pid<<' '<<std::quoted(name)<<' '<<std::quoted(o.preset)<<' '<<std::quoted(o.option)<<' '<<o.strength<<'\n';
+ for(auto& [name,v]:s.linked)
+  f<<"SHLINK "<<gid<<' '<<pid<<' '<<std::quoted(name)<<' '<<v<<'\n';
  for(auto& [k,v]:s.values)
   f<<"SHKEY "<<gid<<' '<<pid<<' '<<k.part<<' '<<std::quoted(k.path)<<' '<<std::quoted(k.signature)<<' '<<std::quoted(k.name)<<' '<<k.absolute<<' '<<v<<'\n';
  f.precision(precision);
@@ -32,6 +34,9 @@ static bool ReadShapeRecord(std::istream& in,const std::string& tag,Group& group
   std::string name;ShapeOption o;
   if(!field(name)||!field(o.preset,64,true)||!field(o.option,64,true)||!(in>>o.strength)||
      !std::isfinite(o.strength)||o.strength<0||o.strength>1||!s.groups.emplace(name,o).second)return false;
+ }else if(tag=="SHLINK"){
+  std::string name;float value;
+  if(!field(name)||!(in>>value)||!std::isfinite(value)||!s.linked.emplace(name,value).second)return false;
  }else{
   ShapeId k;float value;
   if(!(in>>k.part)||k.part>=5||!field(k.path,256)||!field(k.signature,192)||!field(k.name)||

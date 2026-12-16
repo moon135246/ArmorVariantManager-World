@@ -74,7 +74,8 @@ struct ShapeFilter {
  std::string category,mesh,scope;
  int slot=-1;
  char query[192]{};
- bool modified=false,merge=false;
+ bool modified=false;
+ std::set<std::string> expanded;
 };
 std::string ShapeMesh(const shape::Row& r){
  return std::string(PartName(int(r.id.part)))+" · "+r.key.material+" #"+std::to_string(r.key.mesh+1);
@@ -96,7 +97,7 @@ void ShapeFilters(ShapeFilter& f,const shape::View& view){
  }
  if(!categories.contains(f.category))f.category.clear();
  if(!meshes.contains(f.mesh))f.mesh.clear();
- const bool filtered=f.modified||f.merge||f.slot>=0||!f.category.empty()||!f.mesh.empty();
+ const bool filtered=f.modified||f.slot>=0||!f.category.empty()||!f.mesh.empty();
  ImGui::SetNextItemWidth(std::max(S(70),ImGui::GetContentRegionAvail().x-S(88)));
  TextField("##形态搜索","搜索中文名、原名或备注",f.query,sizeof(f.query));
  ImGui::SameLine(0,S(6));
@@ -112,90 +113,203 @@ void ShapeFilters(ShapeFilter& f,const shape::View& view){
  }
  ShapeFilterMenu("全部网格",f.mesh,meshes,width);
  PanelCheckbox("仅已修改",&f.modified);
- ImGui::SameLine();
- PanelCheckbox("合并同名键",&f.merge);
- Tip("合并当前筛选中的同名相对键，分别按模型范围限幅。绝对时间逐网格编辑。");
- if(Button("清空筛选")){f={};f.scope=outfit;}
+ ImGui::TextWrapped("筛选只影响列表。同名键的总值作用于本套装备中所有跟随的网格。");
+ if(Button("清空筛选")){auto open=std::move(f.expanded);f={};f.scope=outfit;f.expanded=std::move(open);}
  ImGui::EndPopup();
 }
-using ShapeRows=std::vector<const shape::Row*>;
-std::vector<ShapeRows> ShapeList(const ShapeRules& r,const shape::View& view,const ShapeFilter& f){
- std::vector<ShapeRows> list;
+struct ShapeChannel {
+ std::string name;
+ std::vector<const shape::Row*> rows;
+ bool visible=false;
+};
+std::vector<ShapeChannel> ShapeList(const ShapeRules& r,const shape::View& view,const ShapeFilter& f){
+ std::vector<ShapeChannel> list;
  std::map<std::string,size_t> combined;
  const std::string needle=Lower(f.query);
  for(auto& row:view.rows){
   auto& id=row.id;auto& k=row.key;
-  if(Equip(id.path)!=outfit||(f.slot>=0&&int(id.part)!=f.slot)||
-     (!f.category.empty()&&f.category!=k.category)||(!f.mesh.empty()&&f.mesh!=ShapeMesh(row))||
-     (f.modified&&!r.values.contains(id)))continue;
-  if(!needle.empty()&&Lower(id.name+" "+k.alias+" "+k.note).find(needle)==std::string::npos)continue;
-  if(f.merge&&!id.absolute){
-   auto [pos,added]=combined.emplace(id.name,list.size());
-   if(!added){list[pos->second].push_back(&row);continue;}
+  if(Equip(id.path)!=outfit)continue;
+  size_t index=list.size();
+  if(id.absolute)list.push_back({id.name,{}});
+  else{
+   auto name=ShapeName(id.name);
+   auto [pos,added]=combined.emplace(name,index);
+   if(added)list.push_back({std::move(name),{}});
+   index=pos->second;
   }
-  list.push_back({&row});
+  // Keep every member, even when the search only matches a single mesh's alias.
+  auto& channel=list[index];
+  channel.rows.push_back(&row);
+  if(channel.visible||(f.slot>=0&&int(id.part)!=f.slot)||
+     (!f.category.empty()&&f.category!=k.category)||(!f.mesh.empty()&&f.mesh!=ShapeMesh(row))||
+     (f.modified&&!r.values.contains(id)&&(id.absolute||!r.linked.contains(channel.name))))continue;
+  if(needle.empty()||Lower(id.name+" "+k.alias+" "+k.note).find(needle)!=std::string::npos)
+   channel.visible=true;
  }
+ std::erase_if(list,[](auto& c){return !c.visible;});
  return list;
 }
-void SetShapeRows(ShapeRules& r,const ShapeRows& rows,std::optional<float> value){
+struct ShapeControl {
+ float value{},low{},high{};
+ size_t pins{};
+ bool master{},assigned{},mixed{},expandable{};
+};
+ShapeControl ShapeState(const ShapeRules& r,const ShapeChannel& c,const shape::Row* child){
+ const auto& row=child?*child:*c.rows.front();
+ const auto& key=row.key;
+ auto shared=r.linked.find(c.name);
+ const bool linked=!row.id.absolute&&shared!=r.linked.end();
+ auto exact=r.values.find(row.id);
+ ShapeControl s;
+ s.low=key.low;s.high=key.high;
+ s.assigned=exact!=r.values.end();
+ s.value=s.assigned?exact->second:linked?std::clamp(shared->second,key.low,key.high):key.target;
+ // Keep legacy single-mesh bindings exact. A new relative control follows
+ // future matching meshes even if the current mount only has one channel.
+ s.master=!child&&!row.id.absolute&&(linked||c.rows.size()>1||!s.assigned);
+ if(!s.master)return s;
+ s.assigned=linked;
+ const float first=s.value;
+ bool follower=false;
+ for(auto p:c.rows){
+  const auto& k=p->key;
+  s.low=std::min(s.low,k.low);s.high=std::max(s.high,k.high);
+  auto pin=r.values.find(p->id);
+  float v;
+  if(pin!=r.values.end()){v=pin->second;++s.pins;}
+  else{
+   v=linked?std::clamp(shared->second,k.low,k.high):k.target;
+   if(!follower){s.value=v;follower=true;}
+  }
+  if(std::abs(v-first)>1e-6f)s.mixed=true;
+ }
+ if(linked)s.value=shared->second;
+ s.expandable=c.rows.size()>1||s.pins!=0;
+ return s;
+}
+void SetShapeValue(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,
+                   const ShapeControl& s,std::optional<float> value,bool unify=false){
  if(value&&!std::isfinite(*value))return;
- for(auto* row:rows){
-  if(value)r.values[row->id]=std::clamp(*value,row->key.low,row->key.high);
-  else r.values.erase(row->id);
+ if(value)*value=std::clamp(*value,s.low,s.high);
+ if(s.master){
+  if(value)r.linked[c.name]=*value;
+  else r.linked.erase(c.name);
+  if(unify&&value)for(auto p:c.rows)r.values.erase(p->id);
+ }else{
+  auto& id=(child?child:c.rows.front())->id;
+  if(value)r.values[id]=*value;
+  else r.values.erase(id);
  }
  Changed();
 }
-void ShapeSlider(ShapeRules& r,const ShapeRows& rows){
- auto& row=*rows.front();auto& k=row.key;
- ImGui::PushID(int(k.id));
- auto it=r.values.find(row.id);
- float value=it!=r.values.end()?it->second:k.target;
- float low=k.low,high=k.high;
- size_t changed=0;
- for(auto p:rows){
-  low=std::min(low,p->key.low);high=std::max(high,p->key.high);
-  changed+=r.values.contains(p->id);
- }
- std::string title=row.id.absolute?"绝对时间 · @time":*k.alias?std::string(k.alias)+" · "+k.name:k.name;
- if(rows.size()>1)title="["+std::to_string(rows.size())+"] "+title;
- ImGui::TextColored(changed?accent:ImGui::GetStyleColorVec4(ImGuiCol_Text),"%s",title.c_str());
- if(ImGui::IsItemHovered()){
-  ImGui::BeginTooltip();ImGui::TextUnformatted(title.c_str());
-  for(auto p:rows)ImGui::Text("%s  [%.3f, %.3f]  %s",ShapeMesh(*p).c_str(),p->key.low,p->key.high,p->key.note);
-  ImGui::EndTooltip();
- }
- ImGui::TextDisabled("%s  ·  %.3f → %.3f  ·  %s",ShapeMesh(row).c_str(),k.current,k.target,*k.owner?k.owner:"跟随");
- if(ImGui::IsItemHovered()){
-  ImGui::BeginTooltip();
-  for(auto p:rows){
-   auto& item=p->key;
-   ImGui::Text("%s   当前 %.3f   目标 %.3f   %s",ShapeMesh(*p).c_str(),item.current,item.target,*item.owner?item.owner:"跟随");
+void ShapeCaption(const std::string& text,float width,float height,const ImVec4& color){
+ auto start=ImGui::GetCursorScreenPos();
+ ImGui::Dummy({width,height});
+ start.y+=(height-ImGui::GetTextLineHeight())*.5f;
+ ImGui::PushStyleColor(ImGuiCol_Text,color);
+ ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),start,
+  {start.x+width,start.y+ImGui::GetTextLineHeight()},start.x+width,text.c_str(),nullptr,nullptr);
+ ImGui::PopStyleColor();
+}
+void ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,ShapeFilter& f){
+ const auto& row=child?*child:*c.rows.front();
+ const auto& k=row.key;
+ auto s=ShapeState(r,c,child);
+ const bool allPinned=s.master&&s.pins==c.rows.size();
+ ImGui::PushID(int(k.id));ImGui::PushID(child?1:0);
+ if(child)ImGui::Indent(S(15));
+ std::string title;
+ if(child)title=std::string(s.assigned?"独立  ":"跟随  ")+ShapeMesh(row);
+ else if(row.id.absolute)title="绝对时间 · @time";
+ else title=*k.alias&&c.name!=k.alias?std::string(k.alias)+" · "+c.name:c.name;
+ const float button=S(64),gap=S(6);
+ float width=ImGui::GetContentRegionAvail().x;
+ const float height=ImGui::GetTextLineHeight()+S(2);
+ if(s.expandable){
+  const bool open=f.expanded.contains(c.name);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(4),S(1)});
+  if(PartButton(open?"收起":"展开",open,S(50))){
+   if(open)f.expanded.erase(c.name);else f.expanded.insert(c.name);
   }
+  ImGui::PopStyleVar();
+  ImGui::SameLine(0,gap);
+ }
+ std::string info;
+ if(s.expandable){
+  if(s.mixed)info="多值 · ";
+  info+=std::to_string(c.rows.size())+" 网格";
+  if(s.pins)info+=" · "+std::to_string(s.pins)+" 独立";
+ }else{
+  char state[128];
+  snprintf(state,sizeof(state),"%.2f → %.2f  ·  %s",k.current,k.target,*k.owner?k.owner:"原生");
+  info=child?std::string(state):ShapeMesh(row);
+ }
+ const float space=ImGui::GetContentRegionAvail().x-gap;
+ const float detail=std::min(space*(child?.44f:.55f),ImGui::CalcTextSize(info.c_str()).x+1);
+ ShapeCaption(title,space-detail,height,s.assigned||s.pins?accent:ImGui::GetStyleColorVec4(ImGuiCol_Text));
+ const bool hover=ImGui::IsItemHovered();
+ ImGui::SameLine(0,gap);
+ ShapeCaption(info,detail,height,ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+ if(hover||ImGui::IsItemHovered()){
+  ImGui::BeginTooltip();ImGui::TextUnformatted(title.c_str());ImGui::TextUnformatted(info.c_str());
+  ImGui::Text("%s   [%.3f, %.3f]",row.id.name.c_str(),s.low,s.high);
+  if(*k.note)ImGui::TextUnformatted(k.note);
+  if(s.expandable)ImGui::TextUnformatted("总值调整本套装备所有跟随网格。独立值保留，各网格按自己的范围限幅。");
+  else ImGui::Text("%s   当前 %.3f   目标 %.3f   %s",ShapeMesh(row).c_str(),k.current,k.target,*k.owner?k.owner:"原生");
   ImGui::EndTooltip();
  }
- const float input=S(82),button=S(68);
- ImGui::SetNextItemWidth(std::max(S(35),ImGui::GetContentRegionAvail().x-input-button-S(12)));
- bool edit=ImGui::SliderFloat("##权重",&value,low,high,"",ImGuiSliderFlags_AlwaysClamp);
- ImGui::SameLine(0,S(6));ImGui::SetNextItemWidth(input);
+ const float input=S(82);
+ float value=s.value;
+ ImGui::BeginDisabled(allPinned);
+ ImGui::SetNextItemWidth(std::max(S(30),width-input-button-gap*2));
+ bool edit=ImGui::SliderFloat("##权重",&value,s.low,s.high,"",ImGuiSliderFlags_AlwaysClamp);
+ ImGui::SameLine(0,gap);ImGui::SetNextItemWidth(input);
  edit|=ImGui::InputFloat("##数值",&value,0,0,"%.3f");
- if(edit)SetShapeRows(r,rows,value);
- ImGui::SameLine(0,S(6));
- if(PartButton(changed?"归还":"接管",changed!=0,button)){
-  if(changed)SetShapeRows(r,rows,std::nullopt);
-  else SetShapeRows(r,rows,value);
+ if(edit)SetShapeValue(r,c,child,s,value);
+ ImGui::EndDisabled();
+ ImGui::SameLine(0,gap);
+ const char* action=allPinned?"统一":child?(s.assigned?"跟随":"独立"):(s.assigned?"归还":"接管");
+ if(PartButton(action,s.assigned&&!allPinned,button)){
+  if(allPinned)ImGui::OpenPopup("统一同名键");
+  else if(s.assigned)SetShapeValue(r,c,child,s,std::nullopt);
+  else SetShapeValue(r,c,child,s,value);
  }
- Tip("接管可固定当前值，包括 0。归还会恢复下层驱动。");
- ImGui::Separator();ImGui::PopID();
+ if(allPinned)Tip("全部网格都有独立值。可统一设置，或展开后逐项恢复跟随。");
+ else if(child)Tip("独立会固定此网格的值。跟随会取消独立值，恢复总值或下层驱动。");
+ else Tip("接管可固定数值，包括 0。归还只释放此滑块，保留独立值。");
+ if(allPinned&&ImGui::BeginPopup("统一同名键")){
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+S(290));
+  ImGui::Text("将 %s 的 %u 个独立值统一为 %.3f？",c.name.c_str(),unsigned(s.pins),value);
+  ImGui::PopTextWrapPos();
+  if(Button("确认统一")){SetShapeValue(r,c,child,s,value,true);ImGui::CloseCurrentPopup();}
+  ImGui::SameLine();
+  if(Button("取消"))ImGui::CloseCurrentPopup();
+  if(s.assigned&&Button("仅归还总值")){SetShapeValue(r,c,child,s,std::nullopt);ImGui::CloseCurrentPopup();}
+  ImGui::EndPopup();
+ }
+ if(child)ImGui::Unindent(S(15));
+ ImGui::Separator();ImGui::PopID();ImGui::PopID();
 }
 void ShapeValues(ShapeRules& r,const shape::View& view){
  static ShapeFilter filters;
  ShapeFilters(filters,view);
  auto list=ShapeList(r,view,filters);
  std::set<ShapeId> missing;
+ std::set<std::string> unlinked;
  for(auto& [id,v]:r.values)missing.insert(id);
- for(auto& row:view.rows)missing.erase(row.id);
- if(!missing.empty()&&ImGui::CollapsingHeader(("未匹配的绑定 · "+std::to_string(missing.size())).c_str())){
+ for(auto& [name,v]:r.linked)unlinked.insert(name);
+ for(auto& row:view.rows){
+  missing.erase(row.id);
+  if(!row.id.absolute&&Equip(row.id.path)==outfit)unlinked.erase(ShapeName(row.id.name));
+ }
+ const auto count=missing.size()+unlinked.size();
+ if(count&&ImGui::CollapsingHeader(("未匹配的绑定 · "+std::to_string(count)).c_str())){
   int i=0;
+  for(auto& name:unlinked){
+   ImGui::PushID(++i);
+   if(Button("归还")){r.linked.erase(name);Changed();}
+   ImGui::SameLine();ImGui::TextWrapped("总值 · %s",name.c_str());ImGui::PopID();
+  }
   for(auto& id:missing){
    ImGui::PushID(++i);
    if(Button("归还")){r.values.erase(id);Changed();}
@@ -204,9 +318,27 @@ void ShapeValues(ShapeRules& r,const shape::View& view){
   }
  }
  if(list.empty()){ImGui::TextDisabled("没有匹配的形态键");return;}
+ // Flatten before clipping so every header and every expanded child has
+ // exactly one row. The clipper stays cheap even on very large models.
+ struct Line {const ShapeChannel* channel;const shape::Row* child;};
+ std::vector<Line> lines;
+ lines.reserve(list.size());
+ for(auto& c:list){
+  lines.push_back({&c,nullptr});
+  if(filters.expanded.contains(c.name)&&ShapeState(r,c,nullptr).expandable)
+   for(auto p:c.rows)lines.push_back({&c,p});
+ }
  ImGui::BeginChild("可调形态键",{0,std::max(S(96),ImGui::GetContentRegionAvail().y)});
- ImGuiListClipper clip;clip.Begin(int(list.size()));
- while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;i++)ShapeSlider(r,list[i]);
+ // A recycled key number after remount must not inherit an active edit.
+ auto id=std::to_string(groupId)+"/"+std::to_string(view.actor.target.id)+"/"+std::to_string(view.actor.target.revision);
+ ImGui::PushID(id.c_str());
+ ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{S(6),S(2)});
+ ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(6),S(3)});
+ ImGuiListClipper clip;clip.Begin(int(lines.size()));
+ while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;i++)
+  ShapeSlider(r,*lines[i].channel,lines[i].child,filters);
+ ImGui::PopStyleVar(2);
+ ImGui::PopID();
  ImGui::EndChild();
 }
 void ShapePanel(Group& g,bool readOnly){
@@ -220,6 +352,11 @@ void ShapePanel(Group& g,bool readOnly){
   if(view.returned&&Button("重新接管"))++shape::retry;
  }
  static bool freeEdit=false;
+ const bool compact=freeEdit&&ImGui::GetContentRegionAvail().y<S(235);
+ if(compact){
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(6),S(3)});
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{S(6),S(4)});
+ }
  float cell=std::max(S(72),(ImGui::GetContentRegionAvail().x-S(94))*.5f);
  if(PartButton("组合选项",!freeEdit,cell))freeEdit=false;
  ImGui::SameLine(0,S(6));
@@ -251,5 +388,6 @@ void ShapePanel(Group& g,bool readOnly){
  }
  if(freeEdit)ShapeValues(rules,view);
  else ShapeOptions(rules,view);
+ if(compact)ImGui::PopStyleVar(2);
  ImGui::EndDisabled();
 }
