@@ -14,6 +14,7 @@
 #include "WorldHub.h"
 #include "SceneRenderer.h"
 #include "VisibilityQueryHook.h"
+#include "PartPhysics.h"
 #ifdef WORLDDIFF_HEIGHT_TRIAL
 #include "HeightTrial.h"
 #endif
@@ -186,9 +187,11 @@ DWORD WINAPI Start(void* arg)try{
 #ifdef WORLDDIFF_HEIGHT_TRIAL
  height_trial::Install();
 #endif
+ part_physics::Install(pluginDirectory);
  ULONGLONG lastFailure=0;
  for(;;){
   try{
+   part_physics::Tick();
    visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();app::shape::Poll();hub::WorkerTick();overlay::WorkerTick();
 #ifdef WORLDDIFF_DISSOLVE_PROBE
   dissolve_probe::Tick(pluginDirectory / L"WorldDiff");

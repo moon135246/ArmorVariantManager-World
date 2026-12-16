@@ -20,7 +20,9 @@ build.cmd
 
     .\tools\test-offline.ps1 -OutputRoot (Join-Path $env:TEMP ('WorldDiff-' + [guid]::NewGuid()))
 
-脚本会复制源码、依赖和测试到独立目录，按顺序编译并执行 19 组离线测试。每组日志和汇总保存在 log 下，任何一组失败都会返回失败状态。加上 `-IncludeDesktop` 还会运行原生输入与 Hub 子窗口两组测试，共 21 组。用 `-Only shapes,parts,multiplayer` 可指定分组。测试不安装 DLL，不读取个人预设。需要历史资料或游戏资源的测试仍需另行提供夹具。
+脚本会复制源码、依赖和测试到独立目录，按顺序编译并执行 20 组离线测试。每组日志和汇总保存在 log 下，任何一组失败都会返回失败状态。加上 `-IncludeDesktop` 还会运行原生输入与 Hub 子窗口两组测试，共 22 组。用 `-Only shapes,parts,multiplayer` 可指定分组。测试不安装 DLL，不读取个人预设。需要历史资料或游戏资源的测试仍需另行提供夹具。
+
+单独验证猎人装备物理可用 `-Only physics`。测试会在独立构建目录生成一个无版本信息、只导出空函数的测试 DLL，模拟外置模块的先后加载。请勿将测试目录复制到游戏。可另行给 `build/test_physics.exe` 传入一个或多个含 `MHWI-PartPhysics.dll` 的目录，仅检查外置文件存在性，传入的文件不会被加载。
 
 进阶变身使用 `-Only advanced,transforms,hotkey-ui,multiplayer`。也可在编译后给 `build/test_advanced.exe` 传入 1.4.0 原版 INI 的绝对路径，逐字段核对内置表。测试中的读取、变身、装备、备份及渲染输入全部来自独立夹具。需要界面检查时，将 `WORLDDIFF_QA_ADVANCED` 设为本轮预览的绝对目录，`test_hotkey_ui.exe` 会输出四套主题的 ImGui 绘制数据。
 

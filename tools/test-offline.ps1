@@ -13,7 +13,7 @@ if (Test-Path -LiteralPath $base) { throw "Output directory already exists: $bas
 $source = Split-Path -Parent $PSScriptRoot
 $tests = @('storage','shapes','hotkey-ui','multiplayer','parts','profile-mismatch','render-compat',
            'state','transforms','advanced','scene','hotkeys','variant-profiles','mesh-display',
-           'updates','visibility-compat','layout','reorder','dissolve-probe')
+           'updates','physics','visibility-compat','layout','reorder','dissolve-probe')
 if ($IncludeDesktop) { $tests += 'appearance','hub' }
 if ($Only) {
     foreach ($name in $Only) { if ($name -notin $tests) { throw "Unknown or disabled suite: $name" } }
