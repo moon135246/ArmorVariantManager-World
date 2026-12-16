@@ -16,7 +16,7 @@ using Image = std::array<unsigned char,last-first>;
 // Steam 421810, uPlCombineArmor. Each entry is the destination of BOTH
 // range failures, followed by the native in-range block in the same loop.
 // Body normally IS the hunter (generic pose loops already step controllers).
-// Slot 6 is hair, not a helmet, despite sharing the final loop.
+// The final loop handles both the helmet and the separate hair unit.
 struct Route { unsigned slot; Address fallback, simulate; };
 constexpr Route routes[]{
     {1,0x204a09e,0x2049fe5}, {4,0x204a2df,0x204a226},
@@ -39,57 +39,49 @@ bool Candidate(int id, unsigned limit) {
            (id<245 || (id>=256 && id<512));
 }
 
-bool BoundController(Address unit, Address joint, unsigned id) {
-    const auto ctrl=field(joint,8);
-    if(!ctrl || field(ctrl)!=base+0x2f21a90 || field(ctrl,0x20)!=joint ||
-       field(joint,0xb0)!=unit || field<unsigned>(joint,0xa0)!=id) return false;
+// The native loop selects a joint by traversal order, not by the model's
+// ID lookup table. A root (0xff) skips the parent rebuild but still steps.
+bool CurrentJoint(Address unit, Address joint) {
     const auto count=field<unsigned>(unit,0x4a0);
-    const auto joints=field(unit,0x4a8), map=field(unit,0x4b0);
-    if(!joints || !map || !count || count>255) return false;
-    const unsigned index=field<unsigned char>(map,id);
-    const unsigned parent=field<unsigned char>(joint,0xa4);
-    return index<count && joint==joints+192*index && parent<count && parent!=index;
+    const auto joints=field(unit,0x4a8);
+    if(!joints || !count || count>256 || joint<joints || (joint-joints)%192 ||
+       field(joint,0xb0)!=unit) return false;
+    const auto index=(joint-joints)/192;
+    const auto parent=field<unsigned char>(joint,0xa4);
+    return index<count && (parent==255 || (parent<count && parent!=index));
 }
 
-bool InChain(Address resource,unsigned id) {
-    if(!resource || field<unsigned>(resource,0xb0)!=0x435443) return false;
-    const auto count=field<unsigned>(resource,0xbc);
-    const auto nodes=field(resource,0x100);
-    if(!nodes || count>16384) return false;
-    for(unsigned i=0;i<count;++i)
-        if(field<unsigned>(nodes,112*i+0x48)==id) return true;
-    return false;
+bool HasController(Address ctrl, Address joint) {
+    const auto table=field(ctrl);
+    // Only the known game CTC class has a verified joint back-reference.
+    if(table==base+0x2f21a90) return field(ctrl,0x20)==joint;
+    // Other controllers need the same virtual step the native block calls.
+    if(!table) return false;
+    const auto step=field(table,0x28);
+    MEMORY_BASIC_INFORMATION region{};
+    return step && VirtualQuery(reinterpret_cast<void*>(step),&region,sizeof region) &&
+           region.State==MEM_COMMIT && !(region.Protect&PAGE_GUARD) &&
+           (region.Protect&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY));
 }
 
-// Resolve ownership on the updating thread. A shared model, a reused unit
-// address or a cached outfit is never sufficient to authorize a joint.
-bool Eligible(unsigned slot, Address unit, Address joint, unsigned limit) {
-    const int id=field<int>(joint,0xa0);
-    if(!Candidate(id,limit) || !field(joint,8) || field(unit)!=base+armor ||
-       field<unsigned>(unit,0x544)!=slot || !field(unit,0x2a0) ||
-       !BoundController(unit,joint,id)) return false;
+// A matching ID on the face, body or another garment does not identify
+// this joint. Authorize the live attachment, never a shared resource.
+bool Eligible(unsigned route, Address unit, Address joint, unsigned limit) {
+    if(!Candidate(field<int>(joint,0xa0),limit)) return false;
+    const auto ctrl=field(joint,8);
+    if(!ctrl || field(unit)!=base+armor || !field(unit,0x2a0)) return false;
+    const auto slot=field<unsigned>(unit,0x544);
+    if(slot!=route && !(route==0 && slot==6) && !(route==1 && slot==5)) return false;
     const auto owner=field(unit,0x548);
     if(!owner) return false;
-    const bool onFace=slot==0 && field(owner)==base+face;
+    const bool onFace=route==0 && field(owner)==base+face;
     const auto actor=onFace ? field(owner,0x998) : owner;
     if(!actor || field(actor)!=base+player) return false;
     const auto equipment=field(actor,0x126c8);
     if(!equipment || field(equipment,0x60)!=actor ||
        field(equipment,0x70+slot*128)!=unit ||
        (onFace && field(equipment,0x70+7*128)!=owner)) return false;
-
-    // Protect the face and animated owner joints. Two independent CTC
-    // chains may legitimately reuse an ID when mixing sets.
-    const auto map=field(owner,0x4b0);
-    if(!map) return false;
-    const unsigned index=field<unsigned char>(map,id);
-    if(index!=255) {
-        if(onFace || index>=field<unsigned>(actor,0x4a0)) return false;
-        const auto joints=field(actor,0x4a8);
-        if(!joints || !BoundController(actor,joints+192*index,id) ||
-           !InChain(field(actor,0xe8a8),id)) return false;
-    }
-    return InChain(field(unit,0x748),id);
+    return CurrentJoint(unit,joint) && HasController(ctrl,joint);
 }
 
 template<size_t I> void Dispatch(SafetyHookContext& ctx) {

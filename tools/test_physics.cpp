@@ -69,7 +69,7 @@ struct Rig {
     Address joint() {return joints.addr()+192;}
     void dress(unsigned slot) {
         slots.put(0x70+slot*128,part.addr());
-        part.put(0x548,slot==0?head.addr():actor.addr());
+        part.put(0x548,(slot==0 || slot==6)?head.addr():actor.addr());
         part.word(0x544,slot);
     }
     bool ok(unsigned slot=3) {return Eligible(slot,part.addr(),joint(),200);}
@@ -94,16 +94,16 @@ void TestRig() {
     b.dress(3);
     b.chain.nodes.word(112+72,401);
     b.part.put(0x748,b.chain.resource.addr());
-    check(!b.ok() && a.ok(),"same object new chain");
+    check(b.ok() && a.ok(),"active controller survives a changed node list");
     b.chain.nodes.word(112+72,400);
     check(b.ok(),"in-place node refresh");
     b.chain.resource.word(0xbc,16385);
-    check(!b.ok(),"invalid count");
+    check(b.ok(),"stale resource count is not consulted");
     b.chain.resource.word(0xbc,2);
     b.chain.resource.put(0x100,0);
-    check(!b.ok(),"missing node table");
+    check(b.ok(),"controller without node table");
     b.part.put(0x748,0);
-    check(!b.ok(),"missing resource");
+    check(b.ok(),"live binding without a CTC file");
     b.part.put(0x748,a.chain.resource.addr());
     b.actor.put(0,base+0x34a0d70);
     check(!b.ok(),"NPC actor");
@@ -111,7 +111,10 @@ void TestRig() {
     b.part.put(0,base+0x349fc20);
     check(!b.ok(),"NPC unit");
     a.ownerMap.buf[400]=1;
-    check(!a.ok(),"animation owns same id");
+    check(a.ok(),"actor animation with the same ID is a different joint");
+    a.actor.put(0x4b0,0);
+    check(a.ok(),"no owner map needed");
+    a.actor.put(0x4b0,a.ownerMap.addr());
     a.actor.put(0xe8a8,a.chain.resource.addr());
     a.body.word(192+160,400);
     a.body.put(192+176,a.actor.addr());
@@ -120,24 +123,64 @@ void TestRig() {
     a.other.put(32,a.body.addr()+192);
     check(a.ok(),"independent body chain in a mixed outfit");
     a.dress(0);
-    check(!a.ok(0),"face owns same id");
+    check(a.ok(0),"helmet controller takes precedence over copying the face joint");
+    a.joints.put(192+8,0);
+    check(!a.ok(0),"helmet without controller still follows face");
+    a.joints.put(192+8,a.controller.addr());
     a.ownerMap.buf[400]=255;
     check(a.ok(0),"helmet via face");
     a.head.put(0x998,b.actor.addr());
     check(!a.ok(0),"unrelated face");
+    a.head.put(0x998,a.actor.addr());
+    a.ownerMap.buf[400]=1;
     a.dress(6);
-    check(!a.ok(0),"hair is not helm");
+    check(a.ok(0),"separate hair via face with same ID");
+    a.slots.put(0x70+6*128,0);
+    check(!a.ok(0),"stale hair despite matching helmet slot");
+    a.dress(6);
+    a.slots.put(0x70+7*128,b.head.addr());
+    check(!a.ok(0),"replaced face");
+    a.part.put(0x548,a.actor.addr());
+    check(a.ok(0),"hair attached directly to hunter");
+    a.dress(7);
+    check(!a.ok(0) && !a.ok(1),"do not redirect the face itself");
+    a.dress(8);
+    check(!a.ok(1),"unassigned unit");
     a.dress(4);
     a.map.buf[400]=0;
-    check(!a.ok(4),"different mapped joint");
-    a.map.buf[400]=1;
+    check(a.ok(4),"traversed joint need not be the first joint with its ID");
+    a.part.put(0x4b0,0);
+    check(a.ok(4),"controller without ID table");
     a.joints.buf[192+164]=255;
-    check(!a.ok(4),"missing parent");
+    check(a.ok(4),"root steps without parent rebuild");
+    a.joints.buf[192+164]=1;
+    check(!a.ok(4),"self parent");
+    a.joints.buf[192+164]=2;
+    check(!a.ok(4),"parent outside current array");
     a.joints.buf[192+164]=0;
     a.joints.put(192+8,0);
     check(!a.ok(4),"no controller");
     a.joints.put(192+8,a.controller.addr());
     check(a.ok(4),"re-equipped leg");
+    a.joints.put(192+176,b.part.addr());
+    check(!a.ok(4),"foreign joint unit");
+    a.joints.put(192+176,a.part.addr());
+    a.part.put(0x4a8,b.joints.addr());
+    check(!a.ok(4),"stale array");
+    a.part.put(0x4a8,a.joints.addr()+1);
+    check(!a.ok(4),"misaligned joint");
+    a.part.put(0x4a8,a.joints.addr());
+    a.part.word(0x4a0,1);
+    check(!a.ok(4),"out of bounds joint");
+    a.part.word(0x4a0,2);
+    a.controller.put(0,a.other.addr());
+    a.controller.put(32,b.joint());
+    a.other.put(0x28,0);
+    check(!a.ok(4),"missing virtual method");
+    a.other.put(0x28,b.joint());
+    check(!a.ok(4),"non-executable virtual method");
+    a.other.put(0x28,reinterpret_cast<Address>(&TestRig));
+    check(a.ok(4),"other controller layouts have no CTC back-reference contract");
 }
 
 void TestHooks() {
@@ -159,8 +202,8 @@ void TestHooks() {
     FlushInstructionCache(GetCurrentProcess(),mem,code.size());
     check(!Native(code) && !Supported(base),"unknown build");
     using Call=int(*)(Address,Address,unsigned);
-    auto run=[](Rig& rig,size_t i) {
-        return reinterpret_cast<Call>(base+routes[i].fallback-sizeof(entry))(rig.part.addr(),rig.joint(),200);
+    auto run=[](Rig& rig,size_t i,unsigned limit=200) {
+        return reinterpret_cast<Call>(base+routes[i].fallback-sizeof(entry))(rig.part.addr(),rig.joint(),limit);
     };
     Rig rig;
     Image wrong=code;
@@ -187,9 +230,34 @@ void TestHooks() {
     }
     check(seen==63,"all routes");
     rig.dress(3);
+    rig.joints.put(192+8,1);
+    check(!run(rig,2),"bad controller address contained");
+    rig.joints.put(192+8,rig.controller.addr());
     rig.part.put(0x748,1);
-    check(!run(rig,2),"bad address contained");
-    rig.part.put(0x748,rig.chain.resource.addr());
+    rig.part.put(0x4b0,1);
+    rig.ownerMap.buf[400]=1;
+    rig.controller.put(0,rig.other.addr());
+    rig.controller.put(32,0);
+    rig.other.put(0x28,reinterpret_cast<Address>(&TestRig));
+    // Compare actual hooked fallback decisions to the extended bands for
+    // both native bounds, including the two wrist loops and hair subpath.
+    for(size_t i=0;i<hooks.size();++i) {
+        for(unsigned slot=0;slot<=6;++slot) {
+            if(slot!=routes[i].slot && !(i==0 && slot==5) && !(i==5 && slot==6)) continue;
+            rig.dress(slot);
+            for(unsigned limit:{200u,250u}) for(int id=-2;id<=514;++id) {
+                rig.joints.word(192+160,static_cast<unsigned>(id));
+                const bool extended=(limit==200 && id>=201 && id<=244) || (id>=256 && id<=511);
+                check(run(rig,i,limit)==int(extended),"controller path matrix");
+                rig.joints.put(192+8,0);
+                check(!run(rig,i,limit),"uncontrolled joint matrix");
+                rig.joints.put(192+8,rig.controller.addr());
+            }
+        }
+    }
+    rig.dress(3);
+    rig.joints.word(192+160,400);
+    check(run(rig,2) && !run(rig,3) && !run(rig,4),"wrist and waist do not cross");
     Tick();
     check(active,"unchanged dispatch");
     mem[routes[2].simulate-first-9]^=1;
