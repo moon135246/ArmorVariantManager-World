@@ -1,5 +1,7 @@
 #include "ShapeLink.h"
+#include "RenderPolicy.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -35,6 +37,11 @@ struct Command {
 using Batch=std::map<Address,Command>;
 struct Session {
  WSK_Target target{};
+ uint64_t actor{},record{},token{},face{};
+ uint32_t kind{},npc{};
+ int status{};
+ bool equipmentApi{},equipmentOnly{};
+ uint64_t holdUntil{};
  std::vector<WSK_Key> keys;
  std::vector<WSK_Entry> catalog;
  std::map<ShapeId,unsigned> index;
@@ -51,14 +58,58 @@ void Drop(const WSK_API& a,Session& s){
  if(!s.sent.empty())a.release(owner,s.target);
  s={};
 }
-bool SameParts(const std::vector<Piece>& a,const std::vector<Piece>& b){
- return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](auto& x,auto& y){
-  return x.part==y.part&&x.attachment==y.attachment&&x.model==y.model&&x.path==y.path;
- });
+bool SameActor(const Session& s,const WSK_Actor& actor){
+ return s.target.id==actor.target.id&&s.target.revision==actor.target.revision&&s.actor==actor.actor&&
+        s.kind==actor.kind&&s.npc==actor.npc&&s.record==actor.record&&s.token==actor.token;
 }
-bool ReadKeys(const WSK_API& a,Session& s,const Plan& plan,uint64_t now){
+// A registered piece can supply a mesh mask or preset without supplying
+// any WSK keys. Re-evaluate its rules without releasing unrelated leases.
+// Only applicable within the same verified NPC and target generation.
+bool SameKeyedMounts(const Session& s,const Plan& plan,const std::vector<WSK_Key>& keys){
+ if(!plan.npc||plan.local||plan.preview||keys.empty()||s.keys.size()!=keys.size())return false;
+ constexpr unsigned identityFlags=WSK_ABSOLUTE|WSK_AMBIGUOUS|WSK_SEPARATOR|WSK_EQUIPMENT|WSK_NO_FACE_INPUT;
+ std::array<bool,5> keyed{};
+ for(size_t i=0;i<keys.size();++i){
+  const auto& k=keys[i];const auto& old=s.keys[i];
+  if(k.part>=keyed.size()||k.id!=i+1||k.id!=old.id||k.part!=old.part||
+     k.attachment!=old.attachment||k.model!=old.model||k.mesh!=old.mesh||k.lod!=old.lod||
+     k.low!=old.low||k.high!=old.high||((k.flags^old.flags)&identityFlags)||
+     strcmp(k.path,old.path)||strcmp(k.signature,old.signature)||strcmp(k.name,old.name))return false;
+  keyed[k.part]=true;
+ }
+ const auto now=GetTickCount();
+ size_t verified=0;
+ for(const auto& p:plan.parts){
+  if(p.part>=keyed.size()||!p.registration||!p.registration->Current(now)||!p.stamp)return false;
+  if(!keyed[p.part])continue;
+  if(std::count(s.parts.begin(),s.parts.end(),p)!=1)return false;
+  ++verified;
+ }
+ if(!verified)return false;
+ for(const auto& p:s.parts)
+  if(p.part>=keyed.size()||(keyed[p.part]&&std::count(plan.parts.begin(),plan.parts.end(),p)!=1))return false;
+ return true;
+}
+bool LiveKey(const WSK_API& a,const Session& s,const WSK_Key& old,bool equipmentOnly){
+ WSK_Key k{};
+ if(a.get(s.target,old.id,&k)<0||k.status<0||k.status==WSK_DISABLED||
+    k.id!=old.id||k.part!=old.part||k.attachment!=old.attachment||k.model!=old.model||
+    strcmp(k.path,old.path)||strcmp(k.signature,old.signature)||strcmp(k.name,old.name)||
+    (k.flags&(WSK_AMBIGUOUS|WSK_SEPARATOR))||((k.flags^old.flags)&WSK_ABSOLUTE))return false;
+ return !s.equipmentApi||(!equipmentOnly&&!(k.flags&WSK_NO_FACE_INPUT))||(k.flags&WSK_EQUIPMENT);
+}
+bool ReadKeys(const WSK_API& a,Session& s,const Plan& plan,const WSK_Actor& actor,uint64_t now){
  std::vector<WSK_Key> keys;
- if(!List(keys,[&](WSK_Key* p,unsigned n){return a.keys(s.target,p,n);} ))return false;
+ if(!List(keys,[&](WSK_Key* p,unsigned n){return a.keys(actor.target,p,n);} ))return false;
+ if(s.parts!=plan.parts){
+  if(!s.keys.empty()&&!SameKeyedMounts(s,plan,keys))Drop(a,s);
+  s.lastCatalog=0;
+ }
+ s.target=actor.target;s.actor=actor.actor;s.kind=actor.kind;
+ s.npc=actor.npc;s.record=actor.record;s.token=actor.token;
+ s.equipmentApi=plan.npc&&(a.features&WSK_NPC_EQUIPMENT);
+ s.face=actor.face;s.status=actor.status;
+ s.equipmentOnly=s.equipmentApi&&std::any_of(keys.begin(),keys.end(),[](auto& k){return k.flags&WSK_NO_FACE_INPUT;});
  s.index.clear();s.parts=plan.parts;s.lastRead=now;
  for(size_t i=0;i<keys.size();++i){
   auto& k=keys[i];
@@ -105,6 +156,8 @@ Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& repor
   const auto& k=s.keys[found->second-1];
   want[{WSK_VALUE,k.id,{}}]={{},std::clamp(v.value,k.low,k.high),v.timing};
  }
+ // The ABI identifies individual equipment channels, not the contents of an actor-wide choice.
+ if(s.equipmentOnly)return want;
  if(!intent.preset.empty()){
   if(!std::any_of(s.catalog.begin(),s.catalog.end(),[&](auto& e){
    return e.type==WSK_LIST_PRESET&&e.preset==intent.preset;
@@ -124,7 +177,8 @@ Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& repor
  }
  return want;
 }
-bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& report){
+bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& report,
+               std::optional<DWORD> holdStarted={}){
  if(s.sent.empty())s.renewed=0;
  if(!s.sent.empty()){
   std::vector<WSK_Claim> claims;
@@ -142,14 +196,14 @@ bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& 
    // A long worker stall may expire older keys while a more recent
    // partial submit is still live. Keep those live addresses in the diff
    // so the next owner-wide renew cannot accidentally revive obsolete keys.
-   if(now-s.renewed<ttl)s.returned.insert_or_assign(pair.first,pair.second);
+   if(s.holdUntil?now<s.holdUntil:now-s.renewed<ttl)s.returned.insert_or_assign(pair.first,pair.second);
    return true;
   });
  }
  const auto resume=retry.load();
- if(resume!=s.retryId){s.returned.clear();s.retryId=resume;}
- std::erase_if(s.returned,[&](const auto& pair){
-  auto it=want.find(pair.first);return it==want.end()||it->second!=pair.second;
+ if(!holdStarted&&resume!=s.retryId){s.returned.clear();s.retryId=resume;}
+ if(!holdStarted)std::erase_if(s.returned,[&](const auto& pair){
+  auto it=want.find(pair.first);return it==want.end()?!s.equipmentOnly:it->second!=pair.second;
  });
  report.returned+=unsigned(s.returned.size());
  std::vector<WSK_Edit> edits;
@@ -163,7 +217,7 @@ bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& 
   if(addr.op==WSK_GROUP){strcpy_s(e.name,addr.group.c_str());strcpy_s(e.option,cmd.text.c_str());}
  };
  for(auto& [addr,cmd]:s.sent)if(!want.contains(addr))add(addr,cmd,true);
- for(auto& [addr,cmd]:want){
+ if(!holdStarted)for(auto& [addr,cmd]:want){
   auto it=s.sent.find(addr);
   if(!s.returned.contains(addr)&&(it==s.sent.end()||it->second!=cmd))add(addr,cmd,false);
  }
@@ -187,11 +241,49 @@ bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& 
   }
   start+=count;
  }
- if(!s.sent.empty()&&(!s.renewed||now-s.renewed>=200)){
-  if(a.renew(owner,s.target,ttl)<0)return false;
-  s.renewed=now;
+ // The first hold shortens even a newly issued 1s lease. No heartbeat
+ // during the debounce can push its expiry past the visibility deadline.
+ if(!s.sent.empty()){
+  if(holdStarted){
+   const DWORD elapsed=GetTickCount()-*holdStarted;
+   if(elapsed>=RenderPolicies::npcHoldMs)return false;
+   if(!s.holdUntil){
+    const DWORD remaining=RenderPolicies::npcHoldMs-elapsed;
+    if(a.renew(owner,s.target,remaining)<0)return false;
+    s.holdUntil=now+remaining;
+   }
+  }else if(s.holdUntil||!s.renewed||now-s.renewed>=200){
+   if(a.renew(owner,s.target,ttl)<0)return false;
+   s.renewed=now;
+  }
  }
+ if(!holdStarted)s.holdUntil=0;
  return true;
+}
+// The policy worker has already revalidated the attachment owner and resource.
+// Check the exact previous registration and key again across the unlocked ABI call.
+Batch HeldCommands(const WSK_API& a,const Session& s,const Plan& plan,const WSK_Actor& actor){
+ Batch live;
+ const auto now=GetTickCount();
+ auto current=[&](const Piece& p){
+  return p.registration&&p.registration->Current(now)&&
+         std::find(plan.parts.begin(),plan.parts.end(),p)!=plan.parts.end();
+ };
+ const bool complete=std::all_of(s.parts.begin(),s.parts.end(),current);
+ for(const auto& [addr,cmd]:s.sent){
+  if(addr.op!=WSK_VALUE){
+   if(!complete||s.equipmentOnly||(s.equipmentApi&&actor.status==WSK_PARTIAL))continue;
+  }else{
+   if(!addr.id||addr.id>s.keys.size())continue;
+   const auto& old=s.keys[addr.id-1];
+   if(!std::any_of(s.parts.begin(),s.parts.end(),[&](const Piece& p){
+    return p.part==old.part&&p.attachment==old.attachment&&p.model==old.model&&current(p);
+   }))continue;
+   if(!LiveKey(a,s,old,actor.status==WSK_PARTIAL))continue;
+  }
+  live.emplace(addr,cmd);
+ }
+ return live;
 }
 }
 void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
@@ -204,7 +296,7 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
  const auto revision=a.revision();
  std::vector<WSK_Actor> roster;
  if(!revision||!List(roster,[&](WSK_Actor* p,unsigned n){return a.actors(p,n);},256)||a.revision()!=revision){
-  if(plans.empty()||!revision){if(!sessions.empty())a.release(owner,{});sessions.clear();}
+  if(plans.empty()||!revision||plans.front().holdStarted){if(!sessions.empty())a.release(owner,{});sessions.clear();}
   publish("正在等待角色和装备扫描");return;
  }
  screen->status="等待匹配当前装备的形态键";
@@ -212,7 +304,7 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
  for(auto& plan:plans){
   const auto& intent=plan.intent;
   const bool localView=plan.local&&inspect;
-  if(!localView&&intent.linked.empty()&&intent.values.empty()&&intent.groups.empty()&&intent.preset.empty())continue;
+  if(!plan.holdStarted&&!localView&&intent.linked.empty()&&intent.values.empty()&&intent.groups.empty()&&intent.preset.empty())continue;
   auto matches=[&](const WSK_Actor& actor){return plan.Matches(actor);};
   if(std::count_if(roster.begin(),roster.end(),matches)!=1)continue;
   auto& actor=*std::find_if(roster.begin(),roster.end(),matches);
@@ -220,19 +312,34 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
    if(localView)screen->status="形态键驱动已暂停";
    continue;
   }
+  if(plan.holdStarted){
+   auto it=sessions.find(actor.target.id);
+   if(!plan.npc||plan.preview||plan.local||it==sessions.end()||!SameActor(it->second,actor)||
+      GetTickCount()-*plan.holdStarted>=RenderPolicies::npcHoldMs)continue;
+   auto& s=it->second;
+   View ignored;
+   if(Reconcile(a,s,HeldCommands(a,s,plan,actor),now,ignored,plan.holdStarted))
+    alive.insert(s.target.id);
+   continue;
+  }
   auto& s=sessions[actor.target.id];
-  if(s.target.revision!=actor.target.revision||!SameParts(plan.parts,s.parts)){
-   Drop(a,s);s.target=actor.target;
-  }
+  if(!SameActor(s,actor)||(!plan.npc&&s.parts!=plan.parts))Drop(a,s);
   const bool bulk=!intent.linked.empty()||intent.values.size()>16;
-  if(s.keys.empty()||(localView&&(now-s.lastRead>=(bulk?200u:500u)||s.currentPreset!=actor.preset))){
-   if(!ReadKeys(a,s,plan,now))continue;
+  const bool refreshNpc=plan.npc&&(api->features&WSK_NPC_EQUIPMENT)&&
+      (!s.equipmentApi||s.face!=actor.face||s.status!=actor.status||s.holdUntil);
+  if(s.keys.empty()||s.parts!=plan.parts||refreshNpc||(localView&&(now-s.lastRead>=(bulk?200u:500u)||s.currentPreset!=actor.preset))){
+   if(!ReadKeys(a,s,plan,actor,now))continue;
   }
-  if(s.index.empty())continue;
-  if((localView||!intent.groups.empty()||!intent.preset.empty())&&!Catalog(a,s,actor,now,localView))continue;
+  if(s.index.empty()&&!s.equipmentOnly)continue;
+  if(!s.equipmentOnly&&(localView||!intent.groups.empty()||!intent.preset.empty())&&!Catalog(a,s,actor,now,localView))continue;
   View other;
   View& report=localView?*screen:other;
   auto want=Desired(s,intent,actor,report);
+  // A partial NPC can lose or regain an individual channel without a
+  // remount. Query only the addressed keys, not the entire mesh catalog.
+  if(s.equipmentOnly)std::erase_if(want,[&](const auto& item){
+   return !LiveKey(a,s,s.keys[item.first.id-1],true);
+  });
   if(!Reconcile(a,s,want,now,report)){
    a.release(owner,s.target);continue;
   }

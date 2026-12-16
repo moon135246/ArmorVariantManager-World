@@ -68,7 +68,8 @@ struct RenderPolicies {
  DWORD tick=0;uintptr_t localEntity=0;std::vector<ModelPolicy> models;
  bool holdingNpcs=false;
  DWORD holdStarted=0;
- bool Fresh(DWORD now)const{return now-tick<1500&&(!holdingNpcs||now-holdStarted<750);}
+ static constexpr DWORD npcHoldMs=750;
+ bool Fresh(DWORD now)const{return now-tick<1500&&(!holdingNpcs||now-holdStarted<npcHoldMs);}
  const ModelPolicy* Find(uintptr_t ctx)const{
   auto it=std::lower_bound(models.begin(),models.end(),ctx,[](auto& p,uintptr_t value){return p.context<value;});
   return it!=models.end()&&it->context==ctx?&*it:nullptr;

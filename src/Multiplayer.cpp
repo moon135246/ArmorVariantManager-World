@@ -221,7 +221,8 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
      if(it!=frame.shapeProfiles.end()&&it->second->matched)doc=&it->second->document;
     }
     if(doc){
-     auto& piece=shapePlan.parts.emplace_back(shape::Piece{policy.part,ctx,resource,policy.path});
+     auto& piece=shapePlan.parts.emplace_back(shape::Piece{policy.part,ctx,resource,policy.path,policy.stamp,
+                                                           policy.npc?policy.registration:nullptr});
      if(document.enabled)shapePlan.intent.Add(piece,*doc,runtime,document);
     }
    }
@@ -338,6 +339,20 @@ std::shared_ptr<const RenderPolicies> HoldNpcs(const State& s,DWORD now){
  if(held->models.empty())return {};
  return held;
 }
+void HoldShapePlans(shape::Scene& prior,const RenderPolicies& held){
+ for(auto& plan:prior){
+  if(!plan.npc||plan.local||plan.preview)continue;
+  std::erase_if(plan.parts,[&](const shape::Piece& piece){
+   const auto* p=held.Find(piece.attachment);
+   return !p||p->actor!=plan.actor||p->part!=piece.part||p->resource!=piece.model||
+          p->path!=piece.path||p->stamp!=piece.stamp||!piece.registration||p->registration!=piece.registration;
+  });
+  if(plan.parts.empty())continue;
+  plan.intent={}; // held plans can only identify existing leases
+  plan.holdStarted=held.holdStarted;
+  shape::scene.push_back(std::move(plan));
+ }
+}
 }
 void ResetPlayerPolicies(){
  shape::scene.clear();
@@ -345,8 +360,12 @@ void ResetPlayerPolicies(){
  controller={};models.clear();profiles.clear();verified.clear();
 }
 void UpdatePlayerPolicies(){
+ auto& s=Get();
+ shape::Scene prior;
+ if(s.outfitChanging&&shape::requested)prior.swap(shape::scene);
  shape::scene.clear();
- auto& s=Get();if(!s.trackingPlayer)return;DWORD now=GetTickCount();std::vector<ActorFrame> frames;std::set<ResourceKey> usedModels;std::set<std::string> usedProfiles;
+ if(!s.trackingPlayer)return;
+ DWORD now=GetTickCount();std::vector<ActorFrame> frames;std::set<ResourceKey> usedModels;std::set<std::string> usedProfiles;
  auto outfit=s.outfit;if(s.outfitChanging||!s.storageReady)outfit.ready=false;
  if(outfit.ready){
   auto instances=ReadPlayers(outfit);
@@ -376,7 +395,10 @@ void UpdatePlayerPolicies(){
  const bool trackDissolve=s.data.dissolveEnabled;
  auto snapshot=controller.Build(frames,outfit,s.data,s.transform,allowed,s.transformEpoch,now,trackDissolve,shape::requested?&shape::scene:nullptr);
  if(!snapshot->acceptParts){
-  if(auto held=HoldNpcs(s,now))snapshot=std::move(held);
+  if(auto held=HoldNpcs(s,now)){
+   HoldShapePlans(prior,*held);
+   snapshot=std::move(held);
+  }
   else parts::Clear();
  }
  s.peerCount=controller.peers;s.matchedPeers=controller.matched;

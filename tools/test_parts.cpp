@@ -161,10 +161,18 @@ int main()try{
  Check(Pending(theirs)&&Pending(mine),"in-place resource path change invalidates both helmets");
  helm.resource[0x0c+14]=originalPath;
  Set(peer.helm,0x2a0,body.Address());Check(Pending(theirs),"resource swap");Set(peer.helm,0x2a0,helm.Address());
+ shape::requested=true;
  Set(scene.lobby,0x48+9*0x740,uintptr_t{440});Check(Pending(theirs)&&Pending(native),"stale roster token rejected");
  Check(send()&&TickParts()->Find(peer.Id())->transitions.empty(),"peer token reset");
+ Check(std::count_if(shape::scene.begin(),shape::scene.end(),[](auto& plan){return plan.npc;})==2,"both NPC plans registered");
  s.outfitChanging=true;s.pendingOutfit=s.outfit;
  auto held=TickParts();
+ Check(shape::scene.size()==2,"no hunter shape plans during hold");
+ for(auto& plan:shape::scene){
+  Check(plan.npc&&plan.holdStarted==held->holdStarted&&plan.parts.size()==1,"only original NPC parts retained");
+  const auto& p=plan.parts.front();
+  Check(p.registration==held->Find(p.attachment)->registration&&p.stamp==body.Stamp(),"same shape and render registration");
+ }
  Check(held->holdingNpcs&&held->models.size()==2&&s.peerCount==0&&!held->Find(me.Id())&&!held->Find(peer.Id())&&
        !held->Find(mine.context)&&!held->Find(theirs.context)&&!held->Find(gap.context),"outfit debounce retains only registered NPCs");
  Check(held->Find(Ptr(a))->transitions.empty()&&!held->Find(Ptr(a))->observations&&send()&&Query(batch[0],last)&&
@@ -177,12 +185,18 @@ int main()try{
        "heartbeats do not restart hold deadline");
  auto expired=std::make_shared<RenderPolicies>(*nextHold);expired->holdStarted=GetTickCount()-751;renderPolicies.store(expired);
  Check(Pending(two)&&!TickParts()->acceptParts&&!send(),"deadline rejects even if worker stalls");
+ Check(shape::scene.empty(),"shape hold expires with render policies");
  s.outfitChanging=false;s.pendingOutfit={};TickParts();Check(send()&&TickParts()->models.size()==7,"normal policies restored");
  s.outfitChanging=true;Set(scene.manager,0x50,peer.Id());
  Check(!TickParts()->acceptParts&&Pending(two),"local identity change cancels hold");
  Set(scene.manager,0x50,me.Id());s.outfitChanging=false;TickParts();Check(send()&&TickParts()->models.size()==7,"reattach after scene change");
  s.outfitChanging=true;Check(TickParts()->holdingNpcs,"start second hold");
+ ++batch[0].serial;
+ Check(send()&&TickParts()->holdingNpcs&&shape::scene.size()==1&&shape::scene.front().actor==second.Id(),
+       "reused attachment address does not inherit a shape plan");
  s.data.enabled=false;Check(!TickParts()->acceptParts&&Pending(two),"disable cancels hold");
+ Check(shape::scene.empty(),"disable cancels held shapes");
+ shape::requested=false;
  s.outfitChanging=false;s.data.enabled=true;TickParts();Check(send()&&TickParts()->models.size()==7,"normal after pause");
  auto stale=renderPolicies.load()->Find(Ptr(a))->registration;
  std::const_pointer_cast<PartLease>(stale)->seen=GetTickCount()-1501;

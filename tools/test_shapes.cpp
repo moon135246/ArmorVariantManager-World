@@ -295,6 +295,84 @@ void LinkedTest(){
  plan.intent.values[key]={.3f,{},cmd.rank};plan.intent.linked.clear();tick();
  check(active.size()==1&&active.at(1)==.3f,"releasing master keeps independent mesh");
  plan.intent.values.clear();tick();check(active.empty(),"release final independent mesh");
+ // Re-use the ABI double for two independent attachments on one NPC.
+ keys.resize(2);
+ auto& second=keys.back();second.part=3;second.attachment=211;second.model=411;
+ const std::string waist=R"(pl\f_equip\pl105_0000\wst\mod\f_wst105_0000)";
+ strcpy_s(second.path,waist.c_str());strcpy_s(second.name,"Size");
+ auto lease=[](){auto l=std::make_shared<PartLease>();l->seen=GetTickCount();l->serial=9;return l;};
+ auto bodyLease=lease(),waistLease=lease();
+ plan.local=false;plan.npc=true;plan.parts={{1,200,400,file,101,bodyLease},{3,211,411,waist,102,waistLease}};
+ plan.intent.linked[link]={.4f,{},{}};
+ plan.intent.linked[{3,waist,"Size"}]={.3f,{},{}};
+ person.kind=WSK_NPC;person.npc=2;person.target={78,++generation};
+ static std::vector<unsigned> periods;
+ a.renew=[](const char*,WSK_Target,unsigned ms){periods.push_back(ms);return 0;};
+ a.get=[](WSK_Target,unsigned id,WSK_Key* out){*out=keys.at(id-1);return out->status;};
+ auto hold=[&](){plan.holdStarted=GetTickCount();tick();};
+ auto resume=[&](){plan.holdStarted.reset();tick();check(active.size()==2,"normal NPC binding");};
+ resume();const auto issued=writes;hold();tick();
+ check(active.size()==2&&writes==issued&&periods.size()==2&&periods.back()>0&&periods.back()<=750,
+       "shorten leases once with no command replay");
+ active.erase(1);tick();tick();plan.holdStarted.reset();tick();
+ check(active.size()==1&&active.contains(2)&&writes==issued,"manual return honored through hold and resume");
+ ++retry;resume();active.erase(1);++retry;tick();hold();active.erase(1);++retry;tick();
+ check(!active.contains(1),"retry cannot acquire leases during hold");
+ resume();hold();bodyLease->active=false;tick();
+ check(active.size()==1&&active.contains(2),"one revoked attachment does not drop another");
+ plan.parts.front().registration=lease();tick();check(!active.contains(1),"new lease cannot join hold");
+ resume();hold();++plan.parts.front().stamp;tick();
+ check(active.size()==1&&!active.contains(1),"attachment signature changed");
+ resume();hold();strcpy_s(keys.back().signature,"changed");tick();
+ check(active.size()==1&&active.contains(1),"invalidated key identity released separately");
+ strcpy_s(keys.back().signature,"cloth");resume();hold();person.kind=WSK_CINEMATIC;tick();
+ check(active.empty(),"ordinary NPC cannot pass control to cinematic instance");
+ person.kind=WSK_NPC;tick();check(active.empty(),"no acquisition from a held plan");
+ resume();hold();++person.target.id;tick();check(active.empty(),"target replaced");
+ resume();hold();++person.target.revision;tick();check(active.empty(),"target revision changed");
+ resume();hold();++person.npc;tick();check(active.empty(),"NPC identity reused");
+ resume();hold();plan.holdStarted=GetTickCount()-750;tick();check(active.empty(),"deadline enforced before ABI renewal");
+ resume();hold();person.status=WSK_UNAVAILABLE;tick();check(active.empty(),"negative status cancels hold");
+ person.status=WSK_OK;resume();hold();person.status=WSK_DISABLED;tick();check(active.empty(),"disabled cancels hold");
+ person.status=WSK_OK;resume();
+ a.features|=WSK_NPC_EQUIPMENT;tick();
+ auto noFace=[](){keys[0].flags=WSK_NO_FACE_INPUT|WSK_EQUIPMENT;keys[1].flags=WSK_NO_FACE_INPUT;person.status=WSK_PARTIAL;};
+ auto face=[](){keys[0].flags=keys[1].flags=0;person.status=WSK_OK;};
+ noFace();tick();check(active.size()==1&&active.contains(1),"partial NPC keeps only equipment");
+ keys.front().status=WSK_UNAVAILABLE;tick();check(active.empty(),"negative equipment key status");
+ keys.front().status=WSK_OK;tick();check(active.size()==1&&active.contains(1),"same target recovers key");
+ face();resume();hold();noFace();tick();
+ check(active.size()==1&&active.contains(1),"no-face transition in hold");
+ face();tick();check(active.size()==1,"held channel not reacquired");
+ resume();person.status=WSK_UNAVAILABLE;tick();check(active.empty(),"no actor-wide override of negative status");
+ // Same NPC and WSK mount, but a non-keyed piece can enter/leave
+ // the shape plan with a new WMP registration and a different WDP.
+ person.status=WSK_OK;resume();
+ a.release=[](const char*,WSK_Target){++drops;active.clear();return 0;};
+ auto released=drops,submitted=writes;
+ auto spare=lease();
+ plan.parts.push_back({4,233,433,"leg",200,spare});tick();
+ spare->active=false;plan.parts.back()={4,244,444,"other_leg",201,lease()};tick();
+ std::swap(plan.parts[0],plan.parts[1]);tick();
+ check(active.size()==2&&drops==released&&writes==submitted,"unkeyed addition, replacement and reorder preserve both leases");
+ active.erase(1);plan.parts.pop_back();tick();tick();
+ check(active.size()==1&&active.contains(2)&&drops==released&&writes==submitted,"unkeyed removal cannot reclaim a manually returned key");
+ ++retry;resume();submitted=writes;
+ plan.parts.push_back({4,255,455,"leg",202,lease()});
+ plan.intent.linked[link].value=.8f;tick();
+ check(active.at(1)==.8f&&active.at(2)==.3f&&writes==submitted+1&&drops==released,"only a genuinely changed rule is sent");
+ auto expectDrop=[&](const char* why){
+  auto before=drops;tick();check(drops==before+1,why);
+ };
+ plan.parts[0].registration=lease();expectDrop("changed keyed registration even with same serial");
+ ++plan.parts[0].stamp;expectDrop("changed keyed model stamp");
+ ++keys[0].mesh;++plan.parts.back().stamp;expectDrop("changed mesh identity during unkeyed swap");
+ ++keys[1].lod;++plan.parts.back().stamp;expectDrop("changed LOD identity during unkeyed swap");
+ ++person.token;++plan.parts.back().stamp;expectDrop("different actor token cannot retain leases");
+ ++person.target.revision;++plan.parts.back().stamp;expectDrop("target revision still forces rebind");
+ plan.parts.erase(plan.parts.begin());expectDrop("keyed removal still releases");
+ check(active.size()==1&&active.contains(1),"missing keyed attachment never inherits a value");
+ Sync(&a,{},now+=100,false);check(active.empty(),"NPC departure releases surviving leases");
  Sync(nullptr,{},now+1,false);
 }
 }

@@ -2,12 +2,17 @@
 #include "State.h"
 #include "sdk/WorldShapeKeys.h"
 #include <atomic>
+#include <optional>
 
+namespace worlddiff {struct PartLease;}
 namespace worlddiff::app::shape {
 struct Piece {
  uint32_t part{};
  uintptr_t attachment{},model{};
  std::string path;
+ uint64_t stamp{};
+ std::shared_ptr<const PartLease> registration;
+ bool operator==(const Piece&)const=default;
 };
 struct Intent {
  // First group in each tier wins. A mixed outfit prefers the body for actor-wide choices.
@@ -57,6 +62,7 @@ struct Plan {
  bool local{},preview{},npc{};
  std::vector<Piece> parts;
  Intent intent;
+ std::optional<DWORD> holdStarted;
  bool Matches(const WSK_Actor& a)const{
   if(!actor||actor!=a.actor||!a.target.id||!a.target.revision)return false;
   if(npc)return a.kind==WSK_NPC||a.kind==WSK_CINEMATIC;
