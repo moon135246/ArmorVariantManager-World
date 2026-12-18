@@ -392,7 +392,11 @@ int wmain(int argc,wchar_t** argv)try{
    }
   }
  }
- state.trackingPlayer=true;state.outfit.ready=false;ui::tab=3;settle();
+ state.trackingPlayer=true;state.outfit.ready=false;ui::tab=0;settle();
+ Check(items.contains("部位与材质")&&items.contains("预设快捷键")&&!items.contains("全隐藏"),"waiting keeps the Hub navigation without stale material actions");
+ click("变身与条件");settle();
+ Check(ui::tab==1&&!items.contains("当前装备启用变身"),"waiting keeps the requested page without old equipment");
+ click("设置");settle();
  Check(items.contains("启用差分控制")&&items.contains("关于")&&!items.contains("显示启动提示"),"settings are accessible before character selection");
  state.trackingPlayer=false;
  state.data.theme=UiTheme::ClassicWhite;

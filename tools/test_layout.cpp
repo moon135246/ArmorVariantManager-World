@@ -75,11 +75,18 @@ int main(int argc,char** argv){
  for(auto theme:{UiTheme::Basic,UiTheme::ClassicWhite,UiTheme::ClassicBlack,UiTheme::Glass})for(auto c:cases)for(bool hidden:{false,true})for(bool editing:{false,true})for(int page=0;page<5;page++){
   state.data.theme=theme;io.DisplaySize={c.screenX,c.screenY};state.data.scale=c.scale;state.data.hideDragHint=hidden;worlddiff::overlay::creating=editing;worlddiff::overlay::tab=page;
   for(int frame=0;frame<3;frame++){ImGui::NewFrame();ImGui::SetWindowSize("差分管理器 · 世界版 1.1.8###WorldDiffInternal",{c.windowX,c.windowY});ImGui::SetWindowPos("差分管理器 · 世界版 1.1.8###WorldDiffInternal",{(c.screenX-c.windowX)*.5f,(c.screenY-c.windowY)*.5f});worlddiff::overlay::DrawPanel();ImGui::Render();}
-  unsigned panes=0;for(auto* window:ImGui::GetCurrentContext()->Windows){if(!window->Active)continue;const char* leaf=std::strrchr(window->Name,'/');if(!leaf)continue;
+  unsigned panes=0,standalone=0;for(auto* window:ImGui::GetCurrentContext()->Windows){if(!window->Active)continue;const char* leaf=std::strrchr(window->Name,'/');if(!leaf)continue;
+   if(std::strstr(leaf,"/独立页面_")){
+    standalone++;
+    if(window->Size.x<ImGui::FindWindowByName("###WorldDiffInternal")->Size.x*.90f||window->Size.y<150){
+     std::cerr<<"FAIL independent editor not using full workspace"<<'\n';return 2;
+    }
+    checks++;
+   }
    if(std::strstr(leaf,"/分组面板_")||std::strstr(leaf,"/预设面板_")||std::strstr(leaf,"/分组操作_")||std::strstr(leaf,"/预设操作_")||std::strstr(leaf,"/拖动提示_")){
     panes++;if(window->ScrollMax.y>.5f){std::cerr<<"FAIL clipped fixed pane: "<<window->Name<<" overflow="<<window->ScrollMax.y<<" scale="<<c.scale<<" size="<<c.windowX<<'x'<<c.windowY<<" editing="<<editing<<" hidden="<<hidden<<'\n';return 1;}checks++;
    }
-  }if(panes!=(hidden?4u:5u)){std::cerr<<"FAIL missing pane metrics: "<<panes<<'\n';return 2;}
+  }if(panes!=(page?0u:(hidden?4u:5u))||standalone!=(page?1u:0u)){std::cerr<<"FAIL missing pane metrics: "<<panes<<'\n';return 2;}
  }
 
  state.data.theme=UiTheme::Basic;

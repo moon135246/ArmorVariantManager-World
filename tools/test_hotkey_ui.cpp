@@ -7,13 +7,15 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
-namespace keyui {int removeButtons=0,presetRows=0,otherWeaponsHeaders=0,priorityMinus=0,priorityPlus=0;bool applyDisabled=false,inOtherWeapons=false;std::map<std::string,ImRect> items;std::vector<std::string> text;std::vector<float> priorityCenterError;}
+namespace keyui {int plans=0,categories=0,views=0,removeButtons=0,presetRows=0,otherWeaponsHeaders=0,priorityMinus=0,priorityPlus=0;bool findDisabled=false,applyDisabled=false,inOtherWeapons=false;std::map<std::string,ImRect> items;std::vector<std::string> text;std::vector<float> priorityCenterError;}
 namespace ImGui {
 bool KeyTrackedButton(const char* label,const ImVec2& size=ImVec2(0,0)){
  auto hit=Button(label,size);
+ if(std::strcmp(label,"手动查找")==0)keyui::findDisabled=(GetCurrentContext()->LastItemData.ItemFlags&ImGuiItemFlags_Disabled)!=0;
  if(std::strcmp(label,"应用预设")==0)keyui::applyDisabled=(GetCurrentContext()->LastItemData.ItemFlags&ImGuiItemFlags_Disabled)!=0;
  const ImRect bounds(GetItemRectMin(),GetItemRectMax());
  keyui::items[label]=bounds;
+ if(std::strcmp(label,"查看")==0)keyui::items["查看条件"+std::to_string(keyui::views++)]=bounds;
  if(std::strcmp(label,"移除")==0)keyui::items["移除行"+std::to_string(keyui::removeButtons++)]=bounds;
  if(std::strcmp(label,"-##降低优先级数值")==0)keyui::items["减优先级"+std::to_string(keyui::priorityMinus++)]=bounds;
  if(std::strcmp(label,"+##提高优先级数值")==0)keyui::items["加优先级"+std::to_string(keyui::priorityPlus++)]=bounds;
@@ -48,6 +50,10 @@ bool KeyTrackedHeader(const char* label,ImGuiTreeNodeFlags flags=0){
 bool KeyTrackedSelectable(const char* label,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2& size=ImVec2(0,0)){
  auto hit=Selectable(label,selected,flags,size);
  keyui::items[label]={GetItemRectMin(),GetItemRectMax()};
+ if(std::strcmp(label,"##ListRow")==0&&std::strstr(GetCurrentWindow()->Name,"快捷键方案列表区"))
+  keyui::items["选择方案"+std::to_string(keyui::plans++)]=keyui::items[label];
+ if(std::strcmp(label,"##ListRow")==0&&std::strstr(GetCurrentWindow()->Name,"单选条件列表"))
+  keyui::items["选择条件"+std::to_string(keyui::categories++)]=keyui::items[label];
  if(std::strcmp(label,"##ListRow")==0&&std::strstr(GetCurrentWindow()->Name,"预设列表"))
   keyui::items["预设行"+std::to_string(keyui::presetRows++)]=keyui::items[label];
  return hit;
@@ -83,7 +89,7 @@ int main(int argc,char** argv){try{
  Model model;model.equip="pl105_0000";model.part="body";model.relativePath="pl\\f_equip\\pl105_0000\\body\\mod\\f_body105_0000";s.models={model};auto main=Main(model.equip).id;Preset p;p.id=s.data.nextId++;p.name="隐藏";p.rules.hidden.insert({model.relativePath,0,true});Preset shown;shown.id=s.data.nextId++;shown.name="显示";Find(main)->presets={p,shown};Find(main)->selected=shown.id;ui::outfit=model.equip;ui::groupId=main;s.data.hideDragHint=true;
  ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DeltaTime=1.f/60;ImFontGlyphRangesBuilder range;range.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());range.AddText("编辑明月别枝预设快捷键互斥录制黎明巫女↑↓←→");ImVector<ImWchar> glyphs;range.BuildRanges(&glyphs);if(!worlddiff::fonts::LoadPanelFonts(*io.Fonts,glyphs.Data))return 1;unsigned char* atlas;int w,h;io.Fonts->GetTexDataAsRGBA32(&atlas,&w,&h);auto& style=ImGui::GetStyle();style.FramePadding={9,6};style.ItemSpacing={10,8};style.FrameRounding=6;style.ChildRounding=8;style.Colors[ImGuiCol_WindowBg]={.078f,.094f,.125f,.97f};style.Colors[ImGuiCol_ChildBg]={.122f,.149f,.188f,.98f};style.Colors[ImGuiCol_Button]={.13f,.30f,.35f,1};style.Colors[ImGuiCol_Text]={.945f,.957f,.972f,1};style.Colors[ImGuiCol_CheckMark]={.33f,.72f,.78f,1};
  struct Case {float x,y,scale,width,height;};Case cases[]={{1920,1080,.7f,1022,595},{1920,1080,1,1460,850},{1920,1080,1,1050,620},{1280,720,1,1050,620},{3840,2160,1.5f,2190,1275}};auto active=cases[1];int page=2;
- auto draw=[&]{io.DisplaySize={active.x,active.y};s.data.scale=active.scale;ui::tab=page;keyui::items.clear();keyui::removeButtons=0;keyui::presetRows=0;keyui::otherWeaponsHeaders=0;keyui::inOtherWeapons=false;keyui::priorityMinus=keyui::priorityPlus=0;keyui::priorityCenterError.clear();keyui::text.clear();ImGui::NewFrame();ImGui::SetWindowPos("###WorldDiffInternal",{20,20});ImGui::SetWindowSize("###WorldDiffInternal",{active.width,active.height});ui::DrawPanel();ImGui::Render();};
+ auto draw=[&]{io.DisplaySize={active.x,active.y};s.data.scale=active.scale;ui::tab=page;keyui::items.clear();keyui::plans=keyui::categories=keyui::views=0;keyui::removeButtons=0;keyui::presetRows=0;keyui::otherWeaponsHeaders=0;keyui::inOtherWeapons=false;keyui::priorityMinus=keyui::priorityPlus=0;keyui::priorityCenterError.clear();keyui::text.clear();ImGui::NewFrame();ImGui::SetWindowPos("###WorldDiffInternal",{20,20});ImGui::SetWindowSize("###WorldDiffInternal",{active.width,active.height});ui::DrawPanel();ImGui::Render();};
  auto settle=[&]{for(int i=0;i<3;i++)draw();};auto click=[&](const char* label){auto it=keyui::items.find(label);if(it==keyui::items.end())throw std::runtime_error(std::string("missing widget: ")+label);auto point=it->second.GetCenter();io.AddMousePosEvent(point.x,point.y);io.AddMouseButtonEvent(0,true);draw();io.AddMouseButtonEvent(0,false);draw();
   if(ui::templateSearch.task.valid()){
    check(ui::templateSearch.task.wait_for(std::chrono::seconds(10))==std::future_status::ready,"template search completes");
@@ -350,6 +356,18 @@ int main(int argc,char** argv){try{
  strcpy_s(ui::hotkeyName,"全装");click("录制快捷键");keys={};ProcessPresetKeys(keys,false,true);keys[VK_LEFT]=true;ProcessPresetKeys(keys,false,true);settle();
  click("添加目标分组");settle();click("##组合预设");settle();click("显示");click("创建方案");auto second=ui::recentHotkey;
  check(s.data.hotkeys.size()==2&&FindHotkey(id)->key==VK_UP&&FindHotkey(id)->targets.front().preset==p.id&&FindHotkey(second)->key==VK_LEFT,"creating a second scheme preserves the first");
+ {
+  auto selected=Find(main)->selected,def=Find(main)->defaultPreset,revision=s.documentRevision;
+  settle();click("选择方案0");
+  check(ui::recentHotkey==id&&!keyui::items.count("手动查找")&&keyui::plans==2,"selecting a shortcut opens the independent preview");
+  click("选择方案1");
+  check(ui::recentHotkey==second&&Find(main)->selected==selected&&Find(main)->defaultPreset==def&&s.documentRevision==revision,
+        "browsing does not apply targets, change the default or touch the profile");
+  click("编辑");click("录制快捷键");click("选择方案0");
+  check(s.hotkeyDraft.id==second&&ui::recentHotkey==second,"browsing is locked while editing");
+  page=1;settle();check(!s.captureHotkey&&s.hotkeyDraft.id==second,"changing tabs stops capture and preserves the draft");
+  page=2;settle();click("取消");
+ }
  // Distinct presets on the same two groups must be distinguishable before Apply.
  {
   const auto saved=s.data;
@@ -370,7 +388,9 @@ int main(int argc,char** argv){try{
   auto displayed=[&](const char* t){return std::find(keyui::text.begin(),keyui::text.end(),t)!=keyui::text.end();};
   check(displayed("外套 → 隐藏外套　　袖子 → 隐藏袖子")&&displayed("外套 → 显示外套　　袖子 → 显示袖子"),"list renders the selected plans' exact group-to-preset mappings");
   check(displayed("主列表 → 未选预设"),"incomplete scheme has a truthful summary");
-  snap("_effects");ui::OpenHotkeyDraft(FindHotkey(second));settle();snap("_effects_edit");click("取消");
+  coat.selected=coat.presets[0].id;
+  Find(coat.id)->selected=coat.selected;Find(sleeve.id)->selected=sleeve.presets[0].id;
+  settle();snap("_effects");ui::OpenHotkeyDraft(FindHotkey(second));settle();snap("_effects_edit");click("取消");
   auto& preview=FindHotkey(pending)->targets;
   preview={{main,0},{coat.id,coat.presets[0].id},{sleeve.id,sleeve.presets[0].id}};
   settle();check(displayed("主列表 → 未选预设　　外套 → 隐藏外套　另有 1 组"),"only first two mappings shown with exact remainder");
@@ -409,9 +429,39 @@ int main(int argc,char** argv){try{
  active={1642,1048,1,1602,1008};io.AddMousePosEvent(-100,-100);
  auto capture=[&](const char* name){if(argc>2){auto dir=std::string(argv[2])+"/"+name;SetEnvironmentVariableA("WORLDDIFF_QA_PREVIEW",dir.c_str());SaveCurrentFrame();SetEnvironmentVariableA("WORLDDIFF_QA_PREVIEW",nullptr);}};
  auto notesFile=std::filesystem::path(L"发布/nativePC/plugins/WorldDiff/更新日志.md");
+ if(!std::filesystem::exists(notesFile))notesFile=L"notes.md";
  if(std::filesystem::exists(notesFile))std::filesystem::copy_file(notesFile,s.directory/L"更新日志.md",std::filesystem::copy_options::overwrite_existing);
  const char* names[]={"main","conditions","hotkeys","settings","about"};
  for(page=0;page<5;page++){settle();check(ImGui::GetDrawData()->TotalVtxCount>1000,"classic page rendered");capture(names[page]);}
+ {
+  const auto count=s.data.groups.size(),next=s.data.nextId,revision=s.documentRevision;
+  const auto width=s.panelWidth,height=s.panelHeight;
+  s.trackingPlayer=true;s.outfit.ready=false;s.captureHotkey=true;
+  for(page=0;page<5;++page){
+   settle();
+   check(ui::tab==page&&keyui::items.contains("部位与材质")&&keyui::items.contains("变身与条件")&&
+       keyui::items.contains("预设快捷键")&&keyui::items.contains("设置")&&keyui::items.contains("关于"),
+       "all pages stay reachable without a character");
+   check(!s.captureHotkey&&(!keyui::items.contains("手动查找")||keyui::findDisabled)&&!keyui::items.contains("新建方案")&&
+       !keyui::items.contains("当前装备启用变身")&&!keyui::items.contains("全隐藏")&&!keyui::presetRows,
+       "previous equipment is never editable while waiting");
+   if(page==0){
+    capture("waiting");
+    check(keyui::findDisabled&&keyui::items.contains("手动查找")&&keyui::items.contains("##搜索材质"),"waiting retains the toolbar, model-independent filters and disabled import");
+    click("手动查找");check(!ui::templateSearch.task.valid(),"waiting cannot load a template into the old equipment");
+    click("腰部");check(ui::part==3,"part filter remains usable without a hunter");click("全部");
+   }
+  }
+  check(s.data.groups.size()==count&&s.data.nextId==next&&s.documentRevision==revision&&s.panelWidth==width&&s.panelHeight==height,
+      "waiting preserves document, IDs and manual dimensions");
+  page=2;s.outfitChanging=true;settle();check(!keyui::items.contains("新建方案"),"equipment transition stays inert");
+  s.trackingPlayer=false;s.outfitChanging=false;settle();
+  check(ui::tab==2&&keyui::items.contains("新建方案"),"equipment arrival restores the selected page");
+  page=1;settle();auto& single=EnsureTransformMode(s.data,model.equip);
+  check(keyui::categories==kTransformCategories,"selector exposes all single conditions");
+  click("选择条件4");check(single.selected==4&&keyui::items.contains("添加血量节点"),"selecting health replaces the detail pane");
+  click("选择条件0");check(single.selected==0&&!keyui::items.contains("添加血量节点"),"previous category leaves the detail pane");
+ }
  #include "test_shape_ui.inl"
  const char* captions[]={"","//  CONDITIONS","//  SHORTCUTS","//  SETTINGS","//  ABOUT"};
  for(auto theme:{UiTheme::ClassicWhite,UiTheme::ClassicBlack,UiTheme::Glass}){
@@ -433,6 +483,10 @@ int main(int argc,char** argv){try{
   active=cases[1];settle();
   click("并行模式");check(EnsureTransformMode(s.data,model.equip).parallel,"parallel radio still changes mode");
   auto& mode=EnsureTransformMode(s.data,model.equip);
+  const auto before=mode;
+  settle();click("查看条件4");
+  check(before==mode&&keyui::items.contains("添加血量节点"),"previewing a parallel condition preserves active rules and priorities");
+  click("查看条件0");check(before==mode&&!keyui::items.contains("添加血量节点"),"parallel detail is independent of activation");
   mode.priorities[0]=2;mode.priorities[1]=12;
   for(auto size:{cases[0],cases[1],cases[2],cases[4]}){
    active=size;settle();

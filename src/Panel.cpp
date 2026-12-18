@@ -92,7 +92,7 @@ constexpr ImGuiWindowFlags FixedPane=ImGuiWindowFlags_NoScrollbar|ImGuiWindowFla
 void BeginActions(const char* name,float height){ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(S(10),S(10)));ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,ImVec2(S(8),S(8)));if(paper::active)ImGui::PushStyleColor(ImGuiCol_ChildBg,paper::colors->actionArea);ImGui::BeginChild(name,ImVec2(0,height),(paper::active?ImGuiChildFlags_AlwaysUseWindowPadding:0)|ImGuiChildFlags_Borders,FixedPane);if(paper::active)ImGui::PopStyleColor();PaperRule(PaneSurface::Inset);}
 void EndActions(){ImGui::EndChild();ImGui::PopStyleVar(2);}
 void DragHint(){
- constexpr const char* message="提示：可拖动左侧的【分组列表】和【预设列表】调整顺序。";
+ constexpr const char* message="拖动分组或预设可调整顺序。";
  // Reserve every visual with a normal item; drawing never moves the layout cursor.
  const float padding=S(12),gap=S(10),iconWidth=S(26),closeWidth=S(26);
  float available=ImGui::GetContentRegionAvail().x,chrome=padding*2+iconWidth+closeWidth+gap*2;
@@ -303,6 +303,19 @@ void HeightFooter(bool narrow) {
  ImGui::PopID();
 }
 #include "ShapePanel.inl"
+void TargetFilters(){
+ if(paper::IsGlass())ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(34),ImGui::GetStyle().FramePadding.y});
+ ImGui::SetNextItemWidth(-1);TextField("##搜索材质","搜索材质、网格备注或模型名称",search,sizeof(search));
+ if(paper::IsGlass()){
+  ImGui::PopStyleVar();auto lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax();
+  ImVec2 center(lo.x+S(16),(lo.y+hi.y)*.5f-S(1));auto* draw=ImGui::GetWindowDrawList();
+  draw->AddCircle(center,S(4.5f),paper::glass.muted,0,S(1.5f));
+  draw->AddLine({center.x+S(3),center.y+S(3)},{center.x+S(8),center.y+S(8)},paper::glass.muted,S(1.5f));
+ }
+
+ const char* parts[]={"全部","头部","身体","手臂","腰部","腿部"};float rowWidth=ImGui::GetContentRegionAvail().x,used=0;for(int p=-1;p<5;p++){float buttonWidth=std::min(rowWidth,ImGui::CalcTextSize(parts[p+1]).x+S(20));if(used&&used+S(8)+buttonWidth<=rowWidth){ImGui::SameLine(0,S(8));used+=S(8);}else used=0;if(PartButton(parts[p+1],part==p,buttonWidth))part=p;used+=buttonWidth;}
+ ImGui::Separator();
+}
 void TargetsPanel(){
  auto& s=Get();auto* g=Find(groupId);if(!g){ImGui::TextDisabled("等待装备加载…");return;}
  const bool preview=PreviewPreset(*g);
@@ -324,17 +337,7 @@ void TargetsPanel(){
  else if(meshGroup)ImGui::TextColored(accent,"此分组只控制对应的变身网格");
  else{if(ImGui::RadioButton("按子网格",meshMode))meshMode=true;ImGui::SameLine();if(ImGui::RadioButton("按材质",!meshMode))meshMode=false;}
  const bool byMesh=(meshGroup||meshMode)&&!creating;
- if(paper::IsGlass())ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(34),ImGui::GetStyle().FramePadding.y});
- ImGui::SetNextItemWidth(-1);TextField("##搜索材质","搜索材质、网格备注或模型名称",search,sizeof(search));
- if(paper::IsGlass()){
-  ImGui::PopStyleVar();auto lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax();
-  ImVec2 center(lo.x+S(16),(lo.y+hi.y)*.5f-S(1));auto* draw=ImGui::GetWindowDrawList();
-  draw->AddCircle(center,S(4.5f),paper::glass.muted,0,S(1.5f));
-  draw->AddLine({center.x+S(3),center.y+S(3)},{center.x+S(8),center.y+S(8)},paper::glass.muted,S(1.5f));
- }
-
- const char* parts[]={"全部","头部","身体","手臂","腰部","腿部"};float rowWidth=ImGui::GetContentRegionAvail().x,used=0;for(int p=-1;p<5;p++){float buttonWidth=std::min(rowWidth,ImGui::CalcTextSize(parts[p+1]).x+S(20));if(used&&used+S(8)+buttonWidth<=rowWidth){ImGui::SameLine(0,S(8));used+=S(8);}else used=0;if(PartButton(parts[p+1],part==p,buttonWidth))part=p;used+=buttonWidth;}
- ImGui::Separator();
+ TargetFilters();
  const bool narrow=ImGui::GetContentRegionAvail().x<S(445);
  float footer=(ImGui::GetFrameHeight()+ImGui::GetStyle().ItemSpacing.y)*(narrow?2:1)+ImGui::GetStyle().ItemSpacing.y*2+S(8);
  // At minimum window height, let the page scroll instead of collapsing all parts.
@@ -411,6 +414,9 @@ void TargetsPanel(){
  ImGui::EndChild();
  HeightFooter(narrow);
 }
+float SidebarActionWidth(const char* label){
+ return ImGui::CalcTextSize(label).x+2*ImGui::GetStyle().FramePadding.x+S(4);
+}
 #include "HotkeyPanel.inl"
 #include "TransformPanel.inl"
 #include "StockMotionPanel.inl"
@@ -428,10 +434,10 @@ struct SidebarSpacing {
  }
  ~SidebarSpacing(){if(enabled)ImGui::PopStyleVar(3);}
 };
-void PageTabs(bool waiting=false){
+void PageTabs(){
  const char* pages[]={"部位与材质","变身与条件","预设快捷键","设置","关于"};float width=ImGui::GetContentRegionAvail().x,used=0;
  float gap=S(8),padding=S(paper::active?22.f:20.f);
- if(CurrentPage()&&!waiting){
+ if(CurrentPage()){
   float textWidth=0;
   for(auto* label:pages)textWidth+=ImGui::CalcTextSize(label).x;
   if(textWidth+padding*5+gap*4>width){
@@ -439,10 +445,10 @@ void PageTabs(bool waiting=false){
    padding=std::clamp((width-textWidth-gap*4-1)/5,S(10),padding);
   }
  }
- for(int i=waiting?3:0;i<5;i++){
+ for(int i=0;i<5;i++){
   float itemWidth=ImGui::CalcTextSize(pages[i]).x+padding;
   if(used&&used+gap+itemWidth<=width){ImGui::SameLine(0,gap);used+=gap;}else used=0;
-  if(PartButton(pages[i],tab==i||(waiting&&tab<3&&i==3),itemWidth)){tab=i;if(tab!=2)Get().captureHotkey=0;}
+  if(PartButton(pages[i],tab==i,itemWidth)&&tab!=i){NativeInputClose();tab=i;if(tab!=2)Get().captureHotkey=0;}
   used+=itemWidth;
  }
  ImGui::Separator();
@@ -565,31 +571,30 @@ void SettingsPanel(){
 }
 // Keep the last manual size in pixels. Constraints and display changes only affect
 // the current window, so returning from a smaller screen restores the preference.
-static bool BeginSizedManager(bool* open,bool waiting){
+static bool BeginSizedManager(bool* open){
  auto& s=app::Get();
  const auto display=ImGui::GetIO().DisplaySize;
  if(CurrentPage()){
   ImGui::SetNextWindowPos({0,0});
   ImGui::SetNextWindowSize(display);
-  const float width=S(waiting?420.f:1050.f),height=S(620);
-  ImGui::SetNextWindowContentSize({display.x<width?width:0.f,!waiting&&display.y<height?height:0.f});
+  const float width=S(1050.f),height=S(620);
+  ImGui::SetNextWindowContentSize({display.x<width?width:0.f,display.y<height?height:0.f});
   return BeginManager(nullptr);
  }
- const ImVec2 minimum(S(waiting?420.f:1050.f),S(waiting?360.f:620.f));
+ const ImVec2 minimum(S(1050.f),S(620.f));
  const ImVec2 maximum(std::max(minimum.x,display.x),std::max(minimum.y,display.y));
- const ImVec2 defaults(std::min(S(waiting?750.f:1460.f),display.x-S(waiting?30.f:60.f)),
-                       std::min(S(waiting?650.f:850.f),display.y-S(waiting?30.f:80.f)));
+ const ImVec2 defaults(std::min(S(1460.f),display.x-S(60.f)),
+                       std::min(S(850.f),display.y-S(80.f)));
  static ImVec2 lastDisplay{};
- static bool lastWaiting=false;
  auto* window=ImGui::FindWindowByName("###WorldDiffInternal");
- const bool restore=!window||lastDisplay.x!=display.x||lastDisplay.y!=display.y||lastWaiting!=waiting;
+ const bool restore=!window||lastDisplay.x!=display.x||lastDisplay.y!=display.y;
  const ImVec2 previous=window?window->SizeFull:ImVec2();
  if(restore){
   const ImVec2 wanted=s.panelWidth>0?ImVec2((float)s.panelWidth,(float)s.panelHeight):defaults;
   ImGui::SetNextWindowSize({std::clamp(wanted.x,minimum.x,maximum.x),std::clamp(wanted.y,minimum.y,maximum.y)});
   ImGui::SetNextWindowPos({display.x*.5f,display.y*.5f},ImGuiCond_Always,{.5f,.5f});
  }
- lastDisplay=display;lastWaiting=waiting;
+ lastDisplay=display;
  ImGui::SetNextWindowSizeConstraints(minimum,maximum);
  bool visible=BeginManager(open);
  window=ImGui::GetCurrentWindow();
@@ -659,6 +664,39 @@ static void ManagerFooter(){
  InlineChip("Ctrl+F9");ImGui::SameLine();ImGui::TextColored(muted,"紧急恢复");
 }
 
+// Keep the same navigation and column geometry while the hunter is loading.
+// Never call equipment editors against the previous character's document.
+static void EmptyColumn(const char* id,float width,float height,const char* caption,const char* name,const char* hint){
+ ImGui::BeginChild(id,{width,height},ImGuiChildFlags_Borders|ImGuiChildFlags_AlwaysUseWindowPadding,FixedPane);
+ PaperRule();PaperKicker(caption);SectionTitle(name);ImGui::Separator();
+ ImGui::PushStyleColor(ImGuiCol_Text,muted);ImGui::TextWrapped("%s",hint);ImGui::PopStyleColor();
+ ImGui::EndChild();
+}
+static void WaitingPage(){
+ if(tab==0){
+  // Filters belong to the panel, so they can be prepared before loading a model.
+  if(ShapeTabs("网格显隐","形态键",shapePage))Get().shapeFreeEdit=true;
+  if(shapePage)ImGui::TextWrapped("检测到角色后，将显示当前装备可用的形态键。");
+  else{
+   if(ImGui::RadioButton("按子网格",meshMode))meshMode=true;
+   ImGui::SameLine();if(ImGui::RadioButton("按材质",!meshMode))meshMode=false;
+   TargetFilters();
+   ImGui::TextWrapped("可先选择部位或输入搜索内容。装备加载后会自动显示匹配项。");
+  }
+ }else if(tab==1){
+  PaperKicker("//  CONDITIONS",14);SectionTitle("变身与条件");
+  ImGui::TextWrapped("检测到装备后可选择条件、调整优先级和指定预设。");
+  ImGui::BeginDisabled();
+  for(int i=0;i<kTransformCategories;i++){
+   ImGui::PushID(i);ListRow(TransformCategoryName(i),false);ImGui::PopID();
+  }
+  ImGui::EndDisabled();
+ }else{
+  PaperKicker("//  SHORTCUTS",14);SectionTitle("预设快捷键");
+  ImGui::TextWrapped("检测到装备后可查看方案、录制快捷键和预览切换内容。");
+ }
+}
+
 void DrawPanel(){
  auto& s=app::Get();std::lock_guard lock(s.mutex);if(!s.loaded||ImGui::GetIO().DisplaySize.x<=30||ImGui::GetIO().DisplaySize.y<=30)return;
  if(tab!=0||creating||!shapePage)s.shapeFreeEdit=true;
@@ -685,14 +723,14 @@ void DrawPanel(){
  std::set<std::string> scopes,active;DWORD now=GetTickCount();for(auto& m:s.models)if(IsCurrentModel(m.relativePath)){scopes.insert(m.equip);if(s.trackingPlayer||s.lastSeen.count(m.relativePath)&&(DWORD)(now-s.lastSeen[m.relativePath])<1800)active.insert(m.equip);}
  std::string identity=outfit;if(s.trackingPlayer){identity=std::to_string(s.outfit.entity)+(s.outfit.savePreview?"/save":"/play")+std::to_string(s.outfitRevision);for(size_t i=0;i<5;i++)identity+=s.outfit.paths[i]+std::to_string(s.outfit.resources[i]);}
  if(displayedOutfit!=identity){displayedOutfit=identity;creating=false;staged.clear();editingMembers=0;openMeshNote=false;confirmGroup=confirmPreset=renameGroup=0;reorderDrag.cancelled=true;if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);if(s.trackingPlayer)NativeInputClose();}
- if(s.trackingPlayer&&(!s.outfit.ready||s.outfitChanging||!s.storageReady))scopes.clear();
+ if(!s.storageReady||(s.trackingPlayer&&(!s.outfit.ready||s.outfitChanging)))scopes.clear();
  if(outfit.empty()||(!active.empty()&&!active.count(outfit))){if(!active.empty())outfit=*active.begin();else if(!scopes.empty())outfit=*scopes.begin();}
- if(scopes.empty()||outfit.empty()){
-  ImGui::PushFont(nullptr,(paper::active?20.f:22.f)*scale);bool open=true;if(BeginSizedManager(&open,true)){if(s.conflict)ProfileConflictActions();
-   else ImGui::TextWrapped("%s",!s.storageReady?s.notice.c_str():!s.switchError.empty()?s.switchError.c_str():"正在等待主角外观部位稳定加载…");
-   SidebarSpacing spacing(paper::active);PageTabs(true);if(tab==4)AboutPanel();else SettingsPanel();AutomationConflictPopup();}ImGui::End();ImGui::PopFont();if(!open)SetVisible(false);return;
+ const bool waiting=scopes.empty()||outfit.empty();
+ if(waiting){
+  s.captureHotkey=false;
+  if(templateSearch.task.valid())templateSearch.scope.clear();
  }
- if(!scopes.count(outfit))outfit=*scopes.begin();
+ else if(!scopes.count(outfit))outfit=*scopes.begin();
  auto startSearch=[&](bool apply){
   if(templateSearch.task.valid())return;
   profileFiles.clear();
@@ -701,7 +739,7 @@ void DrawPanel(){
    templateSearch.autoApply=apply;templateSearch.task=BeginProfileSearch(outfit);
   }catch(...){s.notice="无法启动模板查找，请稍后重试";}
  };
- if(templateSearch.task.valid()&&templateSearch.task.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
+ if(!waiting&&templateSearch.task.valid()&&templateSearch.task.wait_for(std::chrono::milliseconds(0))==std::future_status::ready){
   try{
    auto results=templateSearch.task.get();
    if(templateSearch.scope!=outfit||templateSearch.outfitRevision!=s.outfitRevision||templateSearch.documentRevision!=s.documentRevision||s.conflict)
@@ -714,12 +752,18 @@ void DrawPanel(){
    else if(ApplyUniqueProfile(outfit,results)){groupId=Main(outfit).id;creating=false;staged.clear();}
   }catch(...){s.notice="模板查找失败，请稍后重试";}
  }
- if(!Find(groupId)||Find(groupId)->scope!=outfit){groupId=Main(outfit).id;creating=false;staged.clear();}
+ if(!waiting&&(!Find(groupId)||Find(groupId)->scope!=outfit)){groupId=Main(outfit).id;creating=false;staged.clear();}
  ImGui::PushFont(nullptr,(paper::active?20.f:22.f)*scale);bool open=true;ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(S(18),S(14)));
- if(BeginSizedManager(&open,false)){
+ if(BeginSizedManager(&open)){
   if(ImGui::BeginTable("装备与控制",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX)){
   float controlsWidth=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize("启用").x+ImGui::GetStyle().ItemSpacing.x+ImGui::CalcTextSize("暂停并恢复").x+ImGui::GetStyle().FramePadding.x*2;
   ImGui::TableSetupColumn("装备状态",ImGuiTableColumnFlags_WidthStretch);ImGui::TableSetupColumn("控制",ImGuiTableColumnFlags_WidthFixed,controlsWidth);ImGui::TableNextColumn();
+  if(waiting){
+   ImGui::AlignTextToFramePadding();
+   const char* message=!s.storageReady?"配置暂不可用":s.outfitChanging?"正在切换装备…":"未检测到角色";
+   ImGui::TextUnformatted(message);
+   ImGui::SameLine();ImGui::TextColored(muted,"进入选档预览或游戏后自动加载装备");
+  }else{
   auto equipment=EquipmentLabel(outfit);const char* status=s.data.enabled?"显隐控制运行中":"已暂停 · 全部跟随游戏";
   float statusWidth=ImGui::CalcTextSize(status).x+ImGui::CalcTextSize("装备").x+ImGui::GetStyle().ItemSpacing.x*3;
   float comboWidth=std::min(std::max(S(140),ImGui::GetContentRegionAvail().x-statusWidth),std::max(S(225),ImGui::CalcTextSize(equipment.c_str()).x+ImGui::GetFrameHeight()+ImGui::GetStyle().FramePadding.x*2));
@@ -730,16 +774,25 @@ void DrawPanel(){
    float w=PaperBold()->CalcTextSizeA(S(15),FLT_MAX,0,badge.c_str()).x+S(14);
    ImGui::Dummy({w,h});auto hi=ImGui::GetItemRectMax();PaperBadge(ImGui::GetWindowDrawList(),{hi.x,hi.y-h*.5f},h,badge.c_str(),paper::colors->text);
   }else ImGui::TextColored(muted,"%s%s",s.outfit.savePreview?"存档预览 · ":"",status);
-  ImGui::TableNextColumn();if(PanelCheckbox("启用",&s.data.enabled))Changed();ImGui::SameLine();if(Button("暂停并恢复",0,ButtonTone::Primary))RestoreAll();ImGui::EndTable();
+  }
+  ImGui::TableNextColumn();ImGui::BeginDisabled(!s.storageReady);
+  if(PanelCheckbox("启用",&s.data.enabled))Changed();ImGui::SameLine();if(Button("暂停并恢复",0,ButtonTone::Primary))RestoreAll();
+  ImGui::EndDisabled();ImGui::EndTable();
   }ImGui::Separator();
+  {SidebarSpacing header(paper::active);PageTabs();}
   ProfileConflictActions();
+  if(waiting&&!s.conflict&&!s.switchError.empty())ImGui::TextWrapped("%s",s.switchError.c_str());
+  if(tab==0){
   bool requestFind=false,requestExport=false,headerTable=!s.data.hideDragHint&&ImGui::BeginTable("查找与提示",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX);if(headerTable){ImGui::TableSetupColumn("查找",ImGuiTableColumnFlags_WidthFixed,S(550));ImGui::TableSetupColumn("提示",ImGuiTableColumnFlags_WidthStretch);ImGui::TableNextColumn();}
-  ImGui::BeginDisabled(templateSearch.task.valid()||bool(s.conflict));
+  ImGui::BeginDisabled(waiting||templateSearch.task.valid()||bool(s.conflict));
   if(Button("手动查找",0,ButtonTone::Primary)){selectedProfileFile.clear();startSearch(false);requestFind=true;}
   ImGui::SameLine();if(Button(templateSearch.task.valid()?"查找中…":"自动查找"))startSearch(true);
   ImGui::EndDisabled();
-  ImGui::SameLine();ImGui::BeginDisabled(!CanEditScope(outfit));if(Button("导出预设")){profileName[0]=0;exportSelection.clear();exportConflict.clear();exportError.clear();requestExport=true;}ImGui::EndDisabled();ImGui::SameLine();if(PanelCheckbox("换装自动识别",&s.data.autoFind))Changed();
+  ImGui::SameLine();ImGui::BeginDisabled(waiting||!CanEditScope(outfit));if(Button("导出预设")){profileName[0]=0;exportSelection.clear();exportConflict.clear();exportError.clear();requestExport=true;}ImGui::EndDisabled();ImGui::SameLine();ImGui::BeginDisabled(!s.storageReady);if(PanelCheckbox("换装自动识别",&s.data.autoFind))Changed();ImGui::EndDisabled();
   if(headerTable){ImGui::TableNextColumn();DragHint();ImGui::EndTable();}if(requestFind)ImGui::OpenPopup("手动查找预设文件");if(requestExport)ImGui::OpenPopup("导出预设文件");
+  if(waiting)ImGui::Separator();
+  }
+  if(!waiting){
   static StockMotionPlan stockMotion;
   static uint64_t plannedDocument=0,plannedOutfit=0;
   static DWORD plannedAt=0;
@@ -749,6 +802,8 @@ void DrawPanel(){
    plannedDocument=s.documentRevision;plannedOutfit=s.outfitRevision;plannedAt=now;
   }
   DrawStockMotion(scopes,stockMotion);
+  }
+  if(tab==0&&!waiting){
   auto bound=s.data.bindings.find(outfit);
   const std::string profileStatus=s.profileStatus.count(outfit)?s.profileStatus[outfit]:(bound==s.data.bindings.end()?"当前装备尚无预设，可查找模板或直接编辑":bound->second);
   const std::string_view loadedPrefix="已载入装备预设：";
@@ -878,22 +933,29 @@ void DrawPanel(){
    ImGui::EndPopup();
   }
   ImGui::Separator();
-  float height=ImGui::GetContentRegionAvail().y-S(43);float available=ImGui::GetContentRegionAvail().x;float left=std::max(S(240),available*.22f),middle=std::max(S(310),available*.25f);
-  ImGui::BeginDisabled(!CanEditScope(outfit));GroupsPane(left,height);ImGui::SameLine();PresetsPane(middle,height);ImGui::EndDisabled();ImGui::SameLine();
+  }
+  const float height=std::max(S(tab==0?375.f:240.f),ImGui::GetContentRegionAvail().y-S(43));
+  if(tab==0){
+   const float available=ImGui::GetContentRegionAvail().x;
+   const float left=std::max(S(240),available*.22f),middle=std::max(S(310),available*.25f);
+   if(waiting){
+    EmptyColumn("分组面板",left,height,"//  GROUPS","分组","等待装备加载");ImGui::SameLine();
+    EmptyColumn("预设面板",middle,height,"//  PRESETS","预设","加载后显示当前装备的预设");
+   }else{
+    ImGui::BeginDisabled(!CanEditScope(outfit));GroupsPane(left,height);ImGui::SameLine();PresetsPane(middle,height);ImGui::EndDisabled();
+   }
+   ImGui::SameLine();
+  }
   if(paper::IsGlass())ImGui::PushStyleColor(ImGuiCol_ChildBg,paper::glass.panel);
   const bool themed=paper::active;
   const float contentInset=ImGui::GetStyle().WindowPadding.x;
   if(themed)ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,{S(21),S(14)});
-  ImGui::BeginChild("右侧面板",ImVec2(0,height),ImGuiChildFlags_Borders|(themed?ImGuiChildFlags_AlwaysUseWindowPadding:0),
+  ImGui::BeginChild(tab==0?"右侧面板":"独立页面",ImVec2(0,height),ImGuiChildFlags_Borders|(themed?ImGuiChildFlags_AlwaysUseWindowPadding:0),
                     themed?FixedPane:ImGuiWindowFlags_None);
   if(paper::IsGlass())ImGui::PopStyleColor();
   if(themed)ImGui::PopStyleVar();
   PaperRule(PaneSurface::Detail);
-  {
-   SidebarSpacing header(themed);
-   PageTabs();
-  }
-  // Only the page body scrolls. Its scrollbar and padding cannot reflow the tab strip.
+  // The page body owns scrolling independently from the navigation strip.
   if(themed){
    const float extra=tab==0?ImGui::GetCurrentWindow()->WindowPadding.x-contentInset:0.f;
    const float bodyWidth=ImGui::GetContentRegionAvail().x+extra*2;
@@ -903,7 +965,13 @@ void DrawPanel(){
   }
   {
    SidebarSpacing body(themed&&tab!=0);
-   if(tab==4)AboutPanel();else if(tab==3)SettingsPanel();else if(!CanEditScope(outfit)){ImGui::TextWrapped("当前装备暂时无法编辑，请检查上方提示。可使用查找按钮导入有效模板，原文件会先备份。");}else if(tab==0)TargetsPanel();else if(tab==2)HotkeyPanel();else TransformPanel();
+   if(tab==4)AboutPanel();
+   else if(tab==3)SettingsPanel();
+   else if(waiting)WaitingPage();
+   else if(!CanEditScope(outfit))ImGui::TextWrapped("当前装备暂时无法编辑，请检查上方提示。可在「部位与材质」中查找有效模板，原文件会先备份。");
+   else if(tab==0)TargetsPanel();
+   else if(tab==2)HotkeyPanel();
+   else TransformPanel();
   }
   if(themed){ImGui::EndChild();ImGui::PopID();}
   ImGui::EndChild();AutomationConflictPopup();

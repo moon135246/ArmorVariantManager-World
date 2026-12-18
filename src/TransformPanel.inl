@@ -93,8 +93,8 @@ bool DrawTransformPriority(int& priority,float height,float numberWidth,float ga
 void DrawTransformCategory(int category){
  if(category==kCustomCategory){DrawCustomConditions();return;}
  auto slots=TransformSlots(category);auto title=std::string(TransformCategoryName(category))+" · "+CurrentTransformState(category);ImGui::TextWrapped("%s",title.c_str());
- if(category==2)ImGui::TextColored(muted,"鬼人化时使用鬼人化项；退出后按强化状态切换。");
- if(category==3)ImGui::TextColored(muted,"按已点亮的精华数量匹配，颜色不影响一灯与二灯状态。");
+ if(category==2)ImGui::TextWrapped("鬼人化时使用鬼人化项，退出后按强化状态切换。");
+ if(category==3)ImGui::TextWrapped("按已点亮的精华数量匹配，颜色不影响一灯与二灯状态。");
  if(category==4){
   if(Button("添加血量节点"))AddHealthNode(outfit);
   std::vector<uint64_t> nodes;for(auto& r:Get().data.transforms)if(r.scope==outfit&&r.condition.kind==ConditionKind::Health)nodes.push_back(r.id);
@@ -146,32 +146,66 @@ void TransformPanel(){
  AutomationSwitch("启用变身功能",false);
  SidebarInline(S(34)+ImGui::CalcTextSize("当前装备启用变身").x,22);bool enabled=mode.enabled;
  if(SidebarCheckbox("当前装备启用变身",&enabled)){mode.enabled=enabled;TransformChanged(enabled?"当前装备的变身已启用":"当前装备的变身已暂停");}
- if(Button("复位保持状态")){ResetTransforms();s.notice="保持状态已复位；条件仍满足时会再次触发";}SidebarInline(SidebarRadioWidth("选择模式"),12);
- if(SidebarRadio("选择模式",!mode.parallel)){mode.parallel=false;TransformChanged();}SidebarInline(SidebarRadioWidth("并行模式"),22);if(SidebarRadio("并行模式",mode.parallel)){mode.parallel=true;TransformChanged();}
+ SidebarInline(SidebarActionWidth("复位保持状态"),26);
+ if(Button("复位保持状态")){ResetTransforms();s.notice="保持状态已复位，条件仍满足时会再次触发";}
+ SidebarInline(SidebarRadioWidth("选择模式"),26);
+ if(SidebarRadio("选择模式",!mode.parallel)&&mode.parallel){mode.parallel=false;TransformChanged();}
+ SidebarInline(SidebarRadioWidth("并行模式"),16);
+ if(SidebarRadio("并行模式",mode.parallel)&&!mode.parallel){mode.parallel=true;TransformChanged();}
+ ImGui::Separator();
+
+ // Browsing a parallel rule must never change which categories are running.
+ static std::string lastScope;
+ static bool wasParallel=false;
+ static int focus=0;
+ if(!mode.parallel||!wasParallel||lastScope!=outfit){
+  focus=std::clamp(mode.selected,0,kTransformCategories-1);
+  if(mode.parallel&&!mode.categories[focus]){
+   for(int i=0;i<kTransformCategories;i++)if(mode.categories[i]){focus=i;break;}
+  }
+ }
+ lastScope=outfit;wasParallel=mode.parallel;
+ const int before=focus;
+ const float width=std::clamp(ImGui::GetContentRegionAvail().x*.32f,S(mode.parallel?408.f:260.f),S(464));
+ ImGui::BeginChild("条件导航",{width,0},ImGuiChildFlags_None,FixedPane);
+ SectionTitle("条件类型");
+ ImGui::TextColored(muted,"%s",mode.parallel?"勾选启用，优先级数字小的先执行":"选择一项作为当前装备的变身条件");
+ ImGui::Separator();
  if(!mode.parallel){
-  ImGui::SetNextItemWidth(-1);if(SidebarCombo("##变身条件类型",TransformCategoryName(mode.selected))){for(int i=0;i<kTransformCategories;i++)if(ImGui::Selectable(TransformCategoryName(i),mode.selected==i)){mode.selected=i;TransformChanged();}ImGui::EndCombo();}
+  ImGui::BeginChild("单选条件列表");
+  for(int i=0;i<kTransformCategories;i++){
+   ImGui::PushID(i);
+   if(ListRow(TransformCategoryName(i),focus==i)&&focus!=i){
+    focus=mode.selected=i;TransformChanged();
+   }
+   ImGui::PopID();
+  }
+  ImGui::EndChild();
  }else{
-  ImGui::TextColored(muted,"勾选同时使用的条件；优先级数字越小越优先。");
   const float height=std::ceil(std::max(S(30),ImGui::GetFontSize()+S(6)));
   const float numberWidth=std::ceil(std::max(S(46),ImGui::CalcTextSize("99").x+S(18)));
   const float gap=std::round(S(5));
   const auto& style=ImGui::GetStyle();
   const float rowPadding=std::max(1.f,std::round(S(2)));
-  const float rowHeight=height+rowPadding*2;
-  const int rows=std::clamp(static_cast<int>((ImGui::GetContentRegionAvail().y-S(175))/rowHeight),2,kTransformCategories);
   ImGui::PushStyleVarY(ImGuiStyleVar_FramePadding,(height-ImGui::GetFontSize())*.5f);
   ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,ImVec2(style.CellPadding.x,rowPadding));
-  ImGui::BeginChild("并行条件选择",ImVec2(0,rows*rowHeight));
-  if(ImGui::BeginTable("并行条件",2,ImGuiTableFlags_SizingStretchProp)){
+  ImGui::BeginChild("并行条件选择");
+  if(ImGui::BeginTable("并行条件",3,ImGuiTableFlags_SizingStretchProp)){
    ImGui::TableSetupColumn("条件",ImGuiTableColumnFlags_WidthStretch);
    ImGui::TableSetupColumn("优先级",ImGuiTableColumnFlags_WidthFixed,numberWidth+2*height+3*gap);
+   ImGui::TableSetupColumn("查看",ImGuiTableColumnFlags_WidthFixed,SidebarActionWidth("查看"));
    for(int i=0;i<kTransformCategories;i++){
     ImGui::PushID(i);
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    if(PanelCheckbox(TransformCategoryName(i),&mode.categories[i],true,true))TransformChanged();
+    if(PanelCheckbox(TransformCategoryName(i),&mode.categories[i],true,true)){
+     if(mode.categories[i])focus=i;
+     TransformChanged();
+    }
     ImGui::TableNextColumn();
     if(DrawTransformPriority(mode.priorities[i],height,numberWidth,gap))TransformChanged();
+    ImGui::TableNextColumn();
+    if(PartButton("查看",focus==i,SidebarActionWidth("查看")))focus=i;
     ImGui::PopID();
    }
    ImGui::EndTable();
@@ -179,13 +213,14 @@ void TransformPanel(){
   ImGui::EndChild();
   ImGui::PopStyleVar(2);
  }
+ ImGui::EndChild();
+ ImGui::SameLine();
+ ImGui::BeginChild("变身状态列表",{0,0},ImGuiChildFlags_Borders);
+ if(before!=focus)ImGui::SetScrollY(0);
+ SectionTitle("状态与预设");
+ if(mode.parallel&&!mode.categories[focus])
+  ImGui::TextColored(muted,"此条件未启用，勾选后才会参与变身。");
  ImGui::Separator();
- const bool custom=mode.parallel?mode.categories[kCustomCategory]:mode.selected==kCustomCategory;
- const auto listHeight=custom?std::max(S(196),ImGui::GetContentRegionAvail().y):0.f;
- ImGui::BeginChild("变身状态列表",ImVec2(0,listHeight));
- if(mode.parallel&&mode.categories[kCustomCategory]){
-  ImGui::PushID(kCustomCategory);DrawCustomConditions();ImGui::Separator();ImGui::PopID();
- }
  const auto otherWeapons=OtherWeaponsSlot();
  const auto otherId=FindTransformSlot(otherWeapons);
  if(UsesWeaponTransformMode(mode)||otherId){
@@ -196,6 +231,8 @@ void TransformPanel(){
   ImGui::PopID();
   ImGui::Separator();
  }
- if(!mode.parallel)DrawTransformCategory(mode.selected);else{bool any=mode.categories[kCustomCategory];for(int i=0;i<kCustomCategory;i++)if(mode.categories[i]){any=true;ImGui::PushID(i);DrawTransformCategory(i);ImGui::Separator();ImGui::PopID();}if(!any)ImGui::TextWrapped("先勾选要同时使用的条件。");}
- ImGui::TextWrapped("不切换 = 保持基础状态；条件退出后恢复基础预设，默认项不会被变身改写。");ImGui::EndChild();
+ ImGui::PushID(focus);DrawTransformCategory(focus);ImGui::PopID();
+ ImGui::Separator();
+ ImGui::TextWrapped("选择「不切换」可保留基础预设。条件结束后恢复基础预设，默认项保持不变。");
+ ImGui::EndChild();
 }
