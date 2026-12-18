@@ -58,6 +58,14 @@ bool KeyTrackedSelectable(const char* label,bool selected=false,ImGuiSelectableF
   keyui::items["预设行"+std::to_string(keyui::presetRows++)]=keyui::items[label];
  return hit;
 }
+void KeyTrackedWrapped(const char* fmt,...){
+ va_list args;va_start(args,fmt);
+ if(std::strstr(GetCurrentWindow()->Name,"方案对照")&&GetCurrentTable()&&!std::strcmp(fmt,"%s")){
+  va_list copy;va_copy(copy,args);
+  keyui::text.emplace_back(va_arg(copy,const char*));va_end(copy);
+ }
+ TextWrappedV(fmt,args);va_end(args);
+}
 void KeyTrackedText(const char* text,const char* end=nullptr){keyui::text.emplace_back(text,end?end:text+std::strlen(text));TextUnformatted(text,end);if(std::strncmp(text,"//",2)==0)keyui::items[text]={GetItemRectMin(),GetItemRectMax()};}
 }
 namespace ImGui {
@@ -69,6 +77,7 @@ void KeyTrackedRenderText(ImVec2 pos,const char* label,const char* end=nullptr,b
 #define BeginCombo KeyTrackedCombo
 #define Selectable KeyTrackedSelectable
 #define TextUnformatted KeyTrackedText
+#define TextWrapped KeyTrackedWrapped
 #define CollapsingHeader KeyTrackedHeader
 #define InputInt KeyTrackedInputInt
 #include "../src/Panel.cpp"
@@ -78,6 +87,7 @@ void KeyTrackedRenderText(ImVec2 pos,const char* label,const char* end=nullptr,b
 #undef BeginCombo
 #undef Selectable
 #undef TextUnformatted
+#undef TextWrapped
 #undef CollapsingHeader
 #undef InputInt
 #include "save_imgui_frame.inl"
@@ -368,7 +378,7 @@ int main(int argc,char** argv){try{
   page=1;settle();check(!s.captureHotkey&&s.hotkeyDraft.id==second,"changing tabs stops capture and preserves the draft");
   page=2;settle();click("取消");
  }
- // Distinct presets on the same two groups must be distinguishable before Apply.
+ // Keep navigation to one row per scheme, with all mappings in the selected preview.
  {
   const auto saved=s.data;
   Group coat;coat.id=s.data.nextId++;coat.scope=model.equip;coat.name="外套";
@@ -386,15 +396,31 @@ int main(int argc,char** argv){try{
   FindHotkey(pending)->key=VK_LEFT;
   settle();
   auto displayed=[&](const char* t){return std::find(keyui::text.begin(),keyui::text.end(),t)!=keyui::text.end();};
-  check(displayed("外套 → 隐藏外套　　袖子 → 隐藏袖子")&&displayed("外套 → 显示外套　　袖子 → 显示袖子"),"list renders the selected plans' exact group-to-preset mappings");
-  check(displayed("主列表 → 未选预设"),"incomplete scheme has a truthful summary");
-  coat.selected=coat.presets[0].id;
-  Find(coat.id)->selected=coat.selected;Find(sleeve.id)->selected=sleeve.presets[0].id;
+  check(displayed("显示外套")&&displayed("显示袖子")&&!displayed("隐藏外套"),"preview shows the selected scheme's targets only");
+  check(!displayed("外套 → 隐藏外套　　袖子 → 隐藏袖子")&&!displayed("主列表 → 未选预设"),"navigation omits binding summaries");
+  Find(coat.id)->selected=coat.presets[0].id;Find(sleeve.id)->selected=sleeve.presets[0].id;
   settle();snap("_effects");ui::OpenHotkeyDraft(FindHotkey(second));settle();snap("_effects_edit");click("取消");
-  auto& preview=FindHotkey(pending)->targets;
-  preview={{main,0},{coat.id,coat.presets[0].id},{sleeve.id,sleeve.presets[0].id}};
-  settle();check(displayed("主列表 → 未选预设　　外套 → 隐藏外套　另有 1 组"),"only first two mappings shown with exact remainder");
-  check(FindHotkey(pending)->targets.size()==3,"summary folding retains hidden targets");
+  auto* incomplete=FindHotkey(pending);
+  incomplete->targets={{main,0},{coat.id,coat.presets[0].id},{sleeve.id,sleeve.presets[0].id}};
+  settle();click("选择方案2");settle();
+  check(displayed("主列表")&&displayed("未选预设")&&displayed("隐藏外套")&&displayed("隐藏袖子"),
+        "incomplete preview still contains every target, including the third group");
+  check(FindHotkey(pending)->targets.size()==3,"browsing preserves all saved targets");
+  incomplete->targets.clear();incomplete->key=0;
+  FindHotkey(id)->enabled=false;
+  FindHotkey(id)->name="非常长的方案名称用来检查紧凑布局中的按键显示";
+  for(auto theme:{UiTheme::ClassicWhite,UiTheme::ClassicBlack,UiTheme::Glass,UiTheme::Basic}){
+   s.data.theme=theme;
+   for(auto size:cases){
+    active=size;settle();
+    const auto a=keyui::items.at("选择方案0"),b=keyui::items.at("选择方案1"),c=keyui::items.at("选择方案2");
+    check(keyui::plans==3&&std::abs(a.Max.y-b.Min.y)<=1&&std::abs(b.Max.y-c.Min.y)<=1&&
+          std::abs(c.GetHeight()-48*size.scale)<=2,"disabled, bound and empty schemes use consecutive condition-sized rows");
+    check(!displayed("尚未添加目标分组")&&!displayed("已停用")&&!displayed("待配置"),"no auxiliary list text on empty or disabled rows");
+   }
+  }
+  active=cases[1];s.data.theme=originalTheme;settle();snap("_empty");
+  click("选择方案1");check(ui::recentHotkey==second,"row selection survives theme and size changes");
   s.data=saved;settle();
  }
  click("应用");check(Find(main)->selected==shown.id&&s.hotkeyDraft.scope.empty(),"second row applies its own targets");
@@ -432,7 +458,15 @@ int main(int argc,char** argv){try{
  if(!std::filesystem::exists(notesFile))notesFile=L"notes.md";
  if(std::filesystem::exists(notesFile))std::filesystem::copy_file(notesFile,s.directory/L"更新日志.md",std::filesystem::copy_options::overwrite_existing);
  const char* names[]={"main","conditions","hotkeys","settings","about"};
- for(page=0;page<5;page++){settle();check(ImGui::GetDrawData()->TotalVtxCount>1000,"classic page rendered");capture(names[page]);}
+ for(page=0;page<5;page++){
+  settle();
+  if(page==2){
+   // A one-line scheme row has fewer vertices than the old multi-line summary.
+   check(keyui::plans==1&&keyui::items.contains("新建方案")&&keyui::items.contains("应用")&&keyui::items.contains("编辑")&&
+         keyui::items.at("选择方案0").Max.x<keyui::items.at("编辑").Min.x,"classic shortcut list and preview render side by side");
+  }else check(ImGui::GetDrawData()->TotalVtxCount>1000,"classic page rendered");
+  capture(names[page]);
+ }
  {
   const auto count=s.data.groups.size(),next=s.data.nextId,revision=s.documentRevision;
   const auto width=s.panelWidth,height=s.panelHeight;

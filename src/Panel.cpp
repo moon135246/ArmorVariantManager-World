@@ -150,6 +150,11 @@ bool ListRow(const char* label,bool selected,bool ghost=false,const char* badge=
   }else if(hovered)draw->AddRectFilled(min,max,IM_COL32(38,64,76,160),radius);
   if(ImGui::IsItemFocused())draw->AddRect(min,max,IM_COL32(133,235,242,200),radius,S(1));
   ImVec2 textMin(min.x+S(14),min.y),textMax(max.x-S(10),max.y);
+  if(badge){
+   const float x=std::max(textMin.x,textMax.x-ImGui::CalcTextSize(badge).x);
+   draw->AddText({x,min.y+(max.y-min.y-ImGui::GetFontSize())*.5f},ImGui::GetColorU32(ImGuiCol_Text),badge);
+   textMax.x=std::max(textMin.x,x-S(10));
+  }
   draw->PushClipRect(textMin,textMax,true);
   draw->AddText(ImVec2(textMin.x,min.y+(max.y-min.y-ImGui::GetFontSize())*.5f),ImGui::GetColorU32(ImGuiCol_Text),label);
   draw->PopClipRect();

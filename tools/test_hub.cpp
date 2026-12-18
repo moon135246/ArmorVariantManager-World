@@ -469,7 +469,7 @@ int wmain(int argc,wchar_t** argv)try{
  poll(100);
  Check(!edge('K',0)&&!ApplyHotkey(hotkey)&&!ValidateHotkey(*saved,state.data,true)&&
        ValidateHotkey(*saved,state.data)&&saved->key=='K',"secondary conflict disables trigger but keeps scheme readable");
- settle();Check(items.contains("与 Hub 开关键冲突"),"conflict marked in scheme list");
+ settle();Check(items.contains("与 Hub 开关键冲突"),"conflict marked in scheme preview");
  state.hotkeyDraft=*saved;
  Check(!CommitHotkeyDraft()&&state.hotkeyDraft.key=='K'&&saved->key=='K',"conflicting draft cannot overwrite saved scheme");
  state.hotkeyDraft={};
@@ -478,7 +478,7 @@ int wmain(int argc,wchar_t** argv)try{
  rebind(L"114",L"0");
  Check(!ProcessPresetKeys(keys,true,false),"holding a formerly conflicting key never replays");
  Check(edge('K',0)&&ValidateHotkey(*saved,state.data,true),"release and re-press automatically restores existing scheme");
- settle();Check(!items.contains("与 Hub 开关键冲突"),"conflict clears in list");
+ settle();Check(!items.contains("与 Hub 开关键冲突"),"conflict clears in preview");
  rebind(L"36",L"120");
  Check(SetHotkeyBinding(hotkey,VK_F8,0)&&state.data.menuKey==VK_F8,"standalone key still stored");
  directed(VK_F9,1);

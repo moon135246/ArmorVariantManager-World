@@ -24,23 +24,6 @@ void OpenHotkeyDraft(const PresetHotkey* source){
  NativeInputClose();
 }
 
-std::string HotkeyEffects(const PresetHotkey& scheme){
- if(scheme.targets.empty())return "尚未添加目标分组";
- constexpr size_t visible=2;
- std::string result;
- for(size_t i=0;i<std::min(visible,scheme.targets.size());++i){
-  const auto& target=scheme.targets[i];
-  const auto* group=Find(target.group);
-  if(i)result+="　　";
-  if(!group){result+="分组已失效";continue;}
-  result+=group->name+" → ";
-  const auto preset=std::find_if(group->presets.begin(),group->presets.end(),[&](const auto& p){return p.id==target.preset;});
-  result+=preset!=group->presets.end()?preset->name:(target.preset?"预设已失效":"未选预设");
- }
- if(scheme.targets.size()>visible)result+="　另有 "+std::to_string(scheme.targets.size()-visible)+" 组";
- return result;
-}
-
 std::string HotkeyLabel(const PresetHotkey& scheme){
  if(!scheme.key)return "未绑键";
  const char* arrow="";
@@ -98,19 +81,8 @@ void HotkeyList(){
   if(scheme.scope!=outfit)continue;
   ImGui::PushID(std::to_string(scheme.id).c_str());
   const auto key=HotkeyLabel(scheme);
-  const auto title=paper::active?scheme.name:scheme.name+"    "+key;
-  if(ListRow(title.c_str(),scheme.id==recentHotkey,false,key.c_str()))recentHotkey=scheme.id;
+  if(ListRow(scheme.name.c_str(),scheme.id==recentHotkey,false,key.c_str()))recentHotkey=scheme.id;
   if(scheme.id==recentHotkey&&revealHotkey){ImGui::SetScrollHereY(.5f);revealHotkey=false;}
-  const bool conflict=scheme.key&&IsMenuKey(scheme.key,s.data,scheme.modifiers);
-  if(!scheme.enabled)HotkeyChip("已停用");
-  if(conflict)HotkeyChip(CurrentPage()?"与 Hub 开关键冲突":"与面板键冲突");
-  else if(!ValidateHotkey(scheme,s.data,true))HotkeyChip("待配置");
-  const auto effects=HotkeyEffects(scheme);
-  ImGui::PushStyleColor(ImGuiCol_Text,muted);
-  ImGui::PushTextWrapPos(0);ImGui::TextUnformatted(effects.c_str());ImGui::PopTextWrapPos();
-  ImGui::PopStyleColor();
-  if(ImGui::IsItemClicked()&&s.hotkeyDraft.scope.empty())recentHotkey=scheme.id;
-  ImGui::Separator();
   ImGui::PopID();
  }
  if(!count)ImGui::TextWrapped("当前装备还没有快捷方案。");
@@ -119,7 +91,8 @@ void HotkeyList(){
 
 void HotkeyPreview(const PresetHotkey& scheme){
  auto& s=Get();
- const bool ready=s.data.enabled&&s.data.hotkeysEnabled&&!s.data.transformsEnabled&&scheme.enabled&&ValidateHotkey(scheme,s.data,true);
+ const bool complete=ValidateHotkey(scheme,s.data,true);
+ const bool ready=s.data.enabled&&s.data.hotkeysEnabled&&!s.data.transformsEnabled&&scheme.enabled&&complete;
  const float actions=SidebarActionWidth("应用")+SidebarActionWidth("编辑")+ImGui::GetStyle().ItemSpacing.x;
  HotkeyHeading("预览标题",scheme.name,actions,[&]{
   if(Button("编辑"))OpenHotkeyDraft(&scheme);
@@ -129,10 +102,15 @@ void HotkeyPreview(const PresetHotkey& scheme){
  });
  ImGui::BeginChild("方案对照");
  HotkeyChip(HotkeyLabel(scheme));
- const char* state=!scheme.enabled?"方案已停用":!s.data.enabled?"显隐控制已暂停":
-  s.data.transformsEnabled?"关闭变身再启用预设快捷键":!s.data.hotkeysEnabled?"预设快捷键未启用":
-  !ready?"请检查目标预设和按键冲突":s.data.autoDefault?"应用时也会更新默认预设":"只切换下方分组";
- HotkeyInline(ImGui::CalcTextSize(state).x);ImGui::TextColored(muted,"%s",state);
+ if(scheme.key&&IsMenuKey(scheme.key,s.data,scheme.modifiers)){
+  const char* conflict=CurrentPage()?"与 Hub 开关键冲突":"与面板键冲突";
+  HotkeyInline(ImGui::CalcTextSize(conflict).x+S(16));HotkeyChip(conflict);
+ }else{
+  const char* state=!scheme.enabled?"方案已停用":!complete?"待配置":!s.data.enabled?"显隐控制已暂停":
+   s.data.transformsEnabled?"关闭变身再启用预设快捷键":!s.data.hotkeysEnabled?"预设快捷键未启用":
+   s.data.autoDefault?"应用时也会更新默认预设":"只切换下方分组";
+  HotkeyInline(ImGui::CalcTextSize(state).x);ImGui::TextColored(muted,"%s",state);
+ }
  ImGui::Separator();
  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{S(9),S(8)});
  if(scheme.targets.empty())ImGui::TextWrapped("点击「编辑」添加要切换的分组和预设。");
