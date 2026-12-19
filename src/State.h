@@ -105,6 +105,12 @@ struct PresetHotkey {
  uint64_t id=0;std::string name,scope;bool enabled=true;int key=0,modifiers=0;
  std::vector<TransformTarget> targets;
 };
+using ShapeMembers=std::set<ShapeId>;
+// Relative channels are grouped by the same master as the slider. Absolute
+// time tracks are independent even if several meshes call them "@time".
+inline ShapeId ShapeChannelId(const ShapeId& key){
+ return key.absolute?key:ShapeMember::Link(ShapeName(key.name));
+}
 struct Group {
  bool operator==(const Group&)const=default;
  uint64_t id=0;std::string name,scope;bool main=false,global=false;
@@ -113,6 +119,7 @@ struct Group {
  MotionGroupKind motionKind=MotionGroupKind::None;
  int motionId=-1;
  std::map<std::string,uint64_t> meshStamps;
+ ShapeMembers shapeMembers;
  bool MeshScoped() const{return motionKind!=MotionGroupKind::None;}
 };
 struct MeshBinding {
@@ -228,14 +235,6 @@ struct State {
  bool stockMotionChoicesReady=true;
  uint64_t transformEpoch=0;size_t peerCount=0,matchedPeers=0;
  PresetHotkey hotkeyDraft; // Empty scope means the scheme list is open.
- // The editor never writes trial values into a group or a saved preset.
- struct Audition {
-  std::string scope;
-  ShapeSet set;
-  ShapeChoice choice;
-  uint64_t outfitRevision=0,documentRevision=0,until=0;
- } audition;
- bool shapeFreeEdit=true; // View choice for this visit only. Never part of a preset.
  bool captureHotkey=false;std::array<bool,256> previousKeys{};bool keysPrimed=false,keysAllowed=false;
 };
 State& Get();
@@ -265,6 +264,11 @@ std::vector<const Mesh*> OrderedMeshes(const Model&,bool manual=true);
 bool MoveMeshBefore(const Model&,uint32_t source,uint32_t before);
 bool SetMeshNote(const Model&,uint32_t index,const std::string& note);
 void ResetMeshOrder(const Model&);
+ShapeMembers GroupShapeKeys(const Group& group);
+bool HasLegacySelection(const Group& group);
+bool SetGroupMembers(const std::string& scope,uint64_t& id,const std::string& name,bool global,
+                     const std::set<Target>& materials,const ShapeMembers& keys);
+void LimitShapeValues(ShapeRules& rules,const ShapeMembers& keys,bool exclude=false);
 bool CreateGroup(const std::string& name,const std::string& scope,bool global,const std::set<Target>& members,uint64_t& id,bool allowShapeOnly=false);
 bool DeleteGroup(uint64_t);
 bool RenameGroup(uint64_t,const std::string&);

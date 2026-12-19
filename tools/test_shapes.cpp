@@ -108,6 +108,7 @@ ActorFrame Frame(std::shared_ptr<Model> model,unsigned actor,bool local){
  return f;
 }
 #include "test_shape_library.inl"
+#include "test_group_members.inl"
 void Policies(){
  Document d;Group g;g.id=1;g.main=true;g.scope=scope;g.name="main";
  g.working.shapes.values[key]=.25f;Preset p;p.id=2;p.name="hurt";p.rules.shapes.values[key]=1;
@@ -302,12 +303,9 @@ void LinkedTest(){
   auto doc=LibraryDocument();
   auto refresh=[&](){plan.intent={};plan.intent.Add(plan.parts.front(),doc,{},doc);tick();};
   refresh();check(active.at(1)==0&&active.at(3)==.75f,"library fan-out with explicit zero pin");
-  active.erase(1);
-  plan.intent.audition=true;plan.intent.values.at(key).value=.81f;tick();
-  check(!active.contains(1),"preview cannot take a revoked mesh");
-  active.erase(3);tick();refresh();tick();
-  check(!active.contains(1)&&!active.contains(3),"preview cancellation respects handback during and before preview");
-  ++retry;tick();check(active.at(1)==0&&active.at(3)==.75f,"manual retry after preview");
+  active.erase(1);tick();refresh();
+  check(!active.contains(1),"legacy choice respects a manual handback");
+  ++retry;tick();check(active.at(1)==0&&active.at(3)==.75f,"manual retry for a legacy choice");
   doc.groups.front().working.shapes.choices[1]={6,1};refresh();
   check(!active.contains(1)&&active.at(3)==.25f,"release one mesh while others restore base");
   doc.groups.front().working.shapes.choices[1]={0,1};refresh();
@@ -396,7 +394,7 @@ void LinkedTest(){
 }
 int main(){
  try{
-  Profiles();Policies();LeaseTest();LinkedTest();EquipmentSets();
+  Profiles();Policies();LeaseTest();LinkedTest();EquipmentSets();UnifiedGroups();
   std::cout<<"PASS "<<count<<" shape checks: storage, presets, hotkeys, preview, per-actor plans, ABI and leases\n";return 0;
  }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

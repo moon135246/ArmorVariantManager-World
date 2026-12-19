@@ -276,16 +276,16 @@ int wmain(int argc,wchar_t** argv)try{
   view->rows.push_back(trim);shape::published.store(view);
   click("形态键");
   Check(items.contains("接管")&&items.contains("##形态搜索")&&!items.contains("##作者方案"),"Hub opens on free adjustment");
-  Check(items.at("自由调节").Max.x<items.at("组合选项").Min.x&&
-        items.at("组合选项").Max.x<items.at("更多").Min.x,"Hub free adjustment comes first");
+  Check(!items.contains("组合选项")&&items.contains("更多"),"Hub shape panel only offers free adjustment");
   preview(L"shape-entry.bmp");
-  click("组合选项");
-  Check(items.contains("管理键组")&&!items.contains("##作者方案")&&!items.contains("##形态搜索"),"Hub choices without a SKS catalog");
-  auto withCatalog=std::make_shared<shape::View>(*view);
-  auto& author=withCatalog->entries.emplace_back();author.type=WSK_LIST_PRESET;strcpy_s(author.preset,"常服");
-  shape::published.store(withCatalog);settle();
-  Check(items.contains("##作者方案")&&items.contains("管理键组"),"Hub author options remain accessible");
-  shape::published.store(view);settle();
+  click("新建分组");
+  Check(items.contains("##形态成员")&&!items.contains("接管"),"Hub membership picker");
+  click("##形态成员");
+  Check(ui::stagedKeys.contains(ShapeMember::Link("Collar")),"Hub checkbox adds linked channel");
+  click("网格显隐");
+  Check(ui::stagedKeys.size()==1,"Hub material tab keeps keys");
+  click("取消");
+  Check(ui::stagedKeys.empty()&&items.contains("接管"),"Hub cancel returns to adjustment");
   ShowWindow(wnd,SW_HIDE);ShowWindow(wnd,SW_SHOWNOACTIVATE);settle();
   Check(items.contains("##形态搜索")&&items.contains("接管"),"reopening Hub returns to free adjustment");
   click("接管");
@@ -318,10 +318,6 @@ int wmain(int argc,wchar_t** argv)try{
   SendMessageW(wnd,WM_MOUSEMOVE,0,outside);frame();
   SendMessageW(wnd,WM_LBUTTONDOWN,MK_LBUTTON,outside);frame();
   SendMessageW(wnd,WM_LBUTTONUP,0,outside);settle();
-  click("组合选项");click("管理键组");
-  Check(items.contains("新建键组")&&items.contains("新建选项")&&!items.contains("网格显隐"),"equipment library editor in Hub");
-  click("取消##键组");
-  Check(items.contains("管理键组")&&!state.audition.until,"back to options after closing library");
   click("网格显隐");
   shape::published.store({});
  }

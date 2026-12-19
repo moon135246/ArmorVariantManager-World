@@ -21,6 +21,10 @@ namespace {
 using namespace app;
 std::string outfit;uint64_t groupId=0;int tab=0,part=-1;bool shapePage=false,meshMode=true,creating=false,globalGroup=false;
 char groupName[192]{},presetName[192]{},search[192]{},rename[192]{};std::set<Target> staged;
+ShapeMembers stagedKeys;
+bool pickingShapes=false;
+uint64_t memberRevision=0,revealGroup=0;
+bool resetMemberFilters=false;
 char profileName[256]{};
 std::string exportSelection,exportConflict,exportError;
 std::vector<std::string> exportFiles;
@@ -163,16 +167,29 @@ bool ListRow(const char* label,bool selected,bool ghost=false,const char* badge=
  return pressed;
 }
 #include "ReorderList.inl"
+void FinishMembers(){
+ uint64_t id=editingMembers;
+ auto& s=Get();
+ if(memberRevision!=s.documentRevision||!SetGroupMembers(outfit,id,groupName,globalGroup,staged,stagedKeys)){
+  s.notice="未保存，请检查重名、成员归属或重新编辑已变化的装备";
+  return;
+ }
+ groupId=id;revealGroup=id;editingMembers=0;creating=false;shapePage=!stagedKeys.empty()&&(staged.empty()||pickingShapes);
+ staged.clear();stagedKeys.clear();NativeInputClose();
+}
 void GroupsPane(float width,float height){
  auto& s=Get();ImGui::BeginChild("分组面板",ImVec2(width,height),(paper::active?ImGuiChildFlags_AlwaysUseWindowPadding:0)|ImGuiChildFlags_Borders,FixedPane);
  PaperRule();PaperKicker("//  GROUPS");if(paper::active)SectionTitle("分组");else ImGui::TextColored(muted,"分组");ImGui::Separator();
  float actionsHeight=S(creating?222.f:146.f);
  ImGui::BeginChild("分组列表",ImVec2(0,std::max(S(20),ImGui::GetContentRegionAvail().y-actionsHeight-ImGui::GetStyle().ItemSpacing.y)));
- for(auto& g:s.data.groups)if(g.scope==outfit&&g.main){ImGui::PushID((int)g.id);if(ListRow("主列表",groupId==g.id)){groupId=g.id;creating=false;editingMembers=0;staged.clear();}ImGui::PopID();}
+ for(auto& g:s.data.groups)if(g.scope==outfit&&g.main){ImGui::PushID((int)g.id);if(ListRow("主列表",groupId==g.id)){groupId=g.id;creating=false;editingMembers=0;staged.clear();stagedKeys.clear();}ImGui::PopID();}
  std::vector<uint64_t> keys;for(auto& g:s.data.groups)if(g.scope==outfit&&!g.main)keys.push_back(g.id);
  ReorderList order("groups/"+outfit,keys,S(42),S(6));
  for(auto key:keys){auto* g=Find(key);if(!g)continue;bool ghost=order.BeginRow(key);ImGui::PushID((int)g->id);std::string label=g->global?"[全局] "+g->name:g->name;
-  if(ListRow(label.c_str(),groupId==g->id,ghost)&&!order.Dragging()){groupId=g->id;if(!g->main&&!g->MeshScoped()&&g->members.empty())shapePage=true;creating=false;editingMembers=0;staged.clear();}
+  if(ListRow(label.c_str(),groupId==g->id,ghost)&&!order.Dragging()){groupId=g->id;if(!g->main&&!g->MeshScoped()){if(g->members.empty())shapePage=true;else if(GroupShapeKeys(*g).empty()&&!HasLegacySelection(*g))shapePage=false;}creating=false;editingMembers=0;staged.clear();stagedKeys.clear();}
+  if(revealGroup==key){
+   ImGui::SetScrollHereY(.5f);revealGroup=0;
+  }
   order.Source(label);ImGui::PopID();order.EndRow();
  }
  if(auto move=order.End())MoveGroupBefore(move->source,move->before);
@@ -180,24 +197,37 @@ void GroupsPane(float width,float height){
  BeginActions("分组操作",actionsHeight);auto* g=Find(groupId);
  if(!creating){
   ImGui::TextUnformatted("分组操作");float cell=(ImGui::GetContentRegionAvail().x-S(8))*.5f;
-  if(ActionButton("新建分组",Icon::Plus,cell)){creating=true;editingMembers=0;globalGroup=false;staged.clear();groupName[0]=0;}
-  ImGui::SameLine(0,S(8));ImGui::BeginDisabled(!g||g->main||g->MeshScoped());if(ActionButton("编辑成员",Icon::Members,cell)){creating=true;editingMembers=g->id;globalGroup=g->global;staged=g->members;strcpy_s(groupName,g->name.c_str());}ImGui::EndDisabled();
+  if(ActionButton("新建分组",Icon::Plus,cell)){creating=true;memberRevision=s.documentRevision;resetMemberFilters=true;pickingShapes=shapePage;editingMembers=0;globalGroup=false;staged.clear();stagedKeys.clear();groupName[0]=0;}
+  ImGui::SameLine(0,S(8));ImGui::BeginDisabled(!g||g->main||g->MeshScoped());if(ActionButton("编辑成员",Icon::Members,cell)){creating=true;memberRevision=s.documentRevision;resetMemberFilters=true;editingMembers=g->id;globalGroup=g->global;staged=g->members;stagedKeys=GroupShapeKeys(*g);pickingShapes=staged.empty()||(!stagedKeys.empty()&&shapePage);strcpy_s(groupName,g->name.c_str());}ImGui::EndDisabled();
   if(g&&g->MeshScoped())Tip("此分组的网格由对应外观识别，可通过重新生成更新。");
   ImGui::BeginDisabled(!g||g->main);
   if(ActionButton("重命名",Icon::Edit,cell)){renameGroup=g->id;strcpy_s(rename,g->name.c_str());ImGui::OpenPopup("重命名分组");}
   ImGui::SameLine(0,S(8));if(ActionButton("删除分组",Icon::Trash,cell)){confirmGroup=g->id;ImGui::OpenPopup("删除分组？");}ImGui::EndDisabled();
  }else{
-  ImGui::TextColored(accent,editingMembers?"编辑分组成员":"新建分组 · 材质可选");ImGui::SetNextItemWidth(-1);TextField("##组名","分组名称",groupName,sizeof(groupName));
-  ImGui::BeginDisabled(editingMembers!=0);PanelCheckbox("全局分组",&globalGroup);ImGui::EndDisabled();Tip("全局分组可与其他分组重叠，并叠加隐藏");
-  if(staged.empty())ImGui::TextColored(accent,"不选材质可建形态键组");else ImGui::Text("已选择 %zu 个材质",staged.size());
-  ImGui::BeginDisabled(!groupName[0]);if(Button("确认")){
-   uint64_t id=0;bool ok=false;
-   if(editingMembers){auto* edit=Find(editingMembers);if(edit){bool valid=true;for(auto& t:staged){auto* owner=Owner(t.model,t.value);if(!edit->global&&owner&&owner->id!=edit->id)valid=false;}if(valid&&RenameGroup(edit->id,groupName)){edit->members=staged;Changed("分组成员已更新");id=edit->id;ok=true;}}}
-   else ok=CreateGroup(groupName,outfit,globalGroup,staged,id,true);
-   if(ok){groupId=id;creating=false;shapePage=staged.empty();staged.clear();}else s.notice="创建失败：检查重名、选择范围或普通组归属";
-  }ImGui::EndDisabled();ImGui::SameLine();if(Button("取消")){creating=false;editingMembers=0;staged.clear();}
+  ImGui::TextColored(accent,editingMembers?"编辑分组成员":"新建分组");ImGui::SetNextItemWidth(-1);TextField("##组名","分组名称",groupName,sizeof(groupName));
+  ImGui::BeginDisabled(editingMembers!=0);PanelCheckbox("全局分组",&globalGroup);ImGui::EndDisabled();Tip("全局分组可与其他分组重叠。全局隐藏叠加，形态权重优先。");
+  ImGui::Text("材质 %zu   形态键 %zu",staged.size(),stagedKeys.size());
+  ImGui::BeginDisabled(!groupName[0]||(staged.empty()&&stagedKeys.empty()));
+  if(Button("确认",0,ButtonTone::Primary)){
+   auto* edit=Find(editingMembers);
+   auto previous=edit?GroupShapeKeys(*edit):ShapeMembers{};
+   if(edit&&(!std::includes(staged.begin(),staged.end(),edit->members.begin(),edit->members.end())||
+             !std::includes(stagedKeys.begin(),stagedKeys.end(),previous.begin(),previous.end())))
+    ImGui::OpenPopup("移除分组成员？");
+   else FinishMembers();
+  }
+  ImGui::EndDisabled();ImGui::SameLine();
+  if(Button("取消")){creating=false;editingMembers=0;staged.clear();stagedKeys.clear();NativeInputClose();}
+  if(PanelModal("移除分组成员？",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){
+   ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+S(410));
+   ImGui::TextWrapped("将从本分组和它的所有预设中移除取消勾选的成员及其调节记录。其他分组不受影响。");
+   ImGui::PopTextWrapPos();
+   if(Button("确认移除",0,ButtonTone::Delete)){FinishMembers();ImGui::CloseCurrentPopup();}
+   ImGui::SameLine();if(Button("返回"))ImGui::CloseCurrentPopup();
+   ImGui::EndPopup();
+  }
  }
- if(PanelModal("删除分组？",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){auto* removing=Find(confirmGroup);ImGui::TextUnformatted(removing&&removing->MeshScoped()?"分组内的预设和相关变身绑定将一起删除，网格控制权归还原材质分组。":"分组内的预设将一起删除，材质控制权归还主列表。");if(Button("删除")){DeleteGroup(confirmGroup);groupId=Main(outfit).id;ImGui::CloseCurrentPopup();}ImGui::SameLine();if(Button("取消##删除组"))ImGui::CloseCurrentPopup();ImGui::EndPopup();}
+ if(PanelModal("删除分组？",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){auto* removing=Find(confirmGroup);ImGui::TextUnformatted(removing&&removing->MeshScoped()?"分组内的预设和相关变身绑定将一起删除，网格控制权归还原材质分组。":"分组内的预设将一起删除，显隐和形态键控制权一并释放。");if(Button("删除")){DeleteGroup(confirmGroup);groupId=Main(outfit).id;ImGui::CloseCurrentPopup();}ImGui::SameLine();if(Button("取消##删除组"))ImGui::CloseCurrentPopup();ImGui::EndPopup();}
  if(PanelModal("重命名分组",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){TextField("名称","分组名称",rename,sizeof(rename));if(Button("保存")){if(RenameGroup(renameGroup,rename))ImGui::CloseCurrentPopup();else s.notice="分组名称为空或重复";}ImGui::SameLine();if(Button("取消##改组名"))ImGui::CloseCurrentPopup();ImGui::EndPopup();}
  EndActions();
  ImGui::EndChild();
@@ -330,15 +360,17 @@ void TargetsPanel(){
   ImGui::TextColored(accent,"变身正在控制当前组，可以点击预设临时预览。");
   if(Button("暂停变身并编辑")){s.data.transformsEnabled=false;ResetTransforms();Changed("变身已暂停，可以编辑基础显隐");}
  }
- if(!creating&&!g->MeshScoped()){
-  if(ShapeTabs("网格显隐","形态键",shapePage)){
-   s.shapeFreeEdit=true;
-   ImGui::SetScrollY(0);
-  }
-  if(shapePage){ShapePanel(*g,readOnly);return;}
+ if(creating){
+  if(ShapeTabs("网格显隐","形态键",pickingShapes))ImGui::SetScrollY(0);
+  if(pickingShapes){PickShapeMembers();return;}
+ }else if(!g->MeshScoped()){
+  const bool meshes=g->main||!g->members.empty();
+  const bool shapes=g->main||!meshes||!GroupShapeKeys(*g).empty()||HasLegacySelection(*g);
+  if(meshes&&shapes&&ShapeTabs("网格显隐","形态键",shapePage))ImGui::SetScrollY(0);
+  if(shapes&&(!meshes||shapePage)){ShapePanel(*g,readOnly);return;}
  }
  const bool meshGroup=g->MeshScoped()&&!creating;
- if(creating)ImGui::TextColored(accent,"材质可选。创建后在形态键页添加组合或单键。");
+ if(creating)ImGui::TextWrapped("勾选要管理的材质，可同时加入形态键。");
  else if(meshGroup)ImGui::TextColored(accent,"此分组只控制对应的变身网格");
  else{if(ImGui::RadioButton("按子网格",meshMode))meshMode=true;ImGui::SameLine();if(ImGui::RadioButton("按材质",!meshMode))meshMode=false;}
  const bool byMesh=(meshGroup||meshMode)&&!creating;
@@ -680,7 +712,7 @@ static void EmptyColumn(const char* id,float width,float height,const char* capt
 static void WaitingPage(){
  if(tab==0){
   // Filters belong to the panel, so they can be prepared before loading a model.
-  if(ShapeTabs("网格显隐","形态键",shapePage))Get().shapeFreeEdit=true;
+  ShapeTabs("网格显隐","形态键",shapePage);
   if(shapePage)ImGui::TextWrapped("检测到角色后，将显示当前装备可用的形态键。");
   else{
    if(ImGui::RadioButton("按子网格",meshMode))meshMode=true;
@@ -704,7 +736,6 @@ static void WaitingPage(){
 
 void DrawPanel(){
  auto& s=app::Get();std::lock_guard lock(s.mutex);if(!s.loaded||ImGui::GetIO().DisplaySize.x<=30||ImGui::GetIO().DisplaySize.y<=30)return;
- if(tab!=0||creating||!shapePage)s.shapeFreeEdit=true;
  const float scale=PanelScale();
  paper::Scope theme(s.data.theme,scale);
  // Base style values are in 96-DPI pixels. Keep the content and hit areas
@@ -727,7 +758,7 @@ void DrawPanel(){
  if(tab!=4)updateTabVisible=false;if(tab!=2)s.captureHotkey=0;
  std::set<std::string> scopes,active;DWORD now=GetTickCount();for(auto& m:s.models)if(IsCurrentModel(m.relativePath)){scopes.insert(m.equip);if(s.trackingPlayer||s.lastSeen.count(m.relativePath)&&(DWORD)(now-s.lastSeen[m.relativePath])<1800)active.insert(m.equip);}
  std::string identity=outfit;if(s.trackingPlayer){identity=std::to_string(s.outfit.entity)+(s.outfit.savePreview?"/save":"/play")+std::to_string(s.outfitRevision);for(size_t i=0;i<5;i++)identity+=s.outfit.paths[i]+std::to_string(s.outfit.resources[i]);}
- if(displayedOutfit!=identity){displayedOutfit=identity;creating=false;staged.clear();editingMembers=0;openMeshNote=false;confirmGroup=confirmPreset=renameGroup=0;reorderDrag.cancelled=true;if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);if(s.trackingPlayer)NativeInputClose();}
+ if(displayedOutfit!=identity){displayedOutfit=identity;creating=false;staged.clear();stagedKeys.clear();editingMembers=0;openMeshNote=false;confirmGroup=confirmPreset=renameGroup=0;reorderDrag.cancelled=true;if(ImGui::GetCurrentContext()->OpenPopupStack.Size)ImGui::ClosePopupToLevel(0,true);if(s.trackingPlayer)NativeInputClose();}
  if(!s.storageReady||(s.trackingPlayer&&(!s.outfit.ready||s.outfitChanging)))scopes.clear();
  if(outfit.empty()||(!active.empty()&&!active.count(outfit))){if(!active.empty())outfit=*active.begin();else if(!scopes.empty())outfit=*scopes.begin();}
  const bool waiting=scopes.empty()||outfit.empty();
@@ -754,18 +785,16 @@ void DrawPanel(){
     if(std::none_of(profileFiles.begin(),profileFiles.end(),[](const auto& item){return item.file==selectedProfileFile;}))
      selectedProfileFile.clear();
    }
-   else if(ApplyUniqueProfile(outfit,results)){groupId=Main(outfit).id;creating=false;staged.clear();}
+   else if(ApplyUniqueProfile(outfit,results)){groupId=Main(outfit).id;creating=false;staged.clear();stagedKeys.clear();}
   }catch(...){s.notice="模板查找失败，请稍后重试";}
  }
- if(!waiting&&(!Find(groupId)||Find(groupId)->scope!=outfit)){groupId=Main(outfit).id;creating=false;staged.clear();}
+ if(creating&&memberRevision&&memberRevision!=s.documentRevision){
+  creating=false;editingMembers=0;staged.clear();stagedKeys.clear();NativeInputClose();
+  s.notice="装备或预设已变化，请重新编辑分组";
+ }
+ if(!waiting&&(!Find(groupId)||Find(groupId)->scope!=outfit)){groupId=Main(outfit).id;creating=false;staged.clear();stagedKeys.clear();}
  ImGui::PushFont(nullptr,(paper::active?20.f:22.f)*scale);bool open=true;ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(S(18),S(14)));
  if(BeginSizedManager(&open)){
-  if(libraryEditor.active()&&(waiting||!libraryEditor.matches(s))){
-   EndLibraryEdit();s.notice="装备或预设已变化，已取消键组预览和未保存的修改";
-  }
-  if(libraryEditor.active()){
-   DrawLibraryEditor();
-  }else{
   if(ImGui::BeginTable("装备与控制",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX)){
   float controlsWidth=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize("启用").x+ImGui::GetStyle().ItemSpacing.x+ImGui::CalcTextSize("暂停并恢复").x+ImGui::GetStyle().FramePadding.x*2;
   ImGui::TableSetupColumn("装备状态",ImGuiTableColumnFlags_WidthStretch);ImGui::TableSetupColumn("控制",ImGuiTableColumnFlags_WidthFixed,controlsWidth);ImGui::TableNextColumn();
@@ -779,7 +808,7 @@ void DrawPanel(){
   float statusWidth=ImGui::CalcTextSize(status).x+ImGui::CalcTextSize("装备").x+ImGui::GetStyle().ItemSpacing.x*3;
   float comboWidth=std::min(std::max(S(140),ImGui::GetContentRegionAvail().x-statusWidth),std::max(S(225),ImGui::CalcTextSize(equipment.c_str()).x+ImGui::GetFrameHeight()+ImGui::GetStyle().FramePadding.x*2));
   if(scopes.size()==1){if(paper::active)ImGui::PushFont(PaperBold(),S(21));ImGui::TextUnformatted(equipment.c_str());if(paper::active)ImGui::PopFont();EquipmentTip(outfit);}
-  else{ImGui::SetNextItemWidth(comboWidth);if(ImGui::BeginCombo("当前混搭部位",equipment.c_str())){for(auto& scope:scopes){auto label=EquipmentLabel(scope);if(ImGui::Selectable(label.c_str(),outfit==scope)){outfit=scope;groupId=Main(outfit).id;creating=false;staged.clear();}EquipmentTip(scope);}ImGui::EndCombo();}}
+  else{ImGui::SetNextItemWidth(comboWidth);if(ImGui::BeginCombo("当前混搭部位",equipment.c_str())){for(auto& scope:scopes){auto label=EquipmentLabel(scope);if(ImGui::Selectable(label.c_str(),outfit==scope)){outfit=scope;groupId=Main(outfit).id;creating=false;staged.clear();stagedKeys.clear();}EquipmentTip(scope);}ImGui::EndCombo();}}
   ImGui::SameLine();if(paper::active){
    auto badge=std::string(s.outfit.savePreview?"存档预览 · ":"")+status;float h=S(25);
    float w=PaperBold()->CalcTextSizeA(S(15),FLT_MAX,0,badge.c_str()).x+S(14);
@@ -823,7 +852,7 @@ void DrawPanel(){
    ImGui::TextColored(accent,"当前预设不匹配");
    Tip("旧预设尚未应用。可直接调整当前模型的部位、创建分组和预设。也可重新匹配当前文件，或使用上方查找按钮导入模板。仅查看不会修改旧文件。");
    ImGui::SameLine();
-   if(Button("重新匹配当前文件"))if(RebindEquipmentProfile(outfit)){groupId=Main(outfit).id;creating=false;staged.clear();}
+   if(Button("重新匹配当前文件"))if(RebindEquipmentProfile(outfit)){groupId=Main(outfit).id;creating=false;staged.clear();stagedKeys.clear();}
   }else if((paper::IsNight()||paper::IsGlass())&&profileStatus.starts_with(loadedPrefix)){
    ImGui::TextColored(muted,"已载入装备预设");ImGui::SameLine();InlineChip(profileStatus.c_str()+loadedPrefix.size());
   }else ImGui::TextColored(muted,"%s",profileStatus.c_str());
@@ -889,7 +918,7 @@ void DrawPanel(){
    const auto selectedFile=std::find_if(profileFiles.begin(),profileFiles.end(),[](const auto& item){return item.file==selectedProfileFile;});
    ImGui::BeginDisabled(selectedFile==profileFiles.end()||templateSearch.scope!=outfit||templateSearch.outfitRevision!=s.outfitRevision);
    if(PanelButton("应用预设",{applyWidth,S(30)},ButtonTone::Primary)&&selectedFile!=profileFiles.end()&&ApplyProfile(outfit,selectedProfileFile,selectedFile->fingerprint)){
-    groupId=Main(outfit).id;creating=false;staged.clear();ImGui::CloseCurrentPopup();
+    groupId=Main(outfit).id;creating=false;staged.clear();stagedKeys.clear();ImGui::CloseCurrentPopup();
    }
    ImGui::EndDisabled();ImGui::EndPopup();
   }
@@ -953,7 +982,7 @@ void DrawPanel(){
     EmptyColumn("分组面板",left,height,"//  GROUPS","分组","等待装备加载");ImGui::SameLine();
     EmptyColumn("预设面板",middle,height,"//  PRESETS","预设","加载后显示当前装备的预设");
    }else{
-    ImGui::BeginDisabled(!CanEditScope(outfit));GroupsPane(left,height);ImGui::SameLine();PresetsPane(middle,height);ImGui::EndDisabled();
+    ImGui::BeginDisabled(!CanEditScope(outfit));GroupsPane(left,height);ImGui::SameLine();if(creating)SelectedMembersPane(middle,height);else PresetsPane(middle,height);ImGui::EndDisabled();
    }
    ImGui::SameLine();
   }
@@ -988,7 +1017,6 @@ void DrawPanel(){
   ImGui::EndChild();AutomationConflictPopup();
   ImGui::Separator();
   ManagerFooter();
-  }
  }
  ImGui::End();ImGui::PopStyleVar();ImGui::PopFont();if(!open)SetVisible(false);
 }

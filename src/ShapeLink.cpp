@@ -40,7 +40,7 @@ struct Session {
  uint64_t actor{},record{},token{},face{};
  uint32_t kind{},npc{};
  int status{};
- bool equipmentApi{},equipmentOnly{},audition{};
+ bool equipmentApi{},equipmentOnly{};
  uint64_t holdUntil{};
  std::vector<WSK_Key> keys;
  std::vector<WSK_Entry> catalog;
@@ -180,7 +180,7 @@ Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& repor
  return want;
 }
 bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& report,
-               std::optional<DWORD> holdStarted={},bool audition=false){
+               std::optional<DWORD> holdStarted={}){
  if(s.sent.empty())s.renewed=0;
  if(!s.sent.empty()){
   std::vector<WSK_Claim> claims;
@@ -204,12 +204,7 @@ bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& 
  }
  const auto resume=retry.load();
  if(!holdStarted&&resume!=s.retryId){s.returned.clear();s.retryId=resume;}
- // A temporary preview is not permission to take back a manually returned key.
- // When the draft closes, compare future changes against the restored preset.
- if(s.audition&&!audition)for(auto& [id,cmd]:s.returned)
-  if(auto it=want.find(id);it!=want.end())cmd=it->second;
- s.audition=audition;
- if(!holdStarted&&!audition)std::erase_if(s.returned,[&](const auto& pair){
+ if(!holdStarted)std::erase_if(s.returned,[&](const auto& pair){
   auto it=want.find(pair.first);return it==want.end()?!s.equipmentOnly:it->second!=pair.second;
  });
  report.returned+=unsigned(s.returned.size());
@@ -347,7 +342,7 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
   if(s.equipmentOnly)std::erase_if(want,[&](const auto& item){
    return !LiveKey(a,s,s.keys[item.first.id-1],true);
   });
-  if(!Reconcile(a,s,want,now,report,{},intent.audition)){
+  if(!Reconcile(a,s,want,now,report)){
    a.release(owner,s.target);continue;
   }
   alive.insert(s.target.id);

@@ -21,9 +21,9 @@ struct Intent {
  struct Value {
   float value;ShapeTransition timing;Rank rank;
   uint64_t set=0;bool release=false;
-  // Trial > direct adjustment > composition. Preserve AVM tiers and list order
+  // Direct adjustment precedes legacy choices. Preserve AVM tiers and list order
   // inside each layer. Older equipment sets win ties in the same AVM group.
-  auto Priority()const{return std::tuple{std::get<0>(rank)<0?-1:set?1:0,rank,set};}
+  auto Priority()const{return std::tuple{set?1:0,rank,set};}
  };
  struct Option {ShapeOption option;ShapeTransition timing;Rank rank;};
  // Resolve each piece's effective preset independently (including WMP).
@@ -35,7 +35,6 @@ struct Intent {
  std::string preset;
  ShapeTransition timing;
  Rank rank{99,99,0};
- bool audition=false;
  void Put(const Piece& piece,const ShapeMember& member,const Value& value){
   auto insert=[&](auto& entries,const auto& id){
    auto [it,added]=entries.try_emplace(id,value);
@@ -65,6 +64,14 @@ struct Intent {
   struct Selected {ShapeChoice choice;ShapeTransition fade;Rank order;};
   std::map<uint64_t,Selected> selected;
   const auto lib=doc.shapeLibraries.find(scope);
+  // Keep the main preset intact on disk. Claimed masters (including every
+  // mesh pin) sleep until their ordinary group gives them back.
+  auto allowed=[&](const Group& g,const ShapeId& channel){
+   if(!g.main)return g.shapeMembers.empty()||g.shapeMembers.contains(channel);
+   return std::none_of(doc.groups.begin(),doc.groups.end(),[&](const Group& owner){
+    return !owner.global&&owner.scope==scope&&owner.shapeMembers.contains(channel);
+   });
+  };
   for(size_t i=0;i<doc.groups.size();++i){
    auto& g=doc.groups[i];
    if(g.scope!=scope||g.MeshScoped())continue;
@@ -83,8 +90,11 @@ struct Intent {
     auto [it,added]=selected.try_emplace(id,Selected{c,fade,order});
     if(!added&&order<it->second.order)it->second={c,fade,order};
    }
-   for(auto& [name,v]:rules.linked)Put(piece,{ShapeMember::Link(name)},{v,fade,order});
-   for(auto& [id,v]:rules.values)if(id.part==piece.part&&id.path==piece.path)Put(piece,{id},{v,fade,order});
+   for(auto& [name,v]:rules.linked){
+    auto master=ShapeMember::Link(name);
+    if(allowed(g,master))Put(piece,{master},{v,fade,order});
+   }
+   for(auto& [id,v]:rules.values)if(id.part==piece.part&&id.path==piece.path&&allowed(g,ShapeChannelId(id)))Put(piece,{id},{v,fade,order});
   }
   for(auto& [id,win]:selected){
    if(!win.choice.option)continue; // off masks lower references without claiming any keys
@@ -99,16 +109,6 @@ struct Plan {
  std::vector<Piece> parts;
  Intent intent;
  std::optional<DWORD> holdStarted;
- void TryAudition(const State& state,uint64_t now){
-  const auto& trial=state.audition;
-  if(!local||npc||actor!=state.outfit.entity||holdStarted||state.outfitChanging||!state.data.enabled||
-     trial.until<=now||trial.outfitRevision!=state.outfitRevision||trial.documentRevision!=state.documentRevision||
-     state.conflict||state.blockedScopes.contains(trial.scope))return;
-  for(auto& piece:parts)if(Equip(piece.path)==trial.scope){
-   intent.audition=true;
-   intent.Expand(piece,trial.set,trial.choice,0,{-1,0,0},{2,120,120,1});
-  }
- }
  bool Matches(const WSK_Actor& a)const{
   if(!actor||actor!=a.actor||!a.target.id||!a.target.revision)return false;
   if(npc)return a.kind==WSK_NPC||a.kind==WSK_CINEMATIC;

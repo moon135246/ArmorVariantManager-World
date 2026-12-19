@@ -31,7 +31,10 @@ bool KeyTrackedInputInt(const char* label,int* value,int step=1,int fast=100,ImG
  }
  return changed;
 }
-bool KeyTrackedCheckbox(const char* label,bool* value){auto hit=Checkbox(label,value);keyui::items[label]={GetItemRectMin(),GetItemRectMax()};return hit;}
+bool KeyTrackedCheckbox(const char* label,bool* value){auto hit=Checkbox(label,value);
+ if(std::strcmp(label,"##形态成员")==0&&!keyui::items.contains("first-shape"))keyui::items["first-shape"]={GetItemRectMin(),GetItemRectMax()};
+ if(std::strcmp(label,"##可见")==0&&!keyui::items.contains("first-material"))keyui::items["first-material"]={GetItemRectMin(),GetItemRectMax()};
+ keyui::items[label]={GetItemRectMin(),GetItemRectMax()};return hit;}
 bool KeyTrackedCombo(const char* label,const char* preview,ImGuiComboFlags flags=0){auto bounds=ImRect(GetCursorScreenPos(),GetCursorScreenPos());auto hit=BeginCombo(label,preview,flags);if(!hit)bounds={GetItemRectMin(),GetItemRectMax()};else{auto& last=GetCurrentContext()->LastItemData;bounds=last.Rect;}keyui::items[label]=bounds;
  if(keyui::inOtherWeapons&&std::strcmp(label,"##选择预设")==0)keyui::items["其他武器预设下拉"]=bounds;
  return hit;

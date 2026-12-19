@@ -73,11 +73,6 @@ void EquipmentSets(){
  ctl.Build({local,peer,npc},local.instance.outfit,motion,{},{scope},1,100,true,&scene);
  check(scene.size()==3&&scene[0].intent.linked.at(link).value==.75f&&scene[1].intent.linked.at(link).value==.25f&&
        scene[2].intent.linked.at(link).value==.75f,"actor-specific WDP options and transform");
- State trial;trial.outfit=local.instance.outfit;trial.audition={scope,motion.shapeLibraries.at(scope).sets.at(1),{6,1},0,1,250};
- for(auto& plan:scene)plan.TryAudition(trial,100);
- check(scene[0].intent.values.at(key).release&&scene[2].intent.values.at(key).value==0,"preview applies only to the local actor");
- auto plan=scene.front();plan.intent={};plan.TryAudition(trial,300);check(plan.intent.values.empty(),"preview timeout");
- ++trial.outfitRevision;plan.TryAudition(trial,100);check(plan.intent.values.empty(),"remount cancels audition");
  auto& s=Get();s.data=LibraryDocument();
  s.directory=std::filesystem::temp_directory_path()/("WorldDiffLibrary_"+std::to_string(GetTickCount64()));
  s.configPath=s.directory/L"Settings.cfg";InitializeProfiles();

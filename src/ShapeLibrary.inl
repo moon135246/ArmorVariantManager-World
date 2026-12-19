@@ -1,4 +1,4 @@
-// Equipment-owned, persistent resources. The UI edits a copy and commits once.
+// Legacy WDP 150 resource references. Preserve their names, strength and release semantics.
 static bool Resolves(const ShapeLibrary& lib,uint64_t id,const ShapeChoice& choice){
  auto it=lib.sets.find(id);
  return it!=lib.sets.end()&&(!choice.option||it->second.options.contains(choice.option));
@@ -64,7 +64,7 @@ bool SaveShapeLibrary(const std::string& scope,const ShapeLibrary& lib,bool unli
  auto& doc=s.data;
  auto current=doc.shapeLibraries.find(scope);
  if(current==doc.shapeLibraries.end()?lib.sets.empty():current->second==lib){
-  s.audition={};return true;
+  return true;
  }
  std::vector<ShapeRules*> owners;
  for(auto& g:doc.groups)if(g.scope==scope){
@@ -77,7 +77,6 @@ bool SaveShapeLibrary(const std::string& scope,const ShapeLibrary& lib,bool unli
  if(lib.sets.empty())doc.shapeLibraries.erase(scope);
  else doc.shapeLibraries[scope]=lib;
  for(auto* r:owners)std::erase_if(r->choices,dangling);
- s.audition={};
  Changed("键组已更新，所有引用它的预设同步生效");
  return true;
 }

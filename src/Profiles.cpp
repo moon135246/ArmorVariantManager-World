@@ -51,7 +51,7 @@ bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback,bo
  if(raw.empty()||raw.size()>MaxProfileBytes)return false;
  file={};file.fingerprint=Fingerprint(raw);
  std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;StockMotionPresets legacyMotion;
- if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143||version==144||version==149||version==150)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
+ if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143||version==144||version==149||version==150||version==151)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
   if(!ReadStockMotion(row,legacyMotion))return false;
   continue;
  }else if(tag=="HEIGHT"&&version>=140){
@@ -62,6 +62,7 @@ bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback,bo
  }else if(tag=="STAMP"&&version>=117){std::string stampPath;uint64_t stamp=0;row>>std::quoted(stampPath)>>stamp;stampPath=Normalize(stampPath);if(stampPath.size()>255||!stamp||file.stamps.count(stampPath))return false;file.stamps[stampPath]=stamp;}else if(tag=="MAT"){std::string part,name;uint32_t hash=0;row>>std::quoted(part)>>hash>>std::quoted(name);if(name.size()>127||MaterialNameHash(name)!=hash)return false;if(file.materialNames.count(hash)&&file.materialNames.at(hash)!=name)return false;file.materialNames[hash]=name;file.materials.insert(hash);}else if(tag=="MESH"){MeshBinding m;row>>std::quoted(m.model)>>m.index>>m.material>>m.ordinal>>m.vertices>>m.indices>>m.lod;m.model=Normalize(m.model);if(m.model.size()>255||m.index>=65536)return false;file.meshes.push_back(m);}else if(tag=="DOCUMENT"){doc=ReadDocument(in,file.document,startupDefaults);break;}else if(!tag.empty())return false;if(row.fail())return false;}if(!doc||(version==140&&!storedHeight))return false;if(storedHeight)file.document.equipmentHeights[file.source]=*storedHeight;}
  else{std::istringstream legacy(raw);if(!ReadDocument(legacy,file.document,startupDefaults))return false;if(file.document.groups.empty())return false;file.source=file.document.groups.front().scope;}
  if(!EquipmentId(file.source))return false;
+ if(version<151)for(auto& g:file.document.groups)if(!g.shapeMembers.empty())return false;
  for(auto& [scope,lib]:file.document.shapeLibraries)if(scope!=file.source||version<150)return false;
  if(std::count_if(file.document.groups.begin(),file.document.groups.end(),[](auto& g){return g.main;})!=1)return false;
  for(auto& g:file.document.groups){if(g.scope!=file.source)return false;auto collect=[&](const Rules& r){for(auto* set:{&r.hidden,&r.shown})for(auto& t:*set)if(!t.mesh)file.materials.insert(t.value);};for(auto& t:g.members)if(!t.mesh)file.materials.insert(t.value);collect(g.working);for(auto& p:g.presets)collect(p.rules);}
@@ -434,9 +435,12 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
    }
    return to;
   };
+  g.shapeMembers.clear();
+  for(auto& key:original.shapeMembers)
+   if(!g.shapeMembers.insert(key.absolute?mapShape(key):key).second)shapeCollision=true;
   g.members=mapSet(original.members);g.working=mapRules(original.working);for(const auto& old:original.presets){Preset p=old;p.id=next++;p.rules=mapRules(old.rules);presetIds[old.id]=p.id;allPresets[{original.id,old.id}]=p.id;g.presets.push_back(std::move(p));}g.selected=presetIds.count(original.selected)?presetIds[original.selected]:0;g.defaultPreset=presetIds.count(original.defaultPreset)?presetIds[original.defaultPreset]:0;
   if(shapeCollision){s.notice="同一部位存在重复形态键绑定，已取消导入";return false;}
-  if(g.main||!g.members.empty()||(!g.MeshScoped()&&original.members.empty())){groupIds[original.id]=g.id;groups.push_back(std::move(g));}
+  if(g.main||!g.members.empty()||!g.shapeMembers.empty()||(!g.MeshScoped()&&original.members.empty())){groupIds[original.id]=g.id;groups.push_back(std::move(g));}
  }
  std::map<Target,MeshDisplay> meshDisplay;
  for(auto& [old,view]:file.document.meshDisplay){
