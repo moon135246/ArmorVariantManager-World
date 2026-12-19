@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include <windows.h>
 #include "Version.h"
 #include <atomic>
