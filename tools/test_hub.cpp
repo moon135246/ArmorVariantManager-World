@@ -280,7 +280,12 @@ int wmain(int argc,wchar_t** argv)try{
         items.at("组合选项").Max.x<items.at("更多").Min.x,"Hub free adjustment comes first");
   preview(L"shape-entry.bmp");
   click("组合选项");
-  Check(items.contains("##作者方案")&&!items.contains("##形态搜索"),"Hub author options remain accessible");
+  Check(items.contains("管理键组")&&!items.contains("##作者方案")&&!items.contains("##形态搜索"),"Hub choices without a SKS catalog");
+  auto withCatalog=std::make_shared<shape::View>(*view);
+  auto& author=withCatalog->entries.emplace_back();author.type=WSK_LIST_PRESET;strcpy_s(author.preset,"常服");
+  shape::published.store(withCatalog);settle();
+  Check(items.contains("##作者方案")&&items.contains("管理键组"),"Hub author options remain accessible");
+  shape::published.store(view);settle();
   ShowWindow(wnd,SW_HIDE);ShowWindow(wnd,SW_SHOWNOACTIVATE);settle();
   Check(items.contains("##形态搜索")&&items.contains("接管"),"reopening Hub returns to free adjustment");
   click("接管");
@@ -313,7 +318,11 @@ int wmain(int argc,wchar_t** argv)try{
   SendMessageW(wnd,WM_MOUSEMOVE,0,outside);frame();
   SendMessageW(wnd,WM_LBUTTONDOWN,MK_LBUTTON,outside);frame();
   SendMessageW(wnd,WM_LBUTTONUP,0,outside);settle();
-  click("组合选项");click("网格显隐");
+  click("组合选项");click("管理键组");
+  Check(items.contains("新建键组")&&items.contains("新建选项")&&!items.contains("网格显隐"),"equipment library editor in Hub");
+  click("取消##键组");
+  Check(items.contains("管理键组")&&!state.audition.until,"back to options after closing library");
+  click("网格显隐");
   shape::published.store({});
  }
  state.data.scale=1.5f;settle();

@@ -4,6 +4,8 @@ static void WriteShapes(std::ostream& f,const ShapeRules& s,uint64_t gid,uint64_
  auto& t=s.transition;
  f<<"SHAPES "<<gid<<' '<<pid<<' '<<std::quoted(s.preset)<<' '<<t.mode<<' '<<t.enter<<' '<<t.exit<<' '<<t.curve<<'\n';
  const auto precision=f.precision(std::numeric_limits<float>::max_digits10);
+ for(auto& [id,c]:s.choices)
+  f<<"SHCHOICE "<<gid<<' '<<pid<<' '<<id<<' '<<c.option<<' '<<c.strength<<'\n';
  for(auto& [name,o]:s.groups)
   f<<"SHGROUP "<<gid<<' '<<pid<<' '<<std::quoted(name)<<' '<<std::quoted(o.preset)<<' '<<std::quoted(o.option)<<' '<<o.strength<<'\n';
  for(auto& [name,v]:s.linked)
@@ -30,7 +32,11 @@ static bool ReadShapeRecord(std::istream& in,const std::string& tag,Group& group
   if(!headers.insert(owner).second||!field(s.preset,64,true)||!(in>>t.mode>>t.enter>>t.exit>>t.curve)||
      t.mode<0||t.mode>2||t.enter<0||t.exit<0||t.enter>60000||t.exit>60000||t.curve<0||t.curve>4)return false;
  }else if(!headers.contains(owner))return false;
- else if(tag=="SHGROUP"){
+ else if(tag=="SHCHOICE"){
+  uint64_t id;ShapeChoice c;
+  if(!(in>>id>>c.option>>c.strength)||!id||!std::isfinite(c.strength)||c.strength<0||c.strength>1||
+     !s.choices.emplace(id,c).second)return false;
+ }else if(tag=="SHGROUP"){
   std::string name;ShapeOption o;
   if(!field(name)||!field(o.preset,64,true)||!field(o.option,64,true)||!(in>>o.strength)||
      !std::isfinite(o.strength)||o.strength<0||o.strength>1||!s.groups.emplace(name,o).second)return false;

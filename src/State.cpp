@@ -162,9 +162,11 @@ bool SetDefault(Group& g,uint64_t id){if(!CanEditScope(g.scope))return false;if(
 void Restore(Group& g){if(!CanEditScope(g.scope))return;EndPresetPreview(g);g.working={};g.selected=0;Changed("当前分组已恢复游戏显隐");}
 void RestoreAll(){auto& s=Get();for(auto& g:s.data.groups){g.working={};g.selected=0;}s.data.enabled=false;ResetTransforms();Changed("已暂停全部控制，游戏显隐已恢复；预设仍然保留");}
 #include "ShapeStorage.inl"
+#include "ShapeLibrary.inl"
 static void WriteRules(std::ostream& f,const Rules& r,uint64_t gid,uint64_t pid){WriteShapes(f,r.shapes,gid,pid);for(auto& t:r.hidden)f<<"RULE "<<gid<<' '<<pid<<" 0 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';for(auto& t:r.shown)f<<"RULE "<<gid<<' '<<pid<<" 1 "<<t.mesh<<' '<<std::quoted(t.model)<<' '<<t.value<<'\n';}
 #include "Hotkeys.inl"
 unsigned MotionProfileVersion(const Document& d){
+ if(!d.shapeLibraries.empty())return 150;
  for(const auto& g:d.groups)if(!g.working.shapes.Empty()||std::any_of(g.presets.begin(),g.presets.end(),
     [](const auto& p){return !p.rules.shapes.Empty();}))return 149;
  // Keep the previous nine-category layout until a profile actually uses 1.4.9.
@@ -187,6 +189,7 @@ void WriteDocument(std::ostream& f,const Document& d,bool equipment){
  if(equipment)f<<"WorldDiffEquipment "<<(motionVersion?motionVersion:122)<<"\nNEXTID "<<d.nextId<<'\n';
  else{f<<"WorldDiffInternal "<<(motionVersion?motionVersion:128)<<"\nSET "<<d.enabled<<' '<<d.autoDefault<<' '<<d.autoOpen<<' '<<d.menuKey<<' '<<d.scale<<' '<<d.nextId<<' '<<d.hideDragHint<<'\n';
  f<<"AUTOFIND "<<d.autoFind<<'\n';for(const auto& [scope,file]:d.bindings)f<<"BINDING "<<std::quoted(scope)<<' '<<std::quoted(file)<<'\n';}
+ WriteShapeLibraries(f,d);
  for(const auto& g:d.groups){
   f<<"GROUP "<<g.id<<' '<<std::quoted(g.name)<<' '<<std::quoted(g.scope)<<' '<<g.main<<' '<<g.global<<' '<<g.selected<<' '<<g.defaultPreset;
   if(motionVersion)f<<' '<<int(g.motionKind);
@@ -220,7 +223,7 @@ bool Save(){
 }
 bool ReadDocument(std::istream& f,Document& result,bool startupDefaults){
  std::string magic;unsigned version=0;f>>magic>>version;bool equipment=magic=="WorldDiffEquipment";
- if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128&&version!=142&&version!=143&&version!=144&&version!=149)||(equipment&&version!=117&&version!=122&&version!=142&&version!=143&&version!=144&&version!=149))return false;
+ if((magic!="WorldDiffInternal"&&!equipment)||(version!=103&&version!=104&&version!=107&&version!=108&&version!=109&&version!=110&&version!=115&&version!=117&&version!=122&&version!=128&&version!=142&&version!=143&&version!=144&&version!=149&&version!=150)||(equipment&&version!=117&&version!=122&&version!=142&&version!=143&&version!=144&&version!=149&&version!=150))return false;
  Document d;std::string line;std::getline(f,line);bool valid=true;size_t records=0;
  size_t expected=0,entries=0;
  std::set<std::pair<uint64_t,uint64_t>> shapeHeaders;
@@ -283,7 +286,10 @@ bool ReadDocument(std::istream& f,Document& result,bool startupDefaults){
        (g.MeshScoped()&&x.motionKind==g.motionKind&&x.motionId==g.motionId&&x.scope==g.scope))valid=false;
    d.groups.push_back(std::move(g));
   }
-  else if(version>=149&&(tag=="SHAPES"||tag=="SHGROUP"||tag=="SHKEY"||tag=="SHLINK")){
+  else if(version>=150&&tag.starts_with("KG")){
+   if(!ReadLibraryRow(in,tag,d))return false;
+  }
+  else if(version>=149&&((tag=="SHCHOICE"&&version>=150)||tag=="SHAPES"||tag=="SHGROUP"||tag=="SHKEY"||tag=="SHLINK")){
    uint64_t gid=0;if(!(in>>gid))return false;
    auto g=std::find_if(d.groups.begin(),d.groups.end(),[&](const auto& x){return x.id==gid;});
    if(g==d.groups.end()||!ReadShapeRecord(in,tag,*g,shapeHeaders))return false;
@@ -321,7 +327,7 @@ bool ReadDocument(std::istream& f,Document& result,bool startupDefaults){
   }else valid=false;
   if(in.fail())valid=false;
  }
- if(f.bad()||(expected&&entries!=expected))return false;
+ if(f.bad()||(expected&&entries!=expected)||!ValidShapeReferences(d))return false;
  if(!equipment&&version<128&&d.menuKey==VK_F9)d.menuKey=0;
  if(!valid||!ValidMenuKey(d.menuKey)||d.scale<0.65f||d.scale>1.7f)return false;
  std::set<Target> ownedMeshes;

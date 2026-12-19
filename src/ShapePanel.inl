@@ -61,7 +61,7 @@ void ShapeOptions(ShapeRules& r,const shape::View& view){
   if(e.selected)ImGui::TextDisabled("%s  ·  %s",*e.option?e.option:"已关闭",e.owner);
   ImGui::PopID();
  }
- if(found.empty())ImGui::TextWrapped("暂无可选键组。可在形态键插件中导入作者方案，或切到自由调节。");
+ if(found.empty()&&!current.empty())ImGui::TextWrapped("当前外部方案暂无可选键组。");
  std::string remove;
  for(auto& [name,o]:r.groups)if(!found.contains(name)||o.preset!=current){
   ImGui::PushID(name.c_str());ImGui::TextWrapped("待匹配  %s / %s / %s",o.preset.c_str(),name.c_str(),o.option.empty()?"关闭":o.option.c_str());
@@ -396,6 +396,7 @@ void ShapeValues(ShapeRules& r,const shape::View& view){
  ImGui::PopID();
  ImGui::EndChild();
 }
+#include "ShapeGroupsPanel.inl"
 void ShapePanel(Group& g,bool readOnly){
  shape::inspectUntil.store(GetTickCount64()+700);
  auto snapshot=shape::published.load();
@@ -442,7 +443,12 @@ void ShapePanel(Group& g,bool readOnly){
  ImGui::EndPopup();
  }
  if(freeEdit)ShapeValues(rules,view);
- else ShapeOptions(rules,view);
+ else{
+  EquipmentShapeChoices(g,rules);
+  if(!view.entries.empty()||!rules.groups.empty()||!rules.preset.empty()||*view.actor.preset){
+   ImGui::Separator();ShapeOptions(rules,view);
+  }
+ }
  if(compact)ImGui::PopStyleVar(2);
  ImGui::EndDisabled();
 }

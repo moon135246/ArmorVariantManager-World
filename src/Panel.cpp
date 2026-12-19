@@ -760,6 +760,12 @@ void DrawPanel(){
  if(!waiting&&(!Find(groupId)||Find(groupId)->scope!=outfit)){groupId=Main(outfit).id;creating=false;staged.clear();}
  ImGui::PushFont(nullptr,(paper::active?20.f:22.f)*scale);bool open=true;ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(S(18),S(14)));
  if(BeginSizedManager(&open)){
+  if(libraryEditor.active()&&(waiting||!libraryEditor.matches(s))){
+   EndLibraryEdit();s.notice="装备或预设已变化，已取消键组预览和未保存的修改";
+  }
+  if(libraryEditor.active()){
+   DrawLibraryEditor();
+  }else{
   if(ImGui::BeginTable("装备与控制",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX)){
   float controlsWidth=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize("启用").x+ImGui::GetStyle().ItemSpacing.x+ImGui::CalcTextSize("暂停并恢复").x+ImGui::GetStyle().FramePadding.x*2;
   ImGui::TableSetupColumn("装备状态",ImGuiTableColumnFlags_WidthStretch);ImGui::TableSetupColumn("控制",ImGuiTableColumnFlags_WidthFixed,controlsWidth);ImGui::TableNextColumn();
@@ -982,6 +988,7 @@ void DrawPanel(){
   ImGui::EndChild();AutomationConflictPopup();
   ImGui::Separator();
   ManagerFooter();
+  }
  }
  ImGui::End();ImGui::PopStyleVar();ImGui::PopFont();if(!open)SetVisible(false);
 }

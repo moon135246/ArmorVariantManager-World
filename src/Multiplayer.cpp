@@ -394,6 +394,7 @@ void UpdatePlayerPolicies(){
  std::set<std::string> allowed;for(auto& scope:s.loadedScopes)if(!s.blockedScopes.count(scope))allowed.insert(scope);
  const bool trackDissolve=s.data.dissolveEnabled;
  auto snapshot=controller.Build(frames,outfit,s.data,s.transform,allowed,s.transformEpoch,now,trackDissolve,shape::requested?&shape::scene:nullptr);
+ if(shape::requested&&s.audition.until)for(auto& plan:shape::scene)plan.TryAudition(s,GetTickCount64());
  if(!snapshot->acceptParts){
   if(auto held=HoldNpcs(s,now)){
    HoldShapePlans(prior,*held);

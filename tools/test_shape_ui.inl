@@ -162,5 +162,60 @@
    click("组合选项");settle();click("网格显隐");settle();
    check(!ui::shapePage,"back to meshes");
   }
+  {
+   s.data.theme=UiTheme::ClassicWhite;active=cases[1];ui::shapePage=true;page=0;
+   screen->entries.clear();*screen->actor.preset=0;
+   rules={};rules.linked["Corset"]=.75f;
+   settle();click("组合选项");settle();
+   check(!keyui::items.contains("##作者方案"),"no SKS author preset needed");
+   auto& e=ui::libraryEditor;
+   auto nameResource=[&](const char* button,const char* label){
+    click(button);settle();ImGui::ClearActiveID();strcpy_s(e.name,label);settle();click("确定##资源名称");settle();
+    check(!keyui::items.contains("确定##资源名称"),button);
+   };
+   const auto initialRevision=s.documentRevision;
+   click("管理键组");settle();
+   check(e.active()&&!keyui::items.contains("自由调节"),"library editor is a separate page");
+   nameResource("新建键组","腰型");nameResource("新建选项","束腰");
+   click("从自由调节加入");settle();click("全选匹配");click("加入选项");settle();
+   check(e.current()&&e.current()->members.size()==1&&e.selected()->weights.begin()->second==.75f,"copy from free adjustment");
+   const auto setId=e.set,firstOption=e.option;
+   nameResource("复制选项","宽松");
+   check(e.option!=firstOption&&e.selected()->weights.begin()->second==.75f,"copy as independent option");
+   click("添加形态键");settle();click("精确绑定");settle();
+   strcpy_s(e.query,"Waist");settle();click("全选匹配");settle();capture("key-picker");
+   click("加入选项");settle();
+   check(e.current()->members.size()==2&&!e.current()->members.rbegin()->second.Linked(),"exact member");
+   click("##权重方式");settle();click("归还");settle();
+   check(!e.selected()->weights.rbegin()->second,"explicit return distinct from zero");
+   click("##权重方式");settle();click("基础值");settle();
+   check(e.selected()->weights.size()==1,"restore member base by removing override");
+   click("##权重方式");settle();click("指定");settle();
+   check(e.selected()->weights.rbegin()->second==0.f,"specified zero keeps control");
+   e.selected()->weights.rbegin()->second=.2f;
+   click("##权重方式");settle();click("指定");settle();
+   check(e.selected()->weights.rbegin()->second==.2f,"reselecting specified mode preserves existing weight");
+   click("预览选项");settle();
+   check(s.audition.until&&s.audition.choice.option==e.option&&s.documentRevision==initialRevision&&
+         !s.data.shapeLibraries.contains(model.equip),"preview without mutating document");
+   io.AddMousePosEvent(2,2);settle();capture("key-editor");active=cases[3];settle();capture("key-small");
+   click("停止预览");check(!s.audition.until,"preview stopped");
+   active=cases[1];settle();click("保存修改##键组");settle();
+   check(!e.active()&&s.data.shapeLibraries.at(model.equip).sets.at(setId).options.size()==2,"library saved once");
+   click("##装备键组选项");settle();click("束腰");settle();capture("key-choices");
+   check(rules.choices.at(setId).option==firstOption&&rules.linked.contains("Corset"),"player chooses option without losing overrides");
+   auto saved=s.data.shapeLibraries;
+   click("管理键组");settle();nameResource("改名##选项","试穿");
+   click("预览选项");settle();click("取消##键组");settle();
+   check(!s.audition.until&&!e.active()&&s.data.shapeLibraries==saved,"cancel restores original library");
+   shape::published.store({});settle();
+   click("管理键组");settle();click("预览选项");settle();
+   check(!s.audition.until&&e.selected(),"no SKS preserves editing but blocks preview");
+   click("删除##选项");settle();click("确认删除##键组资源");settle();
+   check(rules.choices.contains(setId),"draft removal is reversible");
+   click("保存修改##键组");settle();
+   check(!rules.choices.contains(setId),"remove reference on commit");
+   s.data.shapeLibraries.erase(model.equip);ui::shapePage=false;
+  }
   rules={};shape::published.store({});s.data.theme=savedTheme;active=savedSize;ui::groupId=savedGroup;
  }

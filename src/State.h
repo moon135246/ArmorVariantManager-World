@@ -10,6 +10,7 @@
 #include <map>
 #include <mutex>
 #include <memory>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <iosfwd>
@@ -44,16 +45,47 @@ struct ShapeOption {
  float strength=1;
  bool operator==(const ShapeOption&)const=default;
 };
+// These IDs are private to one equipment library. They never identify a live WSK key.
+struct ShapeMember {
+ ShapeId key;
+ float base=0;
+ bool operator==(const ShapeMember&)const=default;
+ bool Linked()const{return key.part==5;}
+ static ShapeId Link(const std::string& name){return {5,{},{},name,false};}
+};
+struct ShapeVariant {
+ std::string name;
+ // Absent inherits the member base. nullopt releases a channel. Zero is a real weight.
+ std::map<uint64_t,std::optional<float>> weights;
+ bool operator==(const ShapeVariant&)const=default;
+};
+struct ShapeSet {
+ std::string name;
+ std::map<uint64_t,ShapeMember> members;
+ std::map<uint64_t,ShapeVariant> options;
+ bool operator==(const ShapeSet&)const=default;
+};
+struct ShapeLibrary {
+ uint64_t nextId=1;
+ std::map<uint64_t,ShapeSet> sets; // stable creation order breaks ties
+ bool operator==(const ShapeLibrary&)const=default;
+};
+struct ShapeChoice {
+ uint64_t option=0; // explicit off, unlike an absent reference
+ float strength=1;
+ bool operator==(const ShapeChoice&)const=default;
+};
 struct ShapeRules {
  std::string preset;
  std::map<std::string,ShapeOption> groups;
+ std::map<uint64_t,ShapeChoice> choices;
  // An outfit-wide relative value and any more specific mesh overrides.
  // Old SHKEY records remain exact bindings, even when their values differ.
  std::map<std::string,float> linked;
  std::map<ShapeId,float> values;
  ShapeTransition transition;
  bool operator==(const ShapeRules&)const=default;
- bool Empty()const{return preset.empty()&&groups.empty()&&linked.empty()&&values.empty()&&transition==ShapeTransition{};}
+ bool Empty()const{return preset.empty()&&groups.empty()&&choices.empty()&&linked.empty()&&values.empty()&&transition==ShapeTransition{};}
 };
 struct Rules {
  bool operator==(const Rules&)const=default;
@@ -94,6 +126,7 @@ struct EquipmentHeight {
  bool operator==(const EquipmentHeight&) const = default;
 };
 struct Document {
+ std::map<std::string,ShapeLibrary> shapeLibraries;
  std::map<std::string,EquipmentHeight> equipmentHeights;
  // Geometry for rules parked on a non-renderable model until a variant returns.
  std::vector<MeshBinding> inactiveMeshes;
@@ -195,6 +228,13 @@ struct State {
  bool stockMotionChoicesReady=true;
  uint64_t transformEpoch=0;size_t peerCount=0,matchedPeers=0;
  PresetHotkey hotkeyDraft; // Empty scope means the scheme list is open.
+ // The editor never writes trial values into a group or a saved preset.
+ struct Audition {
+  std::string scope;
+  ShapeSet set;
+  ShapeChoice choice;
+  uint64_t outfitRevision=0,documentRevision=0,until=0;
+ } audition;
  bool shapeFreeEdit=true; // View choice for this visit only. Never part of a preset.
  bool captureHotkey=false;std::array<bool,256> previousKeys{};bool keysPrimed=false,keysAllowed=false;
 };
@@ -217,6 +257,9 @@ bool Hidden(const std::string& model,uint32_t mesh,uint32_t material);
 bool GlobalHidden(const std::string& model,uint32_t mesh,uint32_t material);
 void SetVisible(Group&,const Target&,bool visible);
 unsigned MotionProfileVersion(const Document&);
+bool ValidShapeLibrary(const std::string&,const ShapeLibrary&);
+bool SaveShapeLibrary(const std::string&,const ShapeLibrary&,bool unlink);
+size_t ShapeReferences(const Document&,const std::string&,uint64_t set,uint64_t option=0);
 const MeshDisplay* MeshView(const Model&,uint32_t index);
 std::vector<const Mesh*> OrderedMeshes(const Model&,bool manual=true);
 bool MoveMeshBefore(const Model&,uint32_t source,uint32_t before);

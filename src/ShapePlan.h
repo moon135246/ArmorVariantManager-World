@@ -3,6 +3,7 @@
 #include "sdk/WorldShapeKeys.h"
 #include <atomic>
 #include <optional>
+#include <cmath>
 
 namespace worlddiff {struct PartLease;}
 namespace worlddiff::app::shape {
@@ -17,7 +18,13 @@ struct Piece {
 struct Intent {
  // First group in each tier wins. A mixed outfit prefers the body for actor-wide choices.
  using Rank=std::tuple<int,int,size_t>;
- struct Value {float value;ShapeTransition timing;Rank rank;};
+ struct Value {
+  float value;ShapeTransition timing;Rank rank;
+  uint64_t set=0;bool release=false;
+  // Trial > direct adjustment > composition. Preserve AVM tiers and list order
+  // inside each layer. Older equipment sets win ties in the same AVM group.
+  auto Priority()const{return std::tuple{std::get<0>(rank)<0?-1:set?1:0,rank,set};}
+ };
  struct Option {ShapeOption option;ShapeTransition timing;Rank rank;};
  // Resolve each piece's effective preset independently (including WMP).
  // The actual channels are only known after matching the actor and mount.
@@ -28,8 +35,36 @@ struct Intent {
  std::string preset;
  ShapeTransition timing;
  Rank rank{99,99,0};
+ bool audition=false;
+ void Put(const Piece& piece,const ShapeMember& member,const Value& value){
+  auto insert=[&](auto& entries,const auto& id){
+   auto [it,added]=entries.try_emplace(id,value);
+   if(!added&&value.Priority()<it->second.Priority())it->second=value;
+  };
+  const auto& key=member.key;
+  if(member.Linked())insert(linked,Link{piece.part,piece.path,key.name});
+  else if(key.part==piece.part&&key.path==piece.path)insert(values,key);
+ }
+ void Expand(const Piece& piece,const ShapeSet& set,ShapeChoice choice,uint64_t id,Rank order,ShapeTransition fade){
+  auto option=set.options.find(choice.option);
+  if(option==set.options.end())return;
+  for(auto& [mid,m]:set.members){
+   if(!m.Linked()&&m.key.part!=piece.part)continue;
+   auto pos=option->second.weights.find(mid);
+   bool release=false;
+   float value=m.base;
+   if(pos!=option->second.weights.end()){
+    release=!pos->second;
+    if(!release)value=std::lerp(m.base,*pos->second,choice.strength);
+   }
+   Put(piece,m,{value,fade,order,id,release});
+  }
+ }
  void Add(const Piece& piece,const Document& doc,const TransformRuntime& rt,const Document& settings){
   const auto scope=Equip(piece.path);
+  struct Selected {ShapeChoice choice;ShapeTransition fade;Rank order;};
+  std::map<uint64_t,Selected> selected;
+  const auto lib=doc.shapeLibraries.find(scope);
   for(size_t i=0;i<doc.groups.size();++i){
    auto& g=doc.groups[i];
    if(g.scope!=scope||g.MeshScoped())continue;
@@ -44,16 +79,17 @@ struct Intent {
     auto pos=groups.find(name);
     if(pos==groups.end()||order<pos->second.rank)groups[name]={option,fade,order};
    }
-   for(auto& [name,v]:rules.linked){
-    Link id{piece.part,piece.path,name};
-    auto pos=linked.find(id);
-    if(pos==linked.end()||order<pos->second.rank)linked[id]={v,fade,order};
+   if(lib!=doc.shapeLibraries.end())for(auto& [id,c]:rules.choices){
+    auto [it,added]=selected.try_emplace(id,Selected{c,fade,order});
+    if(!added&&order<it->second.order)it->second={c,fade,order};
    }
-   for(auto& [id,v]:rules.values){
-    if(id.part!=piece.part||id.path!=piece.path)continue;
-    auto pos=values.find(id);
-    if(pos==values.end()||order<pos->second.rank)values[id]={v,fade,order};
-   }
+   for(auto& [name,v]:rules.linked)Put(piece,{ShapeMember::Link(name)},{v,fade,order});
+   for(auto& [id,v]:rules.values)if(id.part==piece.part&&id.path==piece.path)Put(piece,{id},{v,fade,order});
+  }
+  for(auto& [id,win]:selected){
+   if(!win.choice.option)continue; // off masks lower references without claiming any keys
+   auto set=lib->second.sets.find(id);
+   if(set!=lib->second.sets.end())Expand(piece,set->second,win.choice,id,win.order,win.fade);
   }
  }
 };
@@ -63,6 +99,16 @@ struct Plan {
  std::vector<Piece> parts;
  Intent intent;
  std::optional<DWORD> holdStarted;
+ void TryAudition(const State& state,uint64_t now){
+  const auto& trial=state.audition;
+  if(!local||npc||actor!=state.outfit.entity||holdStarted||state.outfitChanging||!state.data.enabled||
+     trial.until<=now||trial.outfitRevision!=state.outfitRevision||trial.documentRevision!=state.documentRevision||
+     state.conflict||state.blockedScopes.contains(trial.scope))return;
+  for(auto& piece:parts)if(Equip(piece.path)==trial.scope){
+   intent.audition=true;
+   intent.Expand(piece,trial.set,trial.choice,0,{-1,0,0},{2,120,120,1});
+  }
+ }
  bool Matches(const WSK_Actor& a)const{
   if(!actor||actor!=a.actor||!a.target.id||!a.target.revision)return false;
   if(npc)return a.kind==WSK_NPC||a.kind==WSK_CINEMATIC;

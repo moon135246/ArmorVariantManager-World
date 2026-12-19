@@ -15,7 +15,7 @@ std::string ProfilePart(const std::string& p){auto start=p.find("_equip\\");if(s
 namespace {
 struct File {std::map<uint32_t,std::string> materialNames;std::string source;Document document;std::set<uint32_t> materials;std::vector<MeshBinding> meshes;std::map<std::string,uint64_t> stamps;std::string fingerprint;bool catalogFallback=false;};
 bool InactiveModel(const std::string& path){return path.starts_with("?variant/")||path.starts_with("?variant\\");}
-bool HasConfiguration(const std::string& scope){if(Get().data.equipmentHeights.contains(scope))return true;for(auto& [t,v]:Get().data.meshDisplay)if(Equip(t.model)==scope)return true;for(auto& r:Get().data.transforms)if(r.scope==scope)return true;for(auto& h:Get().data.hotkeys)if(h.scope==scope)return true;if(auto it=Get().data.transformModes.find(scope);it!=Get().data.transformModes.end()&&it->second.enabled)return true;for(auto& g:Get().data.groups)if(g.scope==scope&&(!g.main||!g.presets.empty()||!g.working.shapes.Empty()||!g.working.hidden.empty()||!g.working.shown.empty()))return true;return false;}
+bool HasConfiguration(const std::string& scope){if(Get().data.shapeLibraries.contains(scope)||Get().data.equipmentHeights.contains(scope))return true;for(auto& [t,v]:Get().data.meshDisplay)if(Equip(t.model)==scope)return true;for(auto& r:Get().data.transforms)if(r.scope==scope)return true;for(auto& h:Get().data.hotkeys)if(h.scope==scope)return true;if(auto it=Get().data.transformModes.find(scope);it!=Get().data.transformModes.end()&&it->second.enabled)return true;for(auto& g:Get().data.groups)if(g.scope==scope&&(!g.main||!g.presets.empty()||!g.working.shapes.Empty()||!g.working.hidden.empty()||!g.working.shown.empty()))return true;return false;}
 std::string Lower(std::string x){for(auto& c:x)if(c>='A'&&c<='Z')c+=32;return x;}
 std::string Fingerprint(const std::string& x){uint64_t h=1469598103934665603ull;for(unsigned char c:x)h=(h^c)*1099511628211ull;return std::to_string(h);}
 bool SafeFile(const std::string& file){if(file.empty()||file.size()>220||file.find_first_of("<>:\"/\\|?*\r\n")!=std::string::npos||file.back()=='.'||file.back()==' ')return false;auto p=PathUtf8(file);auto stem=Lower(Utf8(p.stem().wstring()));if(stem=="con"||stem=="prn"||stem=="aux"||stem=="nul"||(stem.size()==4&&(stem.substr(0,3)=="com"||stem.substr(0,3)=="lpt")&&stem[3]>='1'&&stem[3]<='9'))return false;return !p.empty()&&Lower(Utf8(p.extension().wstring()))==".wdp";}
@@ -51,7 +51,7 @@ bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback,bo
  if(raw.empty()||raw.size()>MaxProfileBytes)return false;
  file={};file.fingerprint=Fingerprint(raw);
  std::istringstream in(raw);std::string first;unsigned version=0;in>>first>>version;StockMotionPresets legacyMotion;
- if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143||version==144||version==149)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
+ if(first=="WorldDiffProfile"&&(version==104||version==107||version==108||version==109||version==110||version==115||version==117||version==122||version==128||version==140||version==141||version==142||version==143||version==144||version==149||version==150)){std::string line;std::getline(in,line);size_t count=0;bool doc=false;std::optional<EquipmentHeight> storedHeight;while(std::getline(in,line)){if(++count>100000)return false;std::istringstream row(line);std::string tag;row>>tag;if(tag=="SOURCE")row>>std::quoted(file.source);else if(tag=="MOTION"&&version==141){
   if(!ReadStockMotion(row,legacyMotion))return false;
   continue;
  }else if(tag=="HEIGHT"&&version>=140){
@@ -62,6 +62,7 @@ bool ParseProfile(const std::string& raw,File& file,bool allowCatalogFallback,bo
  }else if(tag=="STAMP"&&version>=117){std::string stampPath;uint64_t stamp=0;row>>std::quoted(stampPath)>>stamp;stampPath=Normalize(stampPath);if(stampPath.size()>255||!stamp||file.stamps.count(stampPath))return false;file.stamps[stampPath]=stamp;}else if(tag=="MAT"){std::string part,name;uint32_t hash=0;row>>std::quoted(part)>>hash>>std::quoted(name);if(name.size()>127||MaterialNameHash(name)!=hash)return false;if(file.materialNames.count(hash)&&file.materialNames.at(hash)!=name)return false;file.materialNames[hash]=name;file.materials.insert(hash);}else if(tag=="MESH"){MeshBinding m;row>>std::quoted(m.model)>>m.index>>m.material>>m.ordinal>>m.vertices>>m.indices>>m.lod;m.model=Normalize(m.model);if(m.model.size()>255||m.index>=65536)return false;file.meshes.push_back(m);}else if(tag=="DOCUMENT"){doc=ReadDocument(in,file.document,startupDefaults);break;}else if(!tag.empty())return false;if(row.fail())return false;}if(!doc||(version==140&&!storedHeight))return false;if(storedHeight)file.document.equipmentHeights[file.source]=*storedHeight;}
  else{std::istringstream legacy(raw);if(!ReadDocument(legacy,file.document,startupDefaults))return false;if(file.document.groups.empty())return false;file.source=file.document.groups.front().scope;}
  if(!EquipmentId(file.source))return false;
+ for(auto& [scope,lib]:file.document.shapeLibraries)if(scope!=file.source||version<150)return false;
  if(std::count_if(file.document.groups.begin(),file.document.groups.end(),[](auto& g){return g.main;})!=1)return false;
  for(auto& g:file.document.groups){if(g.scope!=file.source)return false;auto collect=[&](const Rules& r){for(auto* set:{&r.hidden,&r.shown})for(auto& t:*set)if(!t.mesh)file.materials.insert(t.value);};for(auto& t:g.members)if(!t.mesh)file.materials.insert(t.value);collect(g.working);for(auto& p:g.presets)collect(p.rules);}
  std::set<Target> owners;for(auto& g:file.document.groups)if(!g.main&&!g.global&&!g.MeshScoped())for(auto& t:g.members)if(!owners.insert(t).second)return false;
@@ -126,9 +127,9 @@ void TrimBackups(const std::string& key){
  std::sort(files.begin(),files.end(),[](auto& a,auto& b){std::error_code ae,be;auto at=a.last_write_time(ae),bt=b.last_write_time(be);return at!=bt?at>bt:a.path()>b.path();});
  for(size_t i=5;i<files.size();i++)std::filesystem::remove(files[i].path(),ec);
 }
-void EraseScope(const std::string& scope){auto& s=Get();s.mismatchedScopes.erase(scope);s.data.equipmentHeights.erase(scope);std::erase_if(s.data.inactiveMeshes,[&](auto& m){return Equip(m.model)==scope;});std::erase_if(s.data.materialNames,[&](auto& entry){return entry.first.first==scope;});std::erase_if(s.data.groups,[&](auto& g){return g.scope==scope;});std::erase_if(s.data.transforms,[&](auto& r){return r.scope==scope;});std::erase_if(s.data.hotkeys,[&](auto& h){return h.scope==scope;});if(s.hotkeyDraft.scope==scope)s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;std::erase_if(s.data.meshDisplay,[&](auto& item){return Equip(item.first.model)==scope;});s.data.transformModes.erase(scope);s.data.bindings.erase(scope);}
+void EraseScope(const std::string& scope){auto& s=Get();s.mismatchedScopes.erase(scope);s.data.shapeLibraries.erase(scope);s.data.equipmentHeights.erase(scope);std::erase_if(s.data.inactiveMeshes,[&](auto& m){return Equip(m.model)==scope;});std::erase_if(s.data.materialNames,[&](auto& entry){return entry.first.first==scope;});std::erase_if(s.data.groups,[&](auto& g){return g.scope==scope;});std::erase_if(s.data.transforms,[&](auto& r){return r.scope==scope;});std::erase_if(s.data.hotkeys,[&](auto& h){return h.scope==scope;});if(s.hotkeyDraft.scope==scope)s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;std::erase_if(s.data.meshDisplay,[&](auto& item){return Equip(item.first.model)==scope;});s.data.transformModes.erase(scope);s.data.bindings.erase(scope);}
 void InstallDocument(const std::string& scope,Document doc){
- auto& s=Get();EraseScope(scope);s.data.equipmentHeights.insert(doc.equipmentHeights.begin(),doc.equipmentHeights.end());s.data.materialNames.insert(doc.materialNames.begin(),doc.materialNames.end());s.data.inactiveMeshes.insert(s.data.inactiveMeshes.end(),doc.inactiveMeshes.begin(),doc.inactiveMeshes.end());std::set<uint64_t> used;for(auto& g:s.data.groups){used.insert(g.id);for(auto& p:g.presets)used.insert(p.id);}for(auto& r:s.data.transforms)used.insert(r.id);for(auto& h:s.data.hotkeys)used.insert(h.id);
+ auto& s=Get();EraseScope(scope);s.data.shapeLibraries.merge(doc.shapeLibraries);s.data.equipmentHeights.insert(doc.equipmentHeights.begin(),doc.equipmentHeights.end());s.data.materialNames.insert(doc.materialNames.begin(),doc.materialNames.end());s.data.inactiveMeshes.insert(s.data.inactiveMeshes.end(),doc.inactiveMeshes.begin(),doc.inactiveMeshes.end());std::set<uint64_t> used;for(auto& g:s.data.groups){used.insert(g.id);for(auto& p:g.presets)used.insert(p.id);}for(auto& r:s.data.transforms)used.insert(r.id);for(auto& h:s.data.hotkeys)used.insert(h.id);
  s.data.nextId=std::max(s.data.nextId,doc.nextId);auto unique=[&](uint64_t old){if(!used.insert(old).second){while(used.count(s.data.nextId))s.data.nextId++;old=s.data.nextId++;used.insert(old);}return old;};
  std::map<uint64_t,uint64_t> groups;std::map<std::pair<uint64_t,uint64_t>,uint64_t> presets;
  for(auto& g:doc.groups){auto old=g.id;g.id=unique(old);groups[old]=g.id;for(auto& p:g.presets){auto previous=p.id;p.id=unique(previous);presets[{old,previous}]=p.id;if(g.selected==previous)g.selected=p.id;if(g.defaultPreset==previous)g.defaultPreset=p.id;}s.data.groups.push_back(std::move(g));}
@@ -143,6 +144,7 @@ void InstallDocument(const std::string& scope,Document doc){
 static std::shared_ptr<const Document> ProfileSnapshot(const std::string& scope){
  const auto& d=Get().data;
  auto saved=std::make_shared<Document>();
+ if(auto it=d.shapeLibraries.find(scope);it!=d.shapeLibraries.end())saved->shapeLibraries.insert(*it);
  for(const auto& g:d.groups)if(g.scope==scope)saved->groups.push_back(g);
  for(const auto& h:d.hotkeys)if(h.scope==scope)saved->hotkeys.push_back(h);
  for(const auto& r:d.transforms)if(r.scope==scope)saved->transforms.push_back(r);
@@ -232,7 +234,8 @@ static bool HasProfileEdits(const std::string& scope){
  const auto& saved=*found->second;
  const auto belongs=[&](const auto& item){return item.scope==scope;};
  const auto key=[&](const auto& item){return item.first==scope;};
- return !SameEntries(d.equipmentHeights,saved.equipmentHeights,key)||
+ return !SameEntries(d.shapeLibraries,saved.shapeLibraries,key)||
+        !SameEntries(d.equipmentHeights,saved.equipmentHeights,key)||
         !SameEntries(d.transformModes,saved.transformModes,key)||
         !SameEntries(d.transforms,saved.transforms,belongs)||
         !SameEntries(d.hotkeys,saved.hotkeys,belongs)||
@@ -375,6 +378,24 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  VariantMapping plan(file,CurrentModels(scope,true));
  PendingTargets pending(file,scope);
  const auto worn=CurrentModels(scope,true);
+ // A template replaces one complete equipment document. Library IDs are local
+ // to that document, so importing another outfit cannot rebind a choice.
+ auto mapShape=[&](ShapeId key){
+  if(file.source==scope)return key;
+  auto samePart=[&](auto model){return model->part==ProfilePart(key.path);};
+  if(std::count_if(worn.begin(),worn.end(),samePart)==1)
+   key.path=Normalize((*std::find_if(worn.begin(),worn.end(),samePart))->relativePath);
+  else key.path.replace(key.path.find("_equip\\")+7,file.source.size(),scope);
+  return key;
+ };
+ auto libraries=file.document.shapeLibraries;
+ auto library=libraries.extract(file.source);
+ if(library){
+  auto& lib=library.mapped();
+  for(auto& [id,set]:lib.sets)for(auto& [mid,m]:set.members)if(!m.Linked())m.key=mapShape(m.key);
+  if(!ValidShapeLibrary(scope,lib)){s.notice="键组绑定无法唯一匹配，已取消导入";return false;}
+  library.key()=scope;
+ }
  bool shapeCollision=false;
  size_t skipped=0,mapped=0;std::vector<Group> groups;uint64_t next=s.data.nextId;std::map<uint64_t,uint64_t> groupIds;std::map<std::pair<uint64_t,uint64_t>,uint64_t> allPresets;
  for(const auto& original:file.document.groups){Group g=original;g.id=next++;g.scope=scope;g.members.clear();g.presets.clear();std::map<uint64_t,uint64_t> presetIds;
@@ -407,13 +428,7 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
     // Runtime still requires the exact mesh signature and original key.
     to.shapes.values.clear();
     for(auto& [id,value]:from.shapes.values){
-     auto key=id;
-     // A template can be moved from e.g. pl105 to pl106. Both the folder
-     // and the basename can change. Require a unique destination part.
-     auto samePart=[&](auto model){return model->part==ProfilePart(id.path);};
-     if(std::count_if(worn.begin(),worn.end(),samePart)==1)
-      key.path=Normalize((*std::find_if(worn.begin(),worn.end(),samePart))->relativePath);
-     else key.path.replace(key.path.find("_equip\\")+7,file.source.size(),scope);
+     auto key=mapShape(id);
      if(!to.shapes.values.emplace(std::move(key),value).second)shapeCollision=true;
     }
    }
@@ -461,6 +476,8 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  if(auto height=file.document.equipmentHeights.find(file.source);height!=file.document.equipmentHeights.end())s.data.equipmentHeights[scope]=height->second;
  for(auto& [hash,materialName]:file.materialNames)s.data.materialNames[{scope,hash}]=materialName;
  s.data.inactiveMeshes.insert(s.data.inactiveMeshes.end(),pending.bindings.begin(),pending.bindings.end());
+ s.data.shapeLibraries.erase(scope);
+ if(library)s.data.shapeLibraries.insert(std::move(library));
  std::erase_if(s.data.hotkeys,[&](auto& h){return h.scope==scope;});s.data.hotkeys.insert(s.data.hotkeys.end(),hotkeys.begin(),hotkeys.end());if(s.hotkeyDraft.scope==scope)s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;
  s.data.transformModes.erase(scope);if(auto mode=file.document.transformModes.find(file.source);mode!=file.document.transformModes.end())s.data.transformModes[scope]=mode->second;std::erase_if(s.data.transforms,[&](auto& r){return r.scope==scope;});s.data.transforms.insert(s.data.transforms.end(),transforms.begin(),transforms.end());ResetTransforms();
  std::erase_if(s.data.meshDisplay,[&](auto& entry){return Equip(entry.first.model)==scope;});s.data.meshDisplay.insert(meshDisplay.begin(),meshDisplay.end());

@@ -5,6 +5,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <cmath>
+#include <fstream>
 using namespace worlddiff;
 using namespace worlddiff::app;
 namespace {
@@ -106,6 +107,7 @@ ActorFrame Frame(std::shared_ptr<Model> model,unsigned actor,bool local){
  f.instance.container=9000;f.instance.record=9000+0x40+0x740;f.instance.token=900;
  return f;
 }
+#include "test_shape_library.inl"
 void Policies(){
  Document d;Group g;g.id=1;g.main=true;g.scope=scope;g.name="main";
  g.working.shapes.values[key]=.25f;Preset p;p.id=2;p.name="hurt";p.rules.shapes.values[key]=1;
@@ -295,6 +297,22 @@ void LinkedTest(){
  plan.intent.values[key]={.3f,{},cmd.rank};plan.intent.linked.clear();tick();
  check(active.size()==1&&active.at(1)==.3f,"releasing master keeps independent mesh");
  plan.intent.values.clear();tick();check(active.empty(),"release final independent mesh");
+ // Exercise the same ABI double with a WDP-owned option, no catalog entries.
+ {
+  auto doc=LibraryDocument();
+  auto refresh=[&](){plan.intent={};plan.intent.Add(plan.parts.front(),doc,{},doc);tick();};
+  refresh();check(active.at(1)==0&&active.at(3)==.75f,"library fan-out with explicit zero pin");
+  active.erase(1);
+  plan.intent.audition=true;plan.intent.values.at(key).value=.81f;tick();
+  check(!active.contains(1),"preview cannot take a revoked mesh");
+  active.erase(3);tick();refresh();tick();
+  check(!active.contains(1)&&!active.contains(3),"preview cancellation respects handback during and before preview");
+  ++retry;tick();check(active.at(1)==0&&active.at(3)==.75f,"manual retry after preview");
+  doc.groups.front().working.shapes.choices[1]={6,1};refresh();
+  check(!active.contains(1)&&active.at(3)==.25f,"release one mesh while others restore base");
+  doc.groups.front().working.shapes.choices[1]={0,1};refresh();
+  check(active.empty(),"switching set off releases all WSK_VALUE claims");
+ }
  // Re-use the ABI double for two independent attachments on one NPC.
  keys.resize(2);
  auto& second=keys.back();second.part=3;second.attachment=211;second.model=411;
@@ -378,7 +396,7 @@ void LinkedTest(){
 }
 int main(){
  try{
-  Profiles();Policies();LeaseTest();LinkedTest();
+  Profiles();Policies();LeaseTest();LinkedTest();EquipmentSets();
   std::cout<<"PASS "<<count<<" shape checks: storage, presets, hotkeys, preview, per-actor plans, ABI and leases\n";return 0;
  }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

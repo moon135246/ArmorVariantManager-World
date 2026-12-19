@@ -40,7 +40,7 @@ struct Session {
  uint64_t actor{},record{},token{},face{};
  uint32_t kind{},npc{};
  int status{};
- bool equipmentApi{},equipmentOnly{};
+ bool equipmentApi{},equipmentOnly{},audition{};
  uint64_t holdUntil{};
  std::vector<WSK_Key> keys;
  std::vector<WSK_Entry> catalog;
@@ -138,6 +138,7 @@ bool Catalog(const WSK_API& a,Session& s,const WSK_Actor& actor,uint64_t now,boo
 Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& report){
  Batch want;
  for(auto& [link,v]:intent.linked){
+  if(v.release)continue;
   auto found=s.relative.find(link);
   if(found==s.relative.end())continue; // a channel need not exist on every piece
   for(auto index:found->second){
@@ -151,8 +152,9 @@ Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& repor
   // Keep group priority; within the same group an individual value wins.
   if(!id.absolute&&!intent.linked.empty()){
    auto master=intent.linked.find({id.part,id.path,ShapeName(id.name)});
-   if(master!=intent.linked.end()&&master->second.rank<v.rank)continue;
+   if(master!=intent.linked.end()&&master->second.Priority()<v.Priority())continue;
   }
+  if(v.release){want.erase({WSK_VALUE,found->second,{}});continue;}
   const auto& k=s.keys[found->second-1];
   want[{WSK_VALUE,k.id,{}}]={{},std::clamp(v.value,k.low,k.high),v.timing};
  }
@@ -178,7 +180,7 @@ Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& repor
  return want;
 }
 bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& report,
-               std::optional<DWORD> holdStarted={}){
+               std::optional<DWORD> holdStarted={},bool audition=false){
  if(s.sent.empty())s.renewed=0;
  if(!s.sent.empty()){
   std::vector<WSK_Claim> claims;
@@ -202,7 +204,12 @@ bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& 
  }
  const auto resume=retry.load();
  if(!holdStarted&&resume!=s.retryId){s.returned.clear();s.retryId=resume;}
- if(!holdStarted)std::erase_if(s.returned,[&](const auto& pair){
+ // A temporary preview is not permission to take back a manually returned key.
+ // When the draft closes, compare future changes against the restored preset.
+ if(s.audition&&!audition)for(auto& [id,cmd]:s.returned)
+  if(auto it=want.find(id);it!=want.end())cmd=it->second;
+ s.audition=audition;
+ if(!holdStarted&&!audition)std::erase_if(s.returned,[&](const auto& pair){
   auto it=want.find(pair.first);return it==want.end()?!s.equipmentOnly:it->second!=pair.second;
  });
  report.returned+=unsigned(s.returned.size());
@@ -340,7 +347,7 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
   if(s.equipmentOnly)std::erase_if(want,[&](const auto& item){
    return !LiveKey(a,s,s.keys[item.first.id-1],true);
   });
-  if(!Reconcile(a,s,want,now,report)){
+  if(!Reconcile(a,s,want,now,report,{},intent.audition)){
    a.release(owner,s.target);continue;
   }
   alive.insert(s.target.id);

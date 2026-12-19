@@ -149,7 +149,7 @@ bool MigrateStorage(){
   if(!oldBackups.empty()){std::filesystem::create_directories(archive/L"Backups",ec);for(auto& path:oldBackups)std::filesystem::rename(path,archive/L"Backups"/path.filename(),ec);}
  }
  // No historical equipment documents stay active after migration.
- s.data.groups.clear();s.data.hotkeys.clear();s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;s.data.transforms.clear();s.data.transformModes.clear();s.data.meshDisplay.clear();s.data.bindings.clear();s.profileSnapshots.clear();s.loadedFingerprints.clear();s.loadedScopes.clear();s.backedUpScopes.clear();s.profileWatches.clear();s.acceptedProfiles.clear();s.dirty=false;
+ s.data.shapeLibraries.clear();s.data.groups.clear();s.data.hotkeys.clear();s.hotkeyDraft={};s.captureHotkey=false;s.keysAllowed=false;s.data.transforms.clear();s.data.transformModes.clear();s.data.meshDisplay.clear();s.data.bindings.clear();s.profileSnapshots.clear();s.loadedFingerprints.clear();s.loadedScopes.clear();s.backedUpScopes.clear();s.profileWatches.clear();s.acceptedProfiles.clear();s.dirty=false;
  s.notice=existing?"已迁移：装备预设独立保存，原配置与旧预设已归档":"当前装备尚无预设";return true;
 }
 namespace {
