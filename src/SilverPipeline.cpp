@@ -16,6 +16,17 @@ namespace {
 // A pipeline library may return the underlying device instead of the
 // queue wrapper. Nested creations must dispatch through their own device,
 // never through the saved entry for another object's implementation.
+// Proxies can share a creation entry and forward the same request through
+// it more than once. Only the outer call owns the returned interface.
+// Other descriptors, concurrent callers and subsequent loads stay independent.
+struct ForwardScope {
+    const void*& current;
+    const void* previous;
+    ForwardScope(const void*& slot,const void* value):current(slot),previous(slot){current=value;}
+    ~ForwardScope(){current=previous;}
+};
+thread_local const void* rootRequest=nullptr;
+thread_local const void* pipelineRequest=nullptr;
 thread_local bool buildingVariant=false;
 struct VariantScope {
     VariantScope(){buildingVariant=true;}
@@ -302,6 +313,8 @@ void PrepareBands(ID3D12Device* device,const D3D12_GRAPHICS_PIPELINE_STATE_DESC&
 }
 }
 HRESULT STDMETHODCALLTYPE CreateRoot(ID3D12Device* device,UINT node,const void* data,SIZE_T bytes,REFIID iid,void** result) {
+    if(buildingVariant||rootRequest==data)return originalRoot(device,node,data,bytes,iid,result);
+    ForwardScope request(rootRequest,data);
     auto hr=originalRoot(device,node,data,bytes,iid,result);
     if(!buildingVariant&&SUCCEEDED(hr)&&result&&*result&&iid==__uuidof(ID3D12RootSignature)) {
         VariantScope scope;
@@ -362,6 +375,8 @@ void Register(ID3D12Device* device,const D3D12_GRAPHICS_PIPELINE_STATE_DESC* src
     return;
 }
 HRESULT STDMETHODCALLTYPE CreatePipeline(ID3D12Device* device,const D3D12_GRAPHICS_PIPELINE_STATE_DESC* src,REFIID iid,void** result) {
+    if(buildingVariant||pipelineRequest==src)return originalPipeline(device,src,iid,result);
+    ForwardScope request(pipelineRequest,src);
     auto hr=originalPipeline(device,src,iid,result);
     if(SUCCEEDED(hr)&&src&&result&&*result&&iid==__uuidof(ID3D12PipelineState))
         Register(device,src,static_cast<ID3D12PipelineState*>(*result));
@@ -370,6 +385,8 @@ HRESULT STDMETHODCALLTYPE CreatePipeline(ID3D12Device* device,const D3D12_GRAPHI
 LibraryLoad originalLibrary{};
 HRESULT STDMETHODCALLTYPE LoadGraphics(ID3D12PipelineLibrary* library,LPCWSTR name,
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC* src,REFIID iid,void** result) {
+    if(buildingVariant||pipelineRequest==src)return originalLibrary(library,name,src,iid,result);
+    ForwardScope request(pipelineRequest,src);
     auto hr=originalLibrary(library,name,src,iid,result);
     if(SUCCEEDED(hr)&&src&&result&&*result&&iid==__uuidof(ID3D12PipelineState)) {
         ComPtr<ID3D12Device> device;
