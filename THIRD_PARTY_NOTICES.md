@@ -1,5 +1,9 @@
 # Third-party notices
 
+WorldDiff (ArmorVariantManager-World) · Copyright (c) 2026 明月别枝(moon)
+
+The original project code and documentation are licensed under the GNU General Public License, version 3 only (GPL-3.0-only). The components listed below retain their own licenses.
+
 ## Extract timer layout verification
 
 The three MHW extract timer offsets were independently checked against HunterPie's

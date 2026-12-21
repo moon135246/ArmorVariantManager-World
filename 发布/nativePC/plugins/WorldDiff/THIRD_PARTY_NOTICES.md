@@ -1,5 +1,9 @@
 # Third-party notices
 
+WorldDiff (ArmorVariantManager-World) · Copyright (c) 2026 明月别枝(moon)
+
+The original project code and documentation are licensed under the GNU General Public License, version 3 only (GPL-3.0-only). The components listed below retain their own licenses.
+
 ## Extract timer layout verification
 
 The three MHW extract timer offsets were independently checked against HunterPie's
@@ -31,6 +35,8 @@ This plugin includes Dear ImGui, SafetyHook, and the Zydis/Zycore disassembler d
 The original license texts are distributed in `licenses/ImGui-LICENSE.txt`, `licenses/LICENSE.SafetyHook`, and `licenses/LICENSE.Zydis`. Source copies are retained under the workspace's `third_party` directory.
 
 ## MHWI-VisualControllerExtended 1.4.0
+
+Upstream repository: https://github.com/Mi1ice/MHWI-VisualControllerExtended
 
 WorldDiff uses the read-only state layout and condition semantics described by
 MHWI-VisualControllerExtended 1.4.0. Its built-in visibility table is adapted from
