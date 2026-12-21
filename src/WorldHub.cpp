@@ -25,8 +25,11 @@ HINSTANCE Module(){return reinterpret_cast<HINSTANCE>(&__ImageBase);}
 
 // OptiScaler may treat every DXGI Present as a game-window change. Keep
 // this child out of that path, including when the proxy DLL was renamed.
+bool OffscreenModuleLoaded(){
+ return GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll");
+}
 bool OffscreenNeeded(){
- if(GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll"))return true;
+ if(OffscreenModuleLoaded())return true;
  wchar_t path[32768]{};
  const auto n=GetModuleFileNameW(nullptr,path,static_cast<DWORD>(std::size(path)));
  if(!n||n>=std::size(path))return false;
@@ -83,6 +86,10 @@ struct Page {
   return true;
  }
 
+ bool StartBackend(){
+  return ImGui_ImplDX11_Init(device.Get(),context.Get())&&ImGui_ImplDX11_CreateDeviceObjects();
+ }
+
  bool Attach(UINT w,UINT h){
   if(!InitRenderer(w,h,OffscreenNeeded()))return false;
   if(!gui){
@@ -95,8 +102,7 @@ struct Page {
    overlay::ApplyPanelStyle();
   }
   ImGui::SetCurrentContext(gui);
-  return ImGui_ImplWin32_Init(hwnd)&&ImGui_ImplDX11_Init(device.Get(),context.Get())&&
-         ImGui_ImplDX11_CreateDeviceObjects();
+  return ImGui_ImplWin32_Init(hwnd)&&StartBackend();
  }
 
  bool PrepareTarget(UINT w,UINT h){
@@ -144,6 +150,14 @@ struct Page {
   return ok;
  }
 
+ void ReleaseRenderer(){
+  if(gui&&ImGui::GetIO().BackendRendererUserData)ImGui_ImplDX11_Shutdown();
+  if(context)context->ClearState();
+  pageSwap=nullptr;
+  target.Reset();surface.Reset();readback.Reset();swap.Reset();context.Reset();device.Reset();
+  software=false;width=height=0;
+ }
+
  bool Display(){
   if(software){
    HDC dc=GetDC(hwnd);
@@ -151,6 +165,17 @@ struct Page {
    const bool ok=Blit(dc);
    ReleaseDC(hwnd,dc);
    return ok;
+  }
+  // A loader can start the upscaler after this page was opened. Check at
+  // submission, even on the first frame after a hidden page becomes visible.
+  // Drop this single frame and keep the HWND, Win32 input and ImGui context.
+  // Stay offscreen until detach. Never fall back to the old child Present.
+  if(OffscreenModuleLoaded()){
+   const UINT w=width,h=height;
+   ReleaseRenderer();
+   if(!InitRenderer(w,h,true)||!StartBackend())return false;
+   if(hwnd)SetTimer(hwnd,Refresh,33,nullptr);
+   return true;
   }
   auto result=swap->Present(0,DXGI_PRESENT_DO_NOT_WAIT);
   return SUCCEEDED(result)||result==DXGI_ERROR_WAS_STILL_DRAWING;
@@ -172,14 +197,8 @@ struct Page {
  void Detach(){
   KillTimer(hwnd,Refresh);
   Suspend();
-  if(gui){
-   if(ImGui::GetIO().BackendRendererUserData)ImGui_ImplDX11_Shutdown();
-   if(ImGui::GetIO().BackendPlatformUserData)ImGui_ImplWin32_Shutdown();
-  }
-  if(context)context->ClearState();
-  pageSwap=nullptr;
-  target.Reset();surface.Reset();readback.Reset();swap.Reset();context.Reset();device.Reset();
-  software=false;width=height=0;
+  ReleaseRenderer();
+  if(gui&&ImGui::GetIO().BackendPlatformUserData)ImGui_ImplWin32_Shutdown();
   hwnd=nullptr;
  }
 
