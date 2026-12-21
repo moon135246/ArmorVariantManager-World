@@ -1,5 +1,23 @@
 # MHWSS compatibility investigation
 
+## WorldDiff 2.1.1
+
+The embedded Hub page uses WARP and a memory DC when MHWSS, MHW-DLSS4 or
+OptiScaler is detected. The page checks again before submitting a child
+frame, including after a hidden interval. A late switch drops one child
+frame and preserves the ImGui context. The game continues to use its own
+swap chain. A thread-local guard also avoids creating duplicate dissolve
+variants when nested device proxies forward the same descriptor.
+
+On an AMD RX 9070 with DX12 and MHWSS 1.0.2 in FSR mode, four runs recorded
+eight offscreen page opens and 10,440 silver model-space color submissions
+across the player and three NPCs, with no fallback. Two exits with additional
+plugins produced Windows errors. Two other runs without the auto meal plugin
+did not. The cause is unresolved. GetJitter and Map errors were still present.
+The separate MHW-DLSS4 and OptiScaler runs checked AMD behavior. Late loading,
+nested forwarding and additional frame callbacks were simulated offline.
+Native RTX DLSS, Reflex and newer frame generation were not hardware tested.
+
 ## DX12 dissolve follow-up on the 2.1.0 development branch
 
 The 2.1.0 release retained the original overlay queue fix. Its material observer
