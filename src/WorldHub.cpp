@@ -23,6 +23,18 @@ constexpr wchar_t PageClass[]=L"WorldDiff.Hub.Page.v1";
 constexpr UINT_PTR Refresh=1;
 HINSTANCE Module(){return reinterpret_cast<HINSTANCE>(&__ImageBase);}
 
+// OptiScaler may treat every DXGI Present as a game-window change. Keep
+// this child out of that path, including when the proxy DLL was renamed.
+bool OffscreenNeeded(){
+ if(GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll"))return true;
+ wchar_t path[32768]{};
+ const auto n=GetModuleFileNameW(nullptr,path,static_cast<DWORD>(std::size(path)));
+ if(!n||n>=std::size(path))return false;
+ const auto config=std::filesystem::path(path).parent_path()/L"OptiScaler.ini";
+ const auto attr=GetFileAttributesW(config.c_str());
+ return attr!=INVALID_FILE_ATTRIBUTES&&!(attr&FILE_ATTRIBUTE_DIRECTORY);
+}
+
 // This context belongs exclusively to the Hub UI thread while registered.
 // Keep the UI state (including open confirmations) across HWND replacement.
 // Release all window and GPU resources on each destruction.
@@ -38,7 +50,21 @@ struct Page {
  bool visible=false,drawing=false;
  std::atomic<bool> stopping=false;
 
- bool Attach(UINT w,UINT h){
+ bool software=false;
+ ComPtr<ID3D11Texture2D> surface,readback;
+
+ bool InitRenderer(UINT w,UINT h,bool offscreen){
+  software=offscreen;
+  if(software){
+   // No swap chain, Present, or game device. Retain the stock ImGui
+   // renderer, including dynamic glyph uploads and all existing inputs.
+   if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+       nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context))||!device||!context)return false;
+   pageSwap=nullptr;
+   width=w;height=h;
+   RuntimeLog("WorldDiff: Hub offscreen WARP/GDI; no child swap chain, hwnd=%p",hwnd);
+   return true;
+  }
   DXGI_SWAP_CHAIN_DESC desc{};
   desc.BufferDesc.Width=w;desc.BufferDesc.Height=h;
   desc.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -54,6 +80,11 @@ struct Page {
   if(!swap||!device||!context)return false;
   pageSwap=swap.Get();
   width=w;height=h;
+  return true;
+ }
+
+ bool Attach(UINT w,UINT h){
+  if(!InitRenderer(w,h,OffscreenNeeded()))return false;
   if(!gui){
    gui=ImGui::CreateContext();
    ImGui::SetCurrentContext(gui);
@@ -66,6 +97,63 @@ struct Page {
   ImGui::SetCurrentContext(gui);
   return ImGui_ImplWin32_Init(hwnd)&&ImGui_ImplDX11_Init(device.Get(),context.Get())&&
          ImGui_ImplDX11_CreateDeviceObjects();
+ }
+
+ bool PrepareTarget(UINT w,UINT h){
+  if(!w||!h||w>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||h>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return false;
+  if(width!=w||height!=h){
+   context->OMSetRenderTargets(0,nullptr,nullptr);
+   target.Reset();surface.Reset();readback.Reset();
+   if(!software&&FAILED(swap->ResizeBuffers(0,w,h,DXGI_FORMAT_UNKNOWN,0)))return false;
+   width=w;height=h;
+  }
+  if(target)return true;
+  if(software){
+   D3D11_TEXTURE2D_DESC desc{};
+   desc.Width=w;desc.Height=h;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+   desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+   desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+   if(FAILED(device->CreateTexture2D(&desc,nullptr,&surface))||!surface)return false;
+   desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+   if(FAILED(device->CreateTexture2D(&desc,nullptr,&readback))||!readback)return false;
+   return SUCCEEDED(device->CreateRenderTargetView(surface.Get(),nullptr,&target))&&target;
+  }
+  ComPtr<ID3D11Texture2D> back;
+  return SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))&&back&&
+         SUCCEEDED(device->CreateRenderTargetView(back.Get(),nullptr,&target))&&target;
+ }
+
+ bool Blit(HDC dc){
+  if(!dc||!surface||!readback)return false;
+  context->OMSetRenderTargets(0,nullptr,nullptr);
+  context->CopyResource(readback.Get(),surface.Get());
+  D3D11_MAPPED_SUBRESOURCE map{};
+  if(FAILED(context->Map(readback.Get(),0,D3D11_MAP_READ,0,&map)))return false;
+  bool ok=false;
+  if(map.pData&&map.RowPitch>=width*4&&!(map.RowPitch%4)){
+   // Use the mapped row stride, not the visible width, for odd-size windows.
+   BITMAPINFO info{};auto& header=info.bmiHeader;
+   header.biSize=sizeof(header);header.biWidth=static_cast<LONG>(map.RowPitch/4);
+   header.biHeight=-static_cast<LONG>(height);header.biPlanes=1;header.biBitCount=32;
+   header.biCompression=BI_RGB;
+   int lines=StretchDIBits(dc,0,0,width,height,0,0,width,height,map.pData,&info,DIB_RGB_COLORS,SRCCOPY);
+   RECT clipRect{};
+   ok=lines>0||GetClipBox(dc,&clipRect)==NULLREGION;
+  }
+  context->Unmap(readback.Get(),0);
+  return ok;
+ }
+
+ bool Display(){
+  if(software){
+   HDC dc=GetDC(hwnd);
+   if(!dc)return false;
+   const bool ok=Blit(dc);
+   ReleaseDC(hwnd,dc);
+   return ok;
+  }
+  auto result=swap->Present(0,DXGI_PRESENT_DO_NOT_WAIT);
+  return SUCCEEDED(result)||result==DXGI_ERROR_WAS_STILL_DRAWING;
  }
 
  void Suspend(){
@@ -90,7 +178,8 @@ struct Page {
   }
   if(context)context->ClearState();
   pageSwap=nullptr;
-  target.Reset();swap.Reset();context.Reset();device.Reset();
+  target.Reset();surface.Reset();readback.Reset();swap.Reset();context.Reset();device.Reset();
+  software=false;width=height=0;
   hwnd=nullptr;
  }
 
@@ -103,23 +192,13 @@ struct Page {
   RECT rect{};
   if(!GetClientRect(hwnd,&rect)||rect.right<=30||rect.bottom<=30)return true;
   UINT w=rect.right,h=rect.bottom;
-  if(!swap&&!Attach(w,h))return false;
+  if(!device&&!Attach(w,h))return false;
   if(!visible){
    visible=true;pageVisible=true;
-   SetTimer(hwnd,Refresh,16,nullptr);
+   SetTimer(hwnd,Refresh,software?33:16,nullptr);
    ImGui::GetIO().AddFocusEvent(GetFocus()==hwnd);
   }
-  if(width!=w||height!=h){
-   context->OMSetRenderTargets(0,nullptr,nullptr);
-   target.Reset();
-   if(FAILED(swap->ResizeBuffers(0,w,h,DXGI_FORMAT_UNKNOWN,0)))return false;
-   width=w;height=h;
-  }
-  if(!target){
-   ComPtr<ID3D11Texture2D> back;
-   if(FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))||!back||
-      FAILED(device->CreateRenderTargetView(back.Get(),nullptr,&target))||!target)return false;
-  }
+  if(!PrepareTarget(w,h))return false;
   layout.dpi=std::max(1.f,GetDpiForWindow(hwnd)/96.f);
   // Do not stall navigation behind profile I/O or hold the app lock across Present.
   {
@@ -135,8 +214,7 @@ struct Page {
   context->OMSetRenderTargets(1,target.GetAddressOf(),nullptr);
   context->ClearRenderTargetView(target.Get(),clear);
   ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-  auto result=swap->Present(0,DXGI_PRESENT_DO_NOT_WAIT);
-  return SUCCEEDED(result)||result==DXGI_ERROR_WAS_STILL_DRAWING;
+  return Display();
  }
 
  bool KeyDown(int key){
