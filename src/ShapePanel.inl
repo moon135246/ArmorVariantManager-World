@@ -27,7 +27,7 @@ struct ShapeFilter {
  std::string mesh,scope;
  // New categories are visible by default. Brief gaps during a rescan must
  // not restore categories the user hid on this outfit.
- std::set<std::string,std::less<>> excluded{"脸型","表情","未分类"};
+ std::set<std::string,std::less<>> excluded{"脸型","表情"};
  int slot=-1;
  char query[192]{};
  bool modified=false;

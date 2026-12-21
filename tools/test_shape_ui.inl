@@ -61,11 +61,10 @@
         visible[2].rows.size()==1&&visible[3].rows.size()==1,"LOD, case, absolute time, alias and outfit isolation");
   mask={};
   auto selected=ui::ShapeList(rules,*screen,mask);
-  check(selected.size()==494&&selected[0].rows.size()==3&&selected[1].name=="Size6"&&
-        selected[2].name=="Size7"&&selected[3].name=="Size11",
-        "default hides Face, Expression and all uncategorized spellings but keeps ARKit, MMD, clothes and body");
+  check(selected.size()==497&&selected[0].rows.size()==3&&selected[1].name=="Size6"&&
+        selected[2].name=="Size7"&&selected[3].name=="Size8"&&selected[4].name=="Size9"&&selected[5].name=="Size10",
+        "only Face and Expression default off, all three uncategorized spellings visible");
   more.rows[3].key.category[0]=0;
-  mask.excluded.erase("未分类");
   check(ui::ShapeList(rules,more,mask).size()==497,"uncategorized spellings share one switch");
   mask.excluded.insert("未分类");
   check(ui::ShapeList(rules,more,mask).size()==493,"unlabelled rows independently filterable");
@@ -113,8 +112,11 @@
    check(keyui::items.contains("##分类/未分类")&&!keyui::items.contains("##分类/不分类"),"one uncategorized menu item");
    io.AddMousePosEvent(2,2);settle();capture((fileName+"_defaults").c_str());
    click("##分类/脸型");settle();click("##分类/表情");settle();
+   check(keyui::items.contains("筛选"),"only two categories hidden by default");
    click("##分类/未分类");settle();
-   check(keyui::items.contains("筛选"),"re-enable all three hidden categories without closing");
+   check(keyui::items.contains("筛选中"),"uncategorized can still be hidden");
+   click("##分类/未分类");settle();
+   check(keyui::items.contains("筛选"),"uncategorized can be restored without closing");
    click("##分类/脸型");settle();click("##分类/表情");settle();
    check(keyui::items.contains("##分类/身体")&&keyui::items.contains("筛选中")&&keyui::items.contains("归还"),
          "two exclusions without reopening combo");
@@ -158,6 +160,41 @@
    check(!ui::shapePage,"back to meshes");
   }
   rules={};
+  {
+   // Version 132 settings predate the new default. Neither settings nor
+   // presets store category choices. Test an outfit with no labelled keys.
+   const auto config=s.configPath;
+   const auto revision=s.documentRevision;
+   const auto original=s.data;
+   const auto width=s.panelWidth,height=s.panelHeight;
+   auto plain=std::make_shared<shape::View>(*screen);
+   plain->rows.assign(screen->rows.begin()+7,screen->rows.begin()+10);
+   shape::published.store(plain);active=cases[1];ui::shapePage=true;
+   ui::EmbeddedPage embedded;
+   for(bool hubPage:{false,true})for(bool existing:{false,true}){
+    io.UserData=hubPage?&embedded:nullptr;
+    s.configPath=s.directory/(std::wstring(hubPage?L"hub-":L"panel-")+(existing?L"old-filter.cfg":L"fresh-filter.cfg"));
+    if(existing){
+     std::ofstream(s.configPath,std::ios::binary)<<"WorldDiffSettings 132\nSET 1 0 0 120 1 1 0 1 1 0 1 1 1 400 0\n";
+    }else{
+     s.data={};check(SaveSettings(),"write fresh settings");s.data=original;
+    }
+    auto configBytes=[&](){std::ifstream in(s.configPath,std::ios::binary);return std::string(std::istreambuf_iterator<char>(in),{});};
+    const auto bytes=configBytes();
+    check(LoadSettings(),"load settings without category preferences");
+    settle();
+    check(keyui::items.contains("接管")&&keyui::items.contains("筛选"),"uncategorized sliders visible on entry");
+    click("新建分组");settle();
+    check(keyui::items.contains("first-shape"),"picker includes uncategorized keys by default");
+    click("全选匹配");settle();
+    check(ui::stagedKeys.size()==3,"all uncategorized spellings selectable");
+    click("取消");settle();
+    check(ui::groupId==main&&Find(main)->working.shapes.Empty()&&s.documentRevision==revision&&configBytes()==bytes,
+          "cancel picker preserves preset and settings");
+   }
+   io.UserData=nullptr;s.configPath=config;s.data=original;s.panelWidth=width;s.panelHeight=height;
+   shape::published.store(screen);
+  }
   {
    s.data.theme=UiTheme::ClassicWhite;active=cases[1];ui::shapePage=true;page=0;
    screen->entries.clear();*screen->actor.preset=0;
