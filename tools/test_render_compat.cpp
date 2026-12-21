@@ -3,11 +3,15 @@
 #include "../src/Overlay.cpp"
 #include <wrl/client.h>
 #include <thread>
+#include <d3dcompiler.h>
 #include <stdexcept>
 #include <iostream>
 
 namespace worlddiff {
-void RuntimeLog(const char*,...) {}
+void RuntimeLog(const char* fmt,...) {
+ char buf[1024]{};va_list ap;va_start(ap,fmt);vsnprintf(buf,sizeof(buf),fmt,ap);va_end(ap);
+ std::cout << buf << "\n";
+}
 SharedState* RuntimeState() { return nullptr; }
 std::filesystem::path PluginDirectory() { return std::filesystem::temp_directory_path()/L"WorldDiff-render-fixture"; }
 namespace overlay { void DrawPanel() {} }
@@ -80,6 +84,119 @@ struct SwapProxy final : IDXGISwapChain {
 
 thread_local unsigned forwards=0;
 HRESULT WINAPI ForwardPresent(IDXGISwapChain*,UINT sync,UINT flags){++forwards;return (HRESULT)(0x1000+sync+flags);}
+HRESULT WINAPI ForwardResize(IDXGISwapChain*,UINT count,UINT,UINT,DXGI_FORMAT,UINT){return (HRESULT)(0x2000+count);}
+// No game data or shader dumps. The same four descriptor tables can be
+// created before the observer attaches, just like a renderer's startup roots.
+struct MaterialFixture {
+ ComPtr<ID3D12RootSignature> root;
+ ComPtr<ID3DBlob> vs,ps;
+ D3D12_INPUT_ELEMENT_DESC fields[2]{{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+                                  {"JOINT",0,DXGI_FORMAT_R32_UINT,0,12,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0}};
+ D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+ ComPtr<ID3D12PipelineState> early;
+ void Prepare(ID3D12Device* device){
+  const bool color=true;
+  D3D12_DESCRIPTOR_RANGE1 ranges[]={
+      {D3D12_DESCRIPTOR_RANGE_TYPE_CBV,color?14u:5u,0,0,static_cast<D3D12_DESCRIPTOR_RANGE_FLAGS>(5),D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND},
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SRV,color?32u:3u,0,0,D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND},
+      {D3D12_DESCRIPTOR_RANGE_TYPE_UAV,9,0,0,D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND},
+      {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,16,0,0,D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND}
+  };
+  D3D12_ROOT_PARAMETER1 params[4]{};
+  for(UINT i=0;i<4;++i) {
+      params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+      params[i].ShaderVisibility=i<2?D3D12_SHADER_VISIBILITY_PIXEL:D3D12_SHADER_VISIBILITY_VERTEX;
+      params[i].DescriptorTable={i%2?1u:color?3u:2u,ranges+(i%2?3:0)};
+  }
+  D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc{};
+  desc.Version=D3D_ROOT_SIGNATURE_VERSION_1_1;
+  desc.Desc_1_1={4,params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+  ComPtr<ID3DBlob> blob;
+  Hr(D3D12SerializeVersionedRootSignature(&desc,&blob,nullptr),"serialize pre-existing root");
+  Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)),"pre-existing root");
+  const char shader[]=R"(
+   struct O{float4 pos: SV_POSITION;float2 uv:UV_Pack0;};
+   O VS(float3 pos:POSITION,uint joint:JOINT){O o;o.pos=float4(pos,1);o.uv=pos.xy+float(joint);return o;}
+   float4 PS(O o):SV_Target0{return float4(o.uv,0,1);}
+  )";
+  Hr(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"VS","vs_5_1",0,0,&vs,nullptr),"VS");
+  Hr(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"PS","ps_5_1",0,0,&ps,nullptr),"PS");
+  d.pRootSignature=root.Get();d.InputLayout={fields,2};d.VS={vs->GetBufferPointer(),vs->GetBufferSize()};
+  d.PS={ps->GetBufferPointer(),ps->GetBufferSize()};
+  d.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;d.DSVFormat=DXGI_FORMAT_D32_FLOAT;
+  d.DepthStencilState.DepthEnable=TRUE;d.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
+  d.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_LESS_EQUAL;d.SampleDesc.Count=1;d.SampleMask=UINT_MAX;
+  d.RasterizerState.FillMode=D3D12_FILL_MODE_SOLID;d.RasterizerState.CullMode=D3D12_CULL_MODE_NONE;
+  auto& b=d.BlendState.RenderTarget[0];b.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+  b.SrcBlend=b.SrcBlendAlpha=D3D12_BLEND_ONE;b.DestBlend=b.DestBlendAlpha=D3D12_BLEND_ZERO;
+  b.BlendOp=b.BlendOpAlpha=D3D12_BLEND_OP_ADD;b.LogicOp=D3D12_LOGIC_OP_NOOP;
+  d.NumRenderTargets=6;for(UINT i=0;i<6;i++)d.RTVFormats[i]=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+  auto pre=d;pre.RasterizerState.CullMode=D3D12_CULL_MODE_FRONT;
+  Hr(device->CreateGraphicsPipelineState(&pre,IID_PPV_ARGS(&early)),"pre-existing PSO");
+ }
+ void Verify(ID3D12Device* device){
+  Check(silver::Stage(early.Get())==4,"early PSO falls back safely");
+  MeshObservation mesh{},another{},multiple{};
+  auto before=silver::InspectStages(early.Get());
+  Check(before.token&&!before.bits&&!before.Track(mesh,true),"unknown color pass is pending");
+  Check(!before.Track(multiple,true)&&!silver::PipelineStages{before.token+1,0}.Track(multiple,true),"multiple unverified passes");
+  Check(!silver::PipelineStages{before.token,0x2222}.Track(multiple,true),"ambiguous color pass stays blocked");
+  ComPtr<ID3D12PipelineState> color,depth;
+  Hr(device->CreateGraphicsPipelineState(&d,IID_PPV_ARGS(&color)),"armor color creation");
+  auto z=d;z.NumRenderTargets=0;z.PS={};for(auto& format:z.RTVFormats)format=DXGI_FORMAT_UNKNOWN;
+  Hr(device->CreateGraphicsPipelineState(&z,IID_PPV_ARGS(&depth)),"armor depth creation");
+  for(auto style:{dissolve::Style::Silver,dissolve::Style::Amber,dissolve::Style::Ink})for(bool uv:{false,true}){
+   Check(silver::Stage(color.Get(),style,uv)==2,"color variant on pre-existing root");
+   Check(silver::Stage(depth.Get(),style,uv)==1,"depth variant on pre-existing root");
+  }
+  Check(!silver::InspectStages(color.Get()).Track(mesh,true),"different PSO cannot clear missing pass");
+  Check(silver::InspectStages(color.Get()).Track(another,true),"pending state isolated per mesh");
+  ComPtr<ID3D12Device1> v1;ComPtr<ID3D12PipelineLibrary> library;
+  if(silver::originalLibrary&&SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&v1)))&&v1&&
+     SUCCEEDED(v1->CreatePipelineLibrary(nullptr,0,IID_PPV_ARGS(&library)))&&library){
+   Hr(library->StorePipeline(L"armor",early.Get()),"store early PSO");
+   auto pre=d;pre.RasterizerState.CullMode=D3D12_CULL_MODE_FRONT;
+   ComPtr<ID3D12PipelineState> loaded;
+   HRESULT result=E_FAIL;
+   std::thread loader([&]{result=library->LoadGraphicsPipeline(L"armor",&pre,IID_PPV_ARGS(&loaded));});
+   loader.join();Hr(result,"load early PSO on another thread");
+   std::cout<<"library reuses early PSO="<<(loaded.Get()==early.Get())<<" stage="<<silver::Stage(loaded.Get(),dissolve::Style::Amber,true)<<"\n";
+   Check(silver::Stage(loaded.Get(),dissolve::Style::Amber,true)==2,"library PSO is observed");
+   Check(silver::InspectStages(loaded.Get()).Track(mesh,true)==(loaded.Get()==early.Get()),"only the pending PSO restores eligibility");
+  }
+  ComPtr<ID3D12CommandAllocator> alloc;ComPtr<ID3D12GraphicsCommandList> list;
+  Hr(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&alloc)),"allocator");
+  Hr(device->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,alloc.Get(),nullptr,IID_PPV_ARGS(&list)),"list");
+  Check(!ui::ObserveMaterialList(list.Get()),"first command list is pending");
+  ui::StartMaterialBindingRecords();
+  Check(ui::ObserveMaterialList(list.Get()),"real list implementation observed");
+  Hr(list->Close(),"close list");Hr(list->Reset(alloc.Get(),color.Get()),"reset with material");
+  list->SetGraphicsRootSignature(root.Get());
+  dissolve::SceneDraw hit{};hit.commands=list.Get();hit.pipeline=color.Get();hit.root=root.Get();hit.colors=6;
+  Check(silver::CanBind(hit),"matching material can bind");
+  list->ClearState(nullptr);Check(!silver::CanBind(hit),"cleared bindings cannot be reused");
+  Hr(list->Close(),"close unused material list");
+ }
+};
+void CheckMaterial(ID3D12Device* device){
+ D3D12_DESCRIPTOR_RANGE1 ranges[]={
+  {D3D12_DESCRIPTOR_RANGE_TYPE_SRV,4,0,0,D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND},
+  {D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,2,0,0,D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND}};
+ D3D12_ROOT_PARAMETER1 params[4]{};
+ for(UINT i=0;i<4;++i){
+  params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+  params[i].ShaderVisibility=i<2?D3D12_SHADER_VISIBILITY_PIXEL:D3D12_SHADER_VISIBILITY_VERTEX;
+  params[i].DescriptorTable={1,ranges+i%2};
+ }
+ D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc{};desc.Version=D3D_ROOT_SIGNATURE_VERSION_1_1;
+ desc.Desc_1_1={4,params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+ ComPtr<ID3DBlob> blob;ComPtr<ID3D12RootSignature> root;
+ Hr(D3D12SerializeVersionedRootSignature(&desc,&blob,nullptr),"serialize synthetic four-table signature");
+ Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)),"material signature forwarded");
+ const GUID key={0x078b64e6,0x657f,0x457b,{0x95,0xdc,0x2c,0x2a,0x82,0x6d,0xd3,0x93}};
+ const void* attached{};UINT size=sizeof(attached);
+ Check(SUCCEEDED(root->GetPrivateData(key,&size,&attached))&&attached,"material sibling attached once via queue device");
+}
 int main(){try{
  ComPtr<IDXGIFactory4> factory;Hr(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),"factory");
  ComPtr<IDXGIAdapter> adapter;Hr(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)),"WARP adapter");
@@ -140,14 +257,35 @@ int main(){try{
  queue.failDevice=true;Check(!dx12::Init(&swap,&queue),"failed queue device rejected");Check(queue.refs==1&&swap.refs==1,"failed device cleanup");queue.failDevice=false;
  swap.countOverride=9;Check(!dx12::Init(&swap,&queue),"unsupported buffer count rejected");Check(queue.refs==1&&swap.refs==1,"descriptor failure cleanup");swap.countOverride=0;
  swap.failBuffer=true;Check(!dx12::Init(&swap,&queue),"partial buffer failure rejected");Check(queue.refs==1&&swap.refs==1,"partial GPU resource cleanup");swap.failBuffer=false;
+ MaterialFixture fixture;fixture.Prepare(device.Get());
+ ui::ObserveMaterialDevice(nullptr);
+ Check(!silver::originalPipeline&&!silver::originalRoot&&!silver::originalLibrary,"failed backend installs no material observers");
+ hub::pageSwap.store(&swap);ui::bound=&swap;
+ Check(ui::ResizeCore(ForwardResize,&swap,2,320,240,desc.Format,0)==0x2002&&ui::bound==&swap,"Hub resize bypasses game teardown");
+ ui::bound=nullptr;hub::pageSwap.store(nullptr);
+ silver::PipelineCreate pipeline{};silver::RootCreate root{};silver::LibraryLoad library{};
  for(UINT cycle=0;cycle<3;++cycle){
   Hr(realSwap->ResizeBuffers(cycle==1?3:2,320+cycle*16,240,DXGI_FORMAT_R8G8B8A8_UNORM,0),"resize after full cleanup");
   Check(dx12::Init(&swap,&queue),"initialize with proxy queue and unrelated swap device");
   Check(dx12::Init(&swap,&queue),"idempotent initialize");Check(dx12::UsesQueue(&queue)&&!dx12::UsesQueue(realQueue.Get()),"keep exact proxy identity");
+  if(!cycle){pipeline=silver::originalPipeline;root=silver::originalRoot;library=silver::originalLibrary;}
+  Check(pipeline&&root&&pipeline==silver::originalPipeline&&root==silver::originalRoot&&library==silver::originalLibrary,
+        "stable observers after repeated resize and device init");
+  CheckMaterial(device.Get());
+  if(!cycle)fixture.Verify(device.Get());
+  // Production skips a busy allocator instead of blocking Present. Drain only
+  // the fixture so each intended submission (especially the fault) is reached.
+  ComPtr<ID3D12Fence> submitted;
+  Hr(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&submitted)),"fixture progress fence");
   for(int frame=0;frame<5;++frame){
+   auto step=UINT64(frame)+1;
+   Hr(realQueue->Signal(submitted.Get(),step),"signal previous fixture frame");
+   Hr(submitted->SetEventOnCompletion(step,nullptr),"drain previous fixture frame");
    dx12::NewFrame();ImGui::NewFrame();ImGui::GetBackgroundDrawList()->AddRectFilled({2,2},{80,80},IM_COL32(255,80,40,255));ImGui::Render();
+   const auto before=queue.executes;
    queue.failSignal=(cycle==0&&frame==4);
    dx12::Render(ImGui::GetDrawData());
+   Check(queue.executes>before,"fixture reached the intended submission");
    if(queue.failSignal){
     Check(!dx12::UsesQueue(&queue),"failed render marker suspends allocator reuse");
     const auto executed=queue.executes;

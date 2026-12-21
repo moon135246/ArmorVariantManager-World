@@ -27,6 +27,8 @@ struct MeshObservation {
  std::atomic<unsigned> amberStages{};
  std::atomic<unsigned> uvStages{}; // Silver in the low nibble, amber/ink in the high nibble.
  std::atomic<unsigned> silverBindings{};
+ // A missing depth/color PSO can become available through a later library load.
+ std::atomic<uint64_t> pendingMaterial[2]{};
 #endif
  std::atomic<DWORD> controllerTick{}, admittedTick{};
 };

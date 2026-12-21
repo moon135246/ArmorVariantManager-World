@@ -109,18 +109,19 @@ bool RecordCoverage(const dissolve::SceneDraw& h,const ModelPolicy& live,const F
     auto& observation=live.observations[h.mesh];
 #ifdef WORLDDIFF_SILVER_FLOW
     const bool bindingRecords=overlay::ObserveMaterialList(h.commands);
-    const auto kind=silver::Stage(h.pipeline);
+    const auto material=silver::InspectStages(h.pipeline);
+    const bool classified=material.Track(observation,h.colors!=0);
+    const auto kind=material.bits&15u;
     auto stages=observation.silverStages.load(std::memory_order_relaxed);
-    if(!(stages&kind))stages=observation.silverStages.fetch_or(kind,std::memory_order_relaxed)|kind;
-    const auto amberKind=silver::Stage(h.pipeline,dissolve::Style::Amber);
+    if(kind&&!(stages&kind))stages=observation.silverStages.fetch_or(kind,std::memory_order_relaxed)|kind;
+    const auto amberKind=(material.bits>>4)&15u;
     auto amberStages=observation.amberStages.load(std::memory_order_relaxed);
-    if(!(amberStages&amberKind))amberStages=observation.amberStages.fetch_or(amberKind,std::memory_order_relaxed)|amberKind;
-    const auto uvKinds=silver::Stage(h.pipeline,dissolve::Style::Silver,true) |
-                       (silver::Stage(h.pipeline,dissolve::Style::Amber,true)<<4);
+    if(amberKind&&!(amberStages&amberKind))amberStages=observation.amberStages.fetch_or(amberKind,std::memory_order_relaxed)|amberKind;
+    const auto uvKinds=material.bits>>8;
     auto uvStages=observation.uvStages.load(std::memory_order_relaxed);
     if((uvStages&uvKinds)!=uvKinds)uvStages=observation.uvStages.fetch_or(uvKinds,std::memory_order_relaxed)|uvKinds;
     auto ready=observation.silverBindings.load(std::memory_order_relaxed);
-    if(bindingRecords && kind!=4 && !(stages&4) && !(ready&kind) && silver::CanBind(h)) {
+    if(bindingRecords && kind && kind!=4 && !(stages&4) && !(ready&kind) && silver::CanBind(h)) {
         ready=observation.silverBindings.fetch_or(kind,std::memory_order_relaxed)|kind;
     }
 #endif
@@ -137,8 +138,8 @@ bool RecordCoverage(const dissolve::SceneDraw& h,const ModelPolicy& live,const F
     const auto styleStages=move && move->style!=dissolve::Style::Silver?amberStages:stages;
     const auto uvStyleStages=move && move->style!=dissolve::Style::Silver?uvStages>>4:uvStages&15;
     DrawRoute route=DrawRoute::None;
-    if(silver::Draw(h,live,hidden,bindingRecords && styleStages==3 && ready==3,
-                    bindingRecords && uvStyleStages==3 && ready==3,move,route)) {
+    if(silver::Draw(h,live,hidden,classified && bindingRecords && styleStages==3 && ready==3,
+                    classified && bindingRecords && uvStyleStages==3 && ready==3,move,route)) {
         Submitted(live,move,route,h.colors);
         out={h.draw.IndexCountPerInstance,f.tick,0};
         return true;

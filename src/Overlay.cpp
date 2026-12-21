@@ -124,7 +124,7 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
  }
  return originalWnd?CallWindowProcW(originalWnd,hwnd,msg,w,l):DefWindowProcW(hwnd,msg,w,l);
 }
-void CreateRtv(IDXGISwapChain* swap){if(rtv){rtv->Release();rtv=nullptr;}ID3D11Texture2D* back=nullptr;if(SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))){device11->CreateRenderTargetView(back,nullptr,&rtv);back->Release();}}
+void CreateRtv(IDXGISwapChain* swap){if(rtv){rtv->Release();rtv=nullptr;}ID3D11Texture2D* back=nullptr;if(SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))&&back){device11->CreateRenderTargetView(back,nullptr,&rtv);back->Release();}}
 bool Common(HWND hwnd){
  if(commonReady)return true;
  gameGui=ImGui::CreateContext();ImGui::SetCurrentContext(gameGui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;io.ConfigWindowsMoveFromTitleBarOnly=true;
@@ -146,7 +146,7 @@ bool Initialize(IDXGISwapChain* swap,ID3D12CommandQueue* queue,bool dx12Call){
  if(is12&&!queue)return false;
  if(!InstallResizeHook(swap))return false;
  window=desc.OutputWindow;if(!Common(window))return false;
- if(is12){if(!dx12::Init(swap,queue))return false;}else{if(FAILED(swap->GetDevice(IID_PPV_ARGS(&device11))))return false;device11->GetImmediateContext(&context11);if(!ImGui_ImplDX11_Init(device11,context11))return false;CreateRtv(swap);}
+ if(is12){if(!dx12::Init(swap,queue))return false;}else{if(FAILED(swap->GetDevice(IID_PPV_ARGS(&device11)))||!device11)return false;device11->GetImmediateContext(&context11);if(!context11||!ImGui_ImplDX11_Init(device11,context11))return false;CreateRtv(swap);}
  if(!originalWnd)originalWnd=(WNDPROC)SetWindowLongPtrW(window,GWLP_WNDPROC,(LONG_PTR)WndProc);
  ready=true;bound=swap;RuntimeLog("In-game UI ready: %s hwnd=%p",is12?"DX12":"DX11",window.load());
  return true;
@@ -295,30 +295,6 @@ bool Install(){
     !present_source::Matches(dx11Call,present_source::kDx11Signature)){
   RuntimeLog("Overlay: game Present signature mismatch; no graphics hook installed.");return false;
  }
-#ifdef WORLDDIFF_SILVER_FLOW
- wchar_t exe[32768]{},backend[16]{};
- GetModuleFileNameW(nullptr,exe,32768);
- const auto options=std::filesystem::path(exe).parent_path()/L"graphics_option.ini";
- GetPrivateProfileStringW(L"GraphicsOption",L"DirectX12Enable",L"Off",backend,16,options.c_str());
- if(!_wcsicmp(backend,L"On")) {
-  Microsoft::WRL::ComPtr<ID3D12Device> device;
-  if(SUCCEEDED(D3D12CreateDevice(nullptr,D3D_FEATURE_LEVEL_11_0,IID_PPV_ARGS(&device)))) {
-   auto methods=*reinterpret_cast<void***>(device.Get());
-   // Only extend roots once the material PSO creation path is available.
-   const bool installed=Hook(methods[10],reinterpret_cast<void*>(&silver::CreatePipeline),silver::originalPipeline) &&
-                        Hook(methods[16],reinterpret_cast<void*>(&silver::CreateRoot),silver::originalRoot);
-   RuntimeLog("Silver flow: DX12 material creation %s",installed?"ready":"unavailable");
-   if(installed) {
-    Microsoft::WRL::ComPtr<ID3D12Device1> v1;
-    Microsoft::WRL::ComPtr<ID3D12PipelineLibrary> library;
-    if(SUCCEEDED(device.As(&v1))&&SUCCEEDED(v1->CreatePipelineLibrary(nullptr,0,IID_PPV_ARGS(&library)))) {
-     auto entry=(*reinterpret_cast<void***>(library.Get()))[9];
-     Hook(entry,reinterpret_cast<void*>(&silver::LoadGraphics),silver::originalLibrary);
-    }
-   }
-  }
- }
-#endif
  auto h12=safetyhook::MidHook::create(dx12Call,Capture12,safetyhook::MidHook::StartDisabled);
  auto h11=safetyhook::MidHook::create(dx11Call,Capture11,safetyhook::MidHook::StartDisabled);
  if(!h12||!h11){RuntimeLog("Overlay: game Present hook creation failed.");return false;}

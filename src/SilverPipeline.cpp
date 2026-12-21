@@ -13,6 +13,14 @@ using Microsoft::WRL::ComPtr;
 RootCreate originalRoot{};
 PipelineCreate originalPipeline{};
 namespace {
+// A pipeline library may return the underlying device instead of the
+// queue wrapper. Nested creations must dispatch through their own device,
+// never through the saved entry for another object's implementation.
+thread_local bool buildingVariant=false;
+struct VariantScope {
+    VariantScope(){buildingVariant=true;}
+    ~VariantScope(){buildingVariant=false;}
+};
 const GUID flowRoot={0x078b64e6,0x657f,0x457b,{0x95,0xdc,0x2c,0x2a,0x82,0x6d,0xd3,0x93}};
 const GUID readTables={0x0c437e22,0x69c6,0x4eef,{0x8d,0x31,0xe8,0xa0,0x9d,0xc1,0x27,0xd2}};
 const GUID flowSurface={0xb85522ee,0xf166,0x4102,{0xa2,0xcf,0xc7,0x75,0x88,0xb8,0x58,0xd6}};
@@ -20,6 +28,32 @@ const GUID flowEdge={0xad952273,0x6dd1,0x4497,{0xbb,0x42,0xd4,0xf2,0xb6,0xb2,0x8
 const GUID amberSurface={0xee633228,0x0c9e,0x4c62,{0xaf,0x01,0xd9,0x0d,0xbb,0x5c,0xaa,0x21}};
 const GUID amberEdge={0x293861a8,0xa093,0x4ea9,{0xb8,0x70,0xb2,0x77,0xdd,0x0a,0x45,0xfb}};
 const GUID flowReady={0x0b2b648f,0x74af,0x4951,{0x80,0xe7,0x91,0x93,0x94,0x24,0xdc,0xef}};
+// A library load can return exactly the PSO that was first seen before
+// installation. Serialize just the private tag publication, never compilation.
+std::mutex stageMutex;
+std::atomic<uint64_t> publishedLate{};
+bool ReadTag(ID3D12PipelineState* pso,PipelineStages& tag) {
+    UINT size=sizeof(tag);
+    return SUCCEEDED(pso->GetPrivateData(flowReady,&size,&tag)) && size==sizeof(tag) && (tag.bits||tag.token);
+}
+void PublishStages(ID3D12PipelineState* pso,unsigned bits) {
+    std::lock_guard lock(stageMutex);
+    PipelineStages tag{};
+    if(ReadTag(pso,tag) && tag.bits)return;
+    tag.bits=bits;
+    if(SUCCEEDED(pso->SetPrivateData(flowReady,sizeof(tag),&tag)) && tag.token)
+        publishedLate.fetch_add(1,std::memory_order_release);
+}
+PipelineStages ReadStages(ID3D12PipelineState* pso) {
+    PipelineStages tag{};
+    if(ReadTag(pso,tag))return tag;
+    std::lock_guard lock(stageMutex);
+    if(ReadTag(pso,tag))return tag;
+    static uint64_t nextToken=1;
+    tag={nextToken++,0};
+    if(FAILED(pso->SetPrivateData(flowReady,sizeof(tag),&tag)))return {0,0x4444};
+    return tag;
+}
 // UV variants consume the original vertex shader's primary texture coordinates.
 const GUID uvSilverSurface={0x01b89e70,0x1fe3,0x4a82,{0xba,0x73,0x6f,0x57,0x6a,0x7f,0xe3,0xa0}};
 const GUID uvSilverEdge={0x01b89e71,0x1fe3,0x4a82,{0xba,0x73,0x6f,0x57,0x6a,0x7f,0xe3,0xa0}};
@@ -36,14 +70,14 @@ struct Layout {
 };
 const Layout* KnownLayout(ID3D12RootSignature* root) {
     const Layout* layout{};UINT size=sizeof(layout);
-    if(FAILED(root->GetPrivateData(flowRoot,&size,&layout)))return nullptr;
+    if(!root||FAILED(root->GetPrivateData(flowRoot,&size,&layout)))return nullptr;
     return layout && layout->native.Get()==root?layout:nullptr;
 }
 Blob Extend(const void* data,SIZE_T bytes,Requirements& required) {
     ComPtr<ID3D12VersionedRootSignatureDeserializer> reader;
-    if(FAILED(D3D12CreateVersionedRootSignatureDeserializer(data,bytes,IID_PPV_ARGS(&reader))))return {};
+    if(FAILED(D3D12CreateVersionedRootSignatureDeserializer(data,bytes,IID_PPV_ARGS(&reader)))||!reader)return {};
     const D3D12_VERSIONED_ROOT_SIGNATURE_DESC* input{};
-    if(FAILED(reader->GetRootSignatureDescAtVersion(D3D_ROOT_SIGNATURE_VERSION_1_1,&input)))return {};
+    if(FAILED(reader->GetRootSignatureDescAtVersion(D3D_ROOT_SIGNATURE_VERSION_1_1,&input))||!input)return {};
     auto copy=*input;
     auto& desc=copy.Desc_1_1;
     std::vector<dissolve::TableRequirement> tables;
@@ -78,7 +112,7 @@ void AttachLayout(ID3D12Device* device,UINT node,ID3D12RootSignature* native,con
     auto blob=Extend(data,bytes,required);
     if(!blob)return;
     ComPtr<ID3D12RootSignature> sibling;
-    if(FAILED(originalRoot(device,node,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&sibling))))return;
+    if(FAILED(device->CreateRootSignature(node,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&sibling)))||!sibling)return;
     static std::mutex mutex;
     static std::vector<std::unique_ptr<Layout>> layouts;
     std::lock_guard lock(mutex);
@@ -113,8 +147,8 @@ void PrepareExistingLayouts(ID3D12Device* device) {
         desc.Version=D3D_ROOT_SIGNATURE_VERSION_1_1;
         desc.Desc_1_1={4,params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
         Blob blob;ComPtr<ID3D12RootSignature> native;
-        if(SUCCEEDED(D3D12SerializeVersionedRootSignature(&desc,&blob,nullptr)) &&
-           SUCCEEDED(originalRoot(device,0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&native))))
+        if(SUCCEEDED(D3D12SerializeVersionedRootSignature(&desc,&blob,nullptr)) && blob &&
+           SUCCEEDED(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&native))) && native)
             AttachLayout(device,0,native.Get(),blob->GetBufferPointer(),blob->GetBufferSize());
     }
     prepared.emplace_back(device);
@@ -258,7 +292,7 @@ void PrepareBands(ID3D12Device* device,const D3D12_GRAPHICS_PIPELINE_STATE_DESC&
     auto make=[&](const ShaderBytes& shader,const GUID& id) {
         d.PS=Bytecode(shader);
         ComPtr<ID3D12PipelineState> edge;
-        if(FAILED(originalPipeline(device,&d,IID_PPV_ARGS(&edge))))return false;
+        if(FAILED(device->CreateGraphicsPipelineState(&d,IID_PPV_ARGS(&edge)))||!edge)return false;
         return SUCCEEDED(owner->SetPrivateDataInterface(id,edge.Get()));
     };
     if(make(glow,nativeViolet)&&make(core,nativeSilver)) {
@@ -269,18 +303,20 @@ void PrepareBands(ID3D12Device* device,const D3D12_GRAPHICS_PIPELINE_STATE_DESC&
 }
 HRESULT STDMETHODCALLTYPE CreateRoot(ID3D12Device* device,UINT node,const void* data,SIZE_T bytes,REFIID iid,void** result) {
     auto hr=originalRoot(device,node,data,bytes,iid,result);
-    if(SUCCEEDED(hr)&&result&&*result&&iid==__uuidof(ID3D12RootSignature)) {
+    if(!buildingVariant&&SUCCEEDED(hr)&&result&&*result&&iid==__uuidof(ID3D12RootSignature)) {
+        VariantScope scope;
         try {AttachLayout(device,node,static_cast<ID3D12RootSignature*>(*result),data,bytes);} catch(...) {}
     }
     return hr;
 }
 void Register(ID3D12Device* device,const D3D12_GRAPHICS_PIPELINE_STATE_DESC* src,ID3D12PipelineState* owner) {
+    if(buildingVariant||!device||!src||!owner)return;
+    VariantScope scope;
     try {
         static std::atomic_uint creation{};
         if(creation++==0)RuntimeLog("Silver flow: game is creating graphics pipelines");
         if(!ArmorPass(*src))return;
         PrepareBands(device,*src,owner);
-        if(!originalRoot)return;
         PrepareExistingLayouts(device);
         const auto* layout=KnownLayout(src->pRootSignature);
         if(!layout)return;
@@ -303,10 +339,10 @@ void Register(ID3D12Device* device,const D3D12_GRAPHICS_PIPELINE_STATE_DESC* src
                 d.GS=Bytecode(gs);
             }
             ComPtr<ID3D12PipelineState> surface,edge;
-            if(FAILED(originalPipeline(device,&d,IID_PPV_ARGS(&surface))))return false;
+            if(FAILED(device->CreateGraphicsPipelineState(&d,IID_PPV_ARGS(&surface)))||!surface)return false;
             if(d.NumRenderTargets) {
                 d.PS=Bytecode(amber?shaders->crystalColor:shaders->edge);EdgeBlend(d);
-                if(FAILED(originalPipeline(device,&d,IID_PPV_ARGS(&edge))))return false;
+                if(FAILED(device->CreateGraphicsPipelineState(&d,IID_PPV_ARGS(&edge)))||!edge)return false;
                 if(FAILED(owner->SetPrivateDataInterface(edgeKey,edge.Get())))return false;
             }
             return SUCCEEDED(owner->SetPrivateDataInterface(surfaceKey,surface.Get()));
@@ -319,7 +355,7 @@ void Register(ID3D12Device* device,const D3D12_GRAPHICS_PIPELINE_STATE_DESC* src
         const UINT uvSilverKind=make(dissolve::Style::Silver,true)?kind:4u;
         const UINT uvAmberKind=make(dissolve::Style::Amber,true)?kind:4u;
         const UINT styles=silverKind|(amberKind<<4)|(uvSilverKind<<8)|(uvAmberKind<<12);
-        owner->SetPrivateData(flowReady,sizeof(styles),&styles);
+        PublishStages(owner,styles);
         static std::atomic_uint variants{};
         if(variants++<12)RuntimeLog("Dissolve styles: colors=%u silver=%u amber=%u",src->NumRenderTargets,silverKind,amberKind);
     } catch(...) {}
@@ -337,7 +373,7 @@ HRESULT STDMETHODCALLTYPE LoadGraphics(ID3D12PipelineLibrary* library,LPCWSTR na
     auto hr=originalLibrary(library,name,src,iid,result);
     if(SUCCEEDED(hr)&&src&&result&&*result&&iid==__uuidof(ID3D12PipelineState)) {
         ComPtr<ID3D12Device> device;
-        if(SUCCEEDED(library->GetDevice(IID_PPV_ARGS(&device))))Register(device.Get(),src,static_cast<ID3D12PipelineState*>(*result));
+        if(SUCCEEDED(library->GetDevice(IID_PPV_ARGS(&device)))&&device)Register(device.Get(),src,static_cast<ID3D12PipelineState*>(*result));
     }
     return hr;
 }
@@ -355,18 +391,24 @@ bool RecordBands(const dissolve::SceneDraw& h,UINT begin,UINT inner,UINT end) {
     h.commands->SetPipelineState(h.pipeline);
     return true;
 }
-unsigned Stage(ID3D12PipelineState* pso,dissolve::Style style,bool uv) {
-    // Keep the source object alive in this small recording-thread cache; its
-    // address cannot be recycled while its classification is cached.
-    struct Entry { ComPtr<ID3D12PipelineState> state; UINT stage{}; };
+PipelineStages InspectStages(ID3D12PipelineState* pso) {
+    if(!pso)return {0,0x4444};
+    // Keep the original bounded cache. Re-read only unresolved entries when
+    // a late load actually supplied variants, including on another thread.
+    struct Entry { ComPtr<ID3D12PipelineState> state; PipelineStages tag; uint64_t version{}; };
     thread_local std::array<Entry,8> recent;
     thread_local unsigned cursor{};
-    const auto shift=(style==dissolve::Style::Silver?0:4)+(uv?8:0);
-    for(const auto& entry:recent)if(entry.state.Get()==pso)return (entry.stage>>shift)&15;
-    UINT stage{},size=sizeof(stage);
-    if(FAILED(pso->GetPrivateData(flowReady,&size,&stage)))stage=0x4444;
-    recent[cursor++%recent.size()]={pso,stage};
-    return (stage>>shift)&15;
+    const auto version=publishedLate.load(std::memory_order_acquire);
+    for(auto& entry:recent)if(entry.state.Get()==pso){
+        if(!entry.tag.bits && entry.version!=version) {
+            entry.tag=ReadStages(pso);
+            entry.version=version;
+        }
+        return entry.tag;
+    }
+    auto& entry=recent[cursor++%recent.size()];
+    entry={pso,ReadStages(pso),version};
+    return entry.tag;
 }
 static bool Capture(const dissolve::SceneDraw& hit,MaterialBindings& saved,const Layout*& layout) {
     if(!Snapshot(hit.commands,saved)||saved.root!=hit.root) {

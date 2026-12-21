@@ -117,8 +117,8 @@ struct Page {
   }
   if(!target){
    ComPtr<ID3D11Texture2D> back;
-   if(FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))||
-      FAILED(device->CreateRenderTargetView(back.Get(),nullptr,&target)))return false;
+   if(FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))||!back||
+      FAILED(device->CreateRenderTargetView(back.Get(),nullptr,&target))||!target)return false;
   }
   layout.dpi=std::max(1.f,GetDpiForWindow(hwnd)/96.f);
   // Do not stall navigation behind profile I/O or hold the app lock across Present.

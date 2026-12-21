@@ -143,9 +143,10 @@ std::shared_ptr<Asset> Load(const std::filesystem::path& path,const ModelPolicy&
     D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;desc.Width=fieldBytes+indexBytes;
     desc.Height=desc.DepthOrArraySize=desc.MipLevels=1;desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     if(FAILED(device.CreateCommittedResource(&props,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_GENERIC_READ,
-           nullptr,IID_PPV_ARGS(&result->buffer))))return {};
+           nullptr,IID_PPV_ARGS(&result->buffer)))||!result->buffer)return {};
     void* data{};D3D12_RANGE empty{};
     if(FAILED(result->buffer->Map(0,&empty,&data)))return {};
+    if(!data){result->buffer->Unmap(0,&empty);return {};}
     memcpy(data,positions.data(),fieldBytes);
     memcpy(static_cast<uint8_t*>(data)+fieldBytes,sortedIndices.data(),indexBytes);
     result->buffer->Unmap(0,nullptr);

@@ -1,5 +1,41 @@
 // Included by the in-game overlay's DX12 integration. These observers mirror
 // only graphics descriptor bindings; each forwards the native call unchanged.
+// Only called by the serialized game backend after Init succeeds. Never
+// create a probe device or hook another mod's D3D12CreateDevice dispatch.
+// A different implementation is allowed to fall back to native coverage.
+void ObserveMaterialDevice(ID3D12Device* device) noexcept {
+    if(!device)return;
+    static bool attempted=false;
+    static void* pipelineEntry{};
+    static void* rootEntry{};
+    auto methods=*reinterpret_cast<void***>(device);
+    if(attempted){
+        if(methods[10]!=pipelineEntry || methods[16]!=rootEntry)
+            RuntimeLog("Silver flow: material device implementation changed, keeping original hooks.");
+        return;
+    }
+    attempted=true;
+    pipelineEntry=methods[10];rootEntry=methods[16];
+    try {
+        const bool installed=pipelineEntry && rootEntry && pipelineEntry!=rootEntry &&
+            Hook(pipelineEntry,reinterpret_cast<void*>(&silver::CreatePipeline),silver::originalPipeline) &&
+            Hook(rootEntry,reinterpret_cast<void*>(&silver::CreateRoot),silver::originalRoot);
+        RuntimeLog("Silver flow: game queue device=%p material creation %s",device,installed?"ready":"unavailable");
+        if(!installed)return;
+        Microsoft::WRL::ComPtr<ID3D12Device1> v1;
+        Microsoft::WRL::ComPtr<ID3D12PipelineLibrary> library;
+        if(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&v1))) && v1 &&
+           SUCCEEDED(v1->CreatePipelineLibrary(nullptr,0,IID_PPV_ARGS(&library))) && library) {
+            auto entry=(*reinterpret_cast<void***>(library.Get()))[9];
+            if(entry && entry!=pipelineEntry && entry!=rootEntry &&
+               Hook(entry,reinterpret_cast<void*>(&silver::LoadGraphics),silver::originalLibrary)){
+                RuntimeLog("Silver flow: pipeline library observer ready");
+                return;
+            }
+        }
+        RuntimeLog("Silver flow: pipeline library observer unavailable");
+    } catch(...) { RuntimeLog("Silver flow: optional material setup interrupted."); }
+}
 namespace {
 using List=ID3D12GraphicsCommandList;
 std::atomic<List*> firstMaterialList{};

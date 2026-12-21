@@ -12,13 +12,14 @@ rc /nologo /fo build\Fonts.res src\Fonts.rc
 if errorlevel 1 exit /b 1
 cl /nologo /TC /O2 /MT /W3 /c /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook third_party\safetyhook\Zydis.c /Fo:build\Zydis.obj
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++latest /Isrc /DIMGUI_USER_CONFIG=\"ImGuiConfig.h\" /utf-8 /O2 /MT /W4 /WX /EHsc /D WIN32_LEAN_AND_MEAN /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook /Ithird_party\imgui ^
+cl /nologo /std:c++latest /DWORLDDIFF_SILVER_FLOW /Isrc /DIMGUI_USER_CONFIG=\"ImGuiConfig.h\" /utf-8 /O2 /MT /W4 /WX /EHsc /D WIN32_LEAN_AND_MEAN /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook /Ithird_party\imgui ^
 tools\test_render_compat.cpp src\State.cpp src\Profiles.cpp src\ModelCatalog.cpp src\NativeInput.cpp src\Transform.cpp src\TransformSlots.cpp src\PlayerState.cpp src\Multiplayer.cpp src\Dx12Backend.cpp src\SceneRenderer.cpp ^
+src\SilverPipeline.cpp src\SilverGeometry.cpp src\SilverBindings.cpp ^
 third_party\safetyhook\safetyhook.cpp ^
 third_party\imgui\imgui.cpp third_party\imgui\imgui_draw.cpp third_party\imgui\imgui_tables.cpp third_party\imgui\imgui_widgets.cpp ^
 third_party\imgui\imgui_impl_dx11.cpp third_party\imgui\imgui_impl_dx12.cpp third_party\imgui\imgui_impl_win32.cpp ^
 build\Zydis.obj build\Fonts.res /Fo:build\ /Fe:build\test_render_compat.exe ^
-/link d3d11.lib d3d12.lib dxgi.lib dinput8.lib dxguid.lib user32.lib gdi32.lib imm32.lib dwmapi.lib ole32.lib
+/link d3dcompiler.lib d3d11.lib d3d12.lib dxgi.lib dinput8.lib dxguid.lib user32.lib gdi32.lib imm32.lib dwmapi.lib ole32.lib
 if errorlevel 1 exit /b 1
 build\test_render_compat.exe
 exit /b %errorlevel%

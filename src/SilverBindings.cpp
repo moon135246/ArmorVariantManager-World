@@ -67,7 +67,7 @@ void OnHeaps(ID3D12GraphicsCommandList* cmd,UINT count,ID3D12DescriptorHeap*cons
     if(s->heaps==bound)return;
     s->tables={};s->knownTables=15;s->heaps=bound;s->bounds={};
     ComPtr<ID3D12Device> device;
-    if(FAILED(cmd->GetDevice(IID_PPV_ARGS(&device))))return;
+    if(FAILED(cmd->GetDevice(IID_PPV_ARGS(&device)))||!device){s->heaps={};return;}
     for(unsigned i=0;i<2;++i)if(bound[i]) {
         const auto& d=descriptions[i];
         s->bounds[i]={bound[i]->GetGPUDescriptorHandleForHeapStart(),d.NumDescriptors,

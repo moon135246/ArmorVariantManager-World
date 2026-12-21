@@ -225,6 +225,8 @@ bool Init(IDXGISwapChain* swap, ID3D12CommandQueue* queue) {
 
     g_ready = true;
 #ifdef WORLDDIFF_SILVER_FLOW
+    // An accepted game swap/queue pair is the sole source of the material device.
+    worlddiff::overlay::ObserveMaterialDevice(g_device);
     worlddiff::silver::SetDevice(g_device);
 #endif
     guard.ok = true;

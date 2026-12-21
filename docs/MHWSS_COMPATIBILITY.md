@@ -1,5 +1,27 @@
 # MHWSS compatibility investigation
 
+## DX12 dissolve follow-up on the 2.1.0 development branch
+
+The 2.1.0 release retained the original overlay queue fix. Its material observer
+created a separate device during startup. The development build now starts that
+observer on the validated game queue device after backend initialization.
+Material variants use the owning device's virtual methods. The optional pipeline
+library can return an existing object, so a late classification invalidates
+pending cache entries. Each mesh tracks its own unresolved color and depth
+passes. Ambiguous or permanently unobserved passes retain fallback coverage.
+
+The render compatibility fixture now includes the production dissolve path.
+It covers a pre-existing WARP pipeline returned by a later library load,
+cross-thread classification, command-list state invalidation, and Hub child
+resize isolation. On an RX 9070 with MHWSS 1.0.2, DX12 and FSR selected, two
+local silver transitions recorded 872 and 904 model-space color submissions
+with zero fallback submissions. This verifies local drawing only. NPC acceptance
+requires separate nonzero NPC registrations, targets and color submissions.
+The session still recorded GetJitter and Map errors. These results do not
+establish the quality of upscaling.
+
+## Original 1.3.1 investigation
+
 WorldDiff 1.3.1 fixes the reported WorldDiff 1.3.0 / MHWSS 1.0.2 interaction on
 Steam MHW 15.23.00 (421810). It does not modify or distribute MHWSS.
 
