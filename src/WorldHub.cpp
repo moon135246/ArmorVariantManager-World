@@ -26,7 +26,7 @@ HINSTANCE Module(){return reinterpret_cast<HINSTANCE>(&__ImageBase);}
 // OptiScaler may treat every DXGI Present as a game-window change. Keep
 // this child out of that path, including when the proxy DLL was renamed.
 bool OffscreenModuleLoaded(){
- return GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll");
+ return GetModuleHandleW(L"MHWSS.dll")||GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll");
 }
 bool OffscreenNeeded(){
  if(OffscreenModuleLoaded())return true;
