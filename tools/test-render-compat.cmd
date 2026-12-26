@@ -22,4 +22,8 @@ build\Zydis.obj build\Fonts.res /Fo:build\ /Fe:build\test_render_compat.exe ^
 /link d3dcompiler.lib d3d11.lib d3d12.lib dxgi.lib dinput8.lib dxguid.lib user32.lib gdi32.lib imm32.lib dwmapi.lib ole32.lib
 if errorlevel 1 exit /b 1
 build\test_render_compat.exe
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++latest /utf-8 /O2 /MT /W4 /WX /EHsc /D WIN32_LEAN_AND_MEAN /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook tools\test_draw_startup.cpp build\safetyhook.obj build\Zydis.obj /Fo:build\ /Fe:build\test_draw_startup.exe
+if errorlevel 1 exit /b 1
+build\test_draw_startup.exe
 exit /b %errorlevel%

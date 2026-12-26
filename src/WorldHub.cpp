@@ -23,10 +23,11 @@ constexpr wchar_t PageClass[]=L"WorldDiff.Hub.Page.v1";
 constexpr UINT_PTR Refresh=1;
 HINSTANCE Module(){return reinterpret_cast<HINSTANCE>(&__ImageBase);}
 
-// OptiScaler may treat every DXGI Present as a game-window change. Keep
-// this child out of that path, including when the proxy DLL was renamed.
+// Upscalers can observe Present outside the main window. Keep the Hub
+// child out of that path, including after a late module load.
 bool OffscreenModuleLoaded(){
- return GetModuleHandleW(L"MHWSS.dll")||GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll");
+ return GetModuleHandleW(L"mhw_dlss.dll")||GetModuleHandleW(L"MHWSS.dll")||
+        GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll");
 }
 bool OffscreenNeeded(){
  if(OffscreenModuleLoaded())return true;

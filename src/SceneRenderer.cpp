@@ -197,7 +197,51 @@ bool Admit(const ModelPolicy& owner,unsigned row,bool shown,bool resolved,bool c
 namespace {
 // The list is in RCX after the renderer flushes pending resource barriers.
 // Both paths into this basic block have already selected the same list.
-constexpr uintptr_t drawSetup = 0x259d740 + 0xa3;
+constexpr uintptr_t indexedDraw = 0x259d740;
+constexpr uintptr_t setupOffset = 0xa3;
+
+// Astera's MHW DLSS checks the entire 214-byte executor before registering
+// its entry hook, even for "off". Our setup lies inside that same range.
+// Observe from the worker only; don't block Present or modify the entry.
+struct DrawStartup {
+    enum class Phase { Absent, Waiting, Redirected, Timeout, Unreadable };
+    static constexpr ULONGLONG waitMs=120000;
+    HMODULE module{};
+    ULONGLONG since{};
+    Phase phase=Phase::Absent;
+
+    bool Allow(HMODULE loaded,uintptr_t entry,ULONGLONG now) {
+        const bool changed=module!=loaded;
+        if(changed){module=loaded;since=now;}
+        auto next=Phase::Absent;
+        if(module){
+            unsigned char bytes[5]{};
+            SIZE_T n{};
+            if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(entry),bytes,sizeof(bytes),&n)||n!=sizeof(bytes))
+                next=Phase::Unreadable;
+            else if(bytes[0]==0xe9 || (bytes[0]==0xff && bytes[1]==0x25))
+                next=Phase::Redirected;
+            else {
+                if(phase==Phase::Redirected)since=now;
+                // Some GPUs exit startup before installing an entry hook.
+                next=now-since>=waitMs ? Phase::Timeout : Phase::Waiting;
+            }
+        }
+        if(changed || phase!=next){
+            constexpr const char* names[]={"unloaded","waiting","entry redirected","timeout","entry unreadable"};
+            RuntimeLog("DX12 mesh dissolve: mhw_dlss %s, elapsed=%llu ms",names[static_cast<unsigned>(next)],now-since);
+        }
+        phase=next;
+        return phase!=Phase::Waiting && phase!=Phase::Unreadable;
+    }
+};
+// The post-TAA silhouette pass requires one native indexed call with the
+// original arguments. Only dissolve our usual depth and G-buffer passes
+// when the indexed executor is shared.
+std::atomic<bool> sharedExecutor{};
+bool NativePass(unsigned colors) {
+    return colors!=0 && colors!=6 && sharedExecutor.load(std::memory_order_relaxed);
+}
 constexpr unsigned char drawCode[] = {
     0x41,0xb8,1,0,0,0, 0x8b,0x47,0x48, 0x44,0x8b,0x4f,0x44, 0x8b,0x57,0x40,
     0x4c,0x8b,0x11, 0xc7,0x44,0x24,0x28,0,0,0,0, 0x89,0x44,0x24,0x20, 0x41,0xff,0x52,0x68
@@ -222,6 +266,7 @@ constexpr size_t capacity = 4096;
 #endif
 
 void AtDraw(safetyhook::Context& ctx) {
+    if(!rendererInstalled.load(std::memory_order_acquire))return;
     const auto backend=dissolve::SceneField<uintptr_t>(ctx.rsi,8);
     const auto address=dissolve::SceneField<UINT64>(backend,0x88);
     const auto bit=Bucket(address);
@@ -243,6 +288,7 @@ void AtDraw(safetyhook::Context& ctx) {
     if(!policies || !policies->enabled || !policies->Fresh(now))return;
     dissolve::SceneDraw hit{};
     if(!dissolve::ReadSceneDraw(ctx.rcx,backend,ctx.rbx,ctx.rdi,*policies,hit))return;
+    if(NativePass(hit.colors))return;
     const auto* owner=policies->Find(hit.binding.model);
     if(!owner||!PolicyOwnerMatches(*owner,policies->localEntity))return;
     Submission submitted{hit.draw.IndexCountPerInstance};
@@ -265,10 +311,10 @@ void AtDraw(safetyhook::Context& ctx) {
     if(session==window.load(std::memory_order_relaxed))records.push_back({now,hit,submitted});
 #endif
 }
-bool SetUp() {
-    const auto begin = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + drawSetup;
+bool SetUp(uintptr_t begin) {
     if (!present_source::Matches(reinterpret_cast<void*>(begin), drawCode) ||
         !present_source::Matches(reinterpret_cast<void*>(begin + sizeof(drawCode)), epilogue)) return false;
+    if(hook)return true; // Re-check both signatures before every re-enable.
     auto candidate = safetyhook::MidHook::create(reinterpret_cast<void*>(begin), AtDraw,
                                                   safetyhook::MidHook::StartDisabled);
     if (!candidate || candidate->original_bytes().size() > sizeof(drawCode)) return false;
@@ -277,6 +323,28 @@ bool SetUp() {
     return true;
 }
 
+// The worker is the sole owner of the hook and startup state. Keep the
+// material observer active while waiting so early PSOs are still tracked.
+void UpdateDrawHook(bool wanted,uintptr_t entry,HMODULE module,ULONGLONG now) {
+    static DrawStartup startup;
+    static bool unsupported=false;
+    const bool allowed=startup.Allow(module,entry,now);
+    sharedExecutor.store(startup.phase==DrawStartup::Phase::Redirected,std::memory_order_relaxed);
+    if(!wanted || !allowed){
+        rendererInstalled.store(false,std::memory_order_release);
+        if(hook && hook.enabled() && !hook.disable())
+            RuntimeLog("DX12 mesh dissolve: cannot detach draw hook");
+        return;
+    }
+    if(unsupported || rendererInstalled.load(std::memory_order_acquire))return;
+    if(!SetUp(entry+setupOffset) || !hook.enable()){
+        RuntimeLog("DX12 mesh dissolve unavailable for current renderer");
+        unsupported=true;
+        return;
+    }
+    rendererInstalled.store(true,std::memory_order_release);
+    if(module)RuntimeLog("DX12 mesh dissolve: draw active with mhw_dlss");
+}
 #ifdef WORLDDIFF_DISSOLVE_PROBE
 void Flush() {
     {
@@ -312,14 +380,8 @@ void Tick([[maybe_unused]] const std::filesystem::path& folder) {
 #ifdef WORLDDIFF_HANDOFF_TRIAL
     wanted=wanted || scene_handoff::Requested();
 #endif
-    static bool unsupported=false;
-    if(wanted && !rendererInstalled.load() && !unsupported) {
-        if((!hook && !SetUp()) || !hook.enable()) {
-            RuntimeLog("DX12 mesh dissolve unavailable for current renderer");
-            unsupported=true;
-        } else rendererInstalled.store(true,std::memory_order_release);
-    }
-    if(!wanted && rendererInstalled.load() && hook.disable())rendererInstalled.store(false,std::memory_order_release);
+    const auto entry=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))+indexedDraw;
+    UpdateDrawHook(wanted,entry,GetModuleHandleW(L"mhw_dlss.dll"),GetTickCount64());
 #ifdef WORLDDIFF_DISSOLVE_PROBE
     static bool previous = false;
     const bool begin = capture && !previous;
