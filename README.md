@@ -1,5 +1,7 @@
 # 怪物猎人：世界／冰原 - 差分管理器
 
+**简体中文** · [English](README.en.md) · [使用说明](发布/使用说明.md)
+
 这是一个针对在游戏内管理防具 MOD 的外观差分，将多个部位的显示／隐藏保存成预设，再通过分组、变身条件或快捷键切换搭配的工具。
 
 世界版沿用 ArmorVariantManager 系列名称，针对 MT Framework 独立实现原生 DLL 后端。荒野／崛起版见 [ArmorVariantManager](https://github.com/Monkeysama/ArmorVariantManager)；变身条件参考项目见下方致谢。
@@ -34,9 +36,7 @@ AVM 用分组定义键组成员，每个组内预设就是一个选项。例如�
 
 独立模式默认在左上角显示约 9 秒的启动提示，可在「设置 → 显示启动提示」关闭。使用 Hub 时只由平台控制提示，关闭平台提示后差分管理器也不会弹窗。
 
-独立面板右上角的地球按钮显示可切换的语言 **English** 或 **中文**。首次使用默认为中文，选择保存在 `WorldDiff/Language.cfg`。支持统一语言的 Hub 接管后，差管隐藏自己的按钮，实时跟随平台。旧版 Hub 或绑定失败时仍能独立切换。两边的语言偏好分开保存，分组名、预设名和备注保持原文。
-
-**English** · Open the standalone panel with F9 or Home and choose **English** at the top right. In a compatible World Plugin Hub, use the Hub's language button. Switching languages keeps your page, presets and edits intact.
+独立面板右上角的地球按钮显示可切换的语言 **English** 或 **中文**。首次使用默认为中文，选择保存在 `WorldDiff/Language.cfg`。支持统一语言的 Hub 接管后，差管隐藏自己的按钮，实时跟随平台。旧版 Hub 或绑定失败时仍能独立切换。两边的语言偏好分开保存。切换语言会保留当前页面和未完成的编辑，分组名、预设名和备注保持原文。
 
 第三方署名和许可位于 `nativePC/plugins/WorldDiff/THIRD_PARTY_NOTICES.md` 与同目录的 `licenses` 文件夹，随 `nativePC` 一并安装。
 
