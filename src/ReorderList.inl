@@ -80,7 +80,7 @@ public:
     reorderDrag.placeholderMin=min;reorderDrag.placeholderMax=max;
     if(paper::active){draw->AddRectFilled(min,max,paper::colors->window,paper::IsGlass()?S(12):0);DashedRoundedRect(draw,min,max,paper::IsGlass()?S(12):0,inside?paper::colors->text:paper::colors->muted);}else{
     draw->AddRectFilled(min,max,IM_COL32(19,124,146,90),S(8));draw->AddRect(min,max,IM_COL32(32,222,238,25),S(8),S(5));DashedRoundedRect(draw,min,max,S(8),IM_COL32(43,225,239,inside?245:140));}
-    auto text=ImGui::CalcTextSize("放置到此处");draw->AddText(ImVec2(min.x+(max.x-min.x-text.x)*.5f,min.y+(max.y-min.y-text.y)*.5f),paper::active?paper::colors->text:IM_COL32(155,220,230,230),"放置到此处");
+    auto text=ImGui::CalcTextSize(Tr("放置到此处"));draw->AddText(ImVec2(min.x+(max.x-min.x-text.x)*.5f,min.y+(max.y-min.y-text.y)*.5f),paper::active?paper::colors->text:IM_COL32(155,220,230,230),Tr("放置到此处"));
     layers.SetCurrentChannel(draw,1);
     auto* front=ImGui::GetForegroundDrawList();auto mouse=ImGui::GetMousePos();float cardWidth=std::clamp(ImGui::CalcTextSize(reorderDrag.label.c_str()).x+S(32),S(180),std::max(S(180),std::min(S(340),width))),cardHeight=std::max(S(56),height+S(10));
     ImVec2 card(mouse.x-std::min(S(72),cardWidth*.45f),std::min(mouse.y-cardHeight*.75f,min.y-cardHeight+S(8)));auto* viewport=ImGui::GetMainViewport();

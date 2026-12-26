@@ -34,6 +34,10 @@ AVM 用分组定义键组成员，每个组内预设就是一个选项。例如�
 
 独立模式默认在左上角显示约 9 秒的启动提示，可在「设置 → 显示启动提示」关闭。使用 Hub 时只由平台控制提示，关闭平台提示后差分管理器也不会弹窗。
 
+独立面板右上角的地球按钮显示可切换的语言 **English** 或 **中文**。首次使用默认为中文，选择保存在 `WorldDiff/Language.cfg`。支持统一语言的 Hub 接管后，差管隐藏自己的按钮，实时跟随平台。旧版 Hub 或绑定失败时仍能独立切换。两边的语言偏好分开保存，分组名、预设名和备注保持原文。
+
+**English** · Open the standalone panel with F9 or Home and choose **English** at the top right. In a compatible World Plugin Hub, use the Hub's language button. Switching languages keeps your page, presets and edits intact.
+
 第三方署名和许可位于 `nativePC/plugins/WorldDiff/THIRD_PARTY_NOTICES.md` 与同目录的 `licenses` 文件夹，随 `nativePC` 一并安装。
 
 首次启动会自动生成 `nativePC/plugins/WorldDiff/Settings.cfg`。升级或重装时保留此文件，就能沿用界面、按键等个人设置。装备预设可由对应的外观 MOD 提供，也可在游戏中自行保存。如果自行编辑过更新日志，请在覆盖前备份。

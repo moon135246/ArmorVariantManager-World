@@ -8,19 +8,19 @@ bool ShapeTabs(const char* left,const char* right,bool& second){
  return old!=second;
 }
 void ShapeTiming(ShapeTransition& t){
- if(!ImGui::CollapsingHeader("切换动画"))return;
- const char* modes[]={"跟随网格溶解","立即切换","独立渐变"};
- const char* curves[]={"线性","平滑","缓入","缓出","末端跳变"};
- bool edited=ImGui::Combo("过渡方式",&t.mode,modes,3);
+ if(!ImGui::CollapsingHeader(Tr("切换动画")))return;
+ const char* modes[]={Tr("跟随网格溶解"),Tr("立即切换"),Tr("独立渐变")};
+ const char* curves[]={Tr("线性"),Tr("平滑"),Tr("缓入"),Tr("缓出"),Tr("末端跳变")};
+ bool edited=ImGui::Combo(Tr("过渡方式"),&t.mode,modes,3);
  if(t.mode==2){
-  edited|=ImGui::InputInt("进入毫秒",&t.enter,50,250);
-  edited|=ImGui::InputInt("退出毫秒",&t.exit,50,250);
+  edited|=ImGui::InputInt(Tr("进入毫秒"),&t.enter,50,250);
+  edited|=ImGui::InputInt(Tr("退出毫秒"),&t.exit,50,250);
   t.enter=std::clamp(t.enter,0,60000);t.exit=std::clamp(t.exit,0,60000);
  }else if(!t.mode){
   auto& d=Get().data;
-  ImGui::TextDisabled("当前溶解时长 %d 毫秒",d.dissolveEnabled?d.dissolveMs:0);
+  ImGui::TextDisabled(Tr("当前溶解时长 %d 毫秒"),d.dissolveEnabled?d.dissolveMs:0);
  }
- if(t.mode!=1)edited|=ImGui::Combo("曲线",&t.curve,curves,5);
+ if(t.mode!=1)edited|=ImGui::Combo(Tr("曲线"),&t.curve,curves,5);
  if(edited)Changed();
 }
 struct ShapeFilter {
@@ -62,31 +62,37 @@ bool ShapeCategoryRow(const char* id,const char* label,bool checked,bool partial
 void ShapeCategories(ShapeFilter& f,const std::set<std::string>& categories,size_t count,float width){
  const size_t total=categories.size();
  const bool all=count==total;
- std::string preview="全部分类";
- if(!all)preview=count?"已选 "+std::to_string(count)+" / "+std::to_string(total)+" 类":"未选分类";
+ std::string preview=Tr("全部分类");
+ if(!all)preview=count?Tr("已选 ")+std::to_string(count)+" / "+std::to_string(total)+Tr(" 类"):Tr("未选分类");
  ImGui::SetNextItemWidth(width);
  if(ImGui::BeginCombo("##全部分类",preview.c_str())){
-  if(ShapeCategoryRow("##分类全选","全部分类",all,!all&&count)){
+  if(ShapeCategoryRow("##分类全选",Tr("全部分类"),all,!all&&count)){
    f.excluded.clear();
    if(all)f.excluded.insert(categories.begin(),categories.end());
   }
   for(auto& name:categories){
    const bool checked=!f.excluded.contains(name);
-   if(ShapeCategoryRow(("##分类/"+name).c_str(),name.c_str(),checked)){
+   if(ShapeCategoryRow(("##分类/"+name).c_str(),Tr(name.c_str()),checked)){
     if(checked)f.excluded.insert(name);else f.excluded.erase(name);
    }
   }
   ImGui::EndCombo();
  }
 }
-std::string ShapeMesh(const shape::Row& r){
- return std::string(PartName(int(r.id.part)))+" · "+r.key.material+" #"+std::to_string(r.key.mesh+1);
+std::string ShapeMesh(const shape::Row& r,bool display=false){
+ // Selections remain stable across language changes.
+ return std::string(display?PartName(int(r.id.part)):PartKey(int(r.id.part)))+" · "+r.key.material+" #"+std::to_string(r.key.mesh+1);
+}
+std::string MeshFilterText(const std::string& key){
+ auto pos=key.find(" · ");
+ if(pos==std::string::npos)return key;
+ return Tr(key.substr(0,pos).c_str())+key.substr(pos);
 }
 void ShapeFilterMenu(const char* label,std::string& selection,const std::set<std::string>& options,float width){
  ImGui::SetNextItemWidth(width);
- if(ImGui::BeginCombo((std::string("##")+label).c_str(),selection.empty()?label:selection.c_str())){
+ if(ImGui::BeginCombo((std::string("##")+label).c_str(),selection.empty()?label:MeshFilterText(selection).c_str())){
   if(ImGui::Selectable(label,selection.empty()))selection.clear();
-  for(auto& value:options)if(ImGui::Selectable(value.c_str(),value==selection))selection=value;
+  for(auto& value:options)if(ImGui::Selectable(MeshFilterText(value).c_str(),value==selection))selection=value;
   ImGui::EndCombo();
  }
 }
@@ -111,25 +117,26 @@ bool ShapeFilters(ShapeFilter& f,const shape::View& view,const ShapeMask* mask=n
  if(!meshes.contains(f.mesh))f.mesh.clear();
  const size_t count=std::count_if(categories.begin(),categories.end(),[&](auto& name){return !f.excluded.contains(name);});
  const bool filtered=f.modified||f.slot>=0||!f.mesh.empty()||count<categories.size();
- ImGui::SetNextItemWidth(std::max(S(70),ImGui::GetContentRegionAvail().x-S(88)));
- TextField("##形态搜索","搜索中文名、原名或备注",f.query,sizeof(f.query));
+ const float filterWidth=S(i18n::English()?96.f:82.f);
+ ImGui::SetNextItemWidth(std::max(S(70),ImGui::GetContentRegionAvail().x-filterWidth-S(6)));
+ TextField("##形态搜索",Tr("搜索中文名、原名或备注"),f.query,sizeof(f.query));
  ImGui::SameLine(0,S(6));
- if(PartButton(filtered?"筛选中":"筛选",filtered,S(82)))ImGui::OpenPopup("形态筛选");
+ if(PartButton(filtered?Tr("筛选中"):Tr("筛选"),filtered,filterWidth))ImGui::OpenPopup("形态筛选");
  ImGui::SetNextWindowSizeConstraints({S(280),0},{S(380),ImGui::GetIO().DisplaySize.y*.8f});
  if(!ImGui::BeginPopup("形态筛选"))return !categories.empty()&&!count;
  float width=S(260);
  ShapeCategories(f,categories,count,width);
  ImGui::SetNextItemWidth(width);
- if(ImGui::BeginCombo("##形态部位",f.slot<0?"全部部位":PartName(f.slot))){
-  for(int i=-1;i<5;i++)if(ImGui::Selectable(i<0?"全部部位":PartName(i),i==f.slot)){f.slot=i;f.mesh.clear();}
+ if(ImGui::BeginCombo("##形态部位",f.slot<0?Tr("全部部位"):PartName(f.slot))){
+  for(int i=-1;i<5;i++)if(ImGui::Selectable(i<0?Tr("全部部位"):PartName(i),i==f.slot)){f.slot=i;f.mesh.clear();}
   ImGui::EndCombo();
  }
- ShapeFilterMenu("全部网格",f.mesh,meshes,width);
- if(mask)PanelCheckbox("仅已修改",&f.modified);
- ImGui::TextWrapped("%s",mask?"筛选只影响列表。同名键的总值作用于本套装备中所有跟随的网格。":"同名相对键一起加入，分组后可展开网格单独调节。");
- const bool clear=Button("清空筛选");
+ ShapeFilterMenu(Tr("全部网格"),f.mesh,meshes,width);
+ if(mask)PanelCheckbox(Tr("仅已修改"),&f.modified);
+ ImGui::TextWrapped("%s",mask?Tr("筛选只影响列表。同名键的总值作用于本套装备中所有跟随的网格。"):Tr("同名相对键一起加入，分组后可展开网格单独调节。"));
+ const bool clear=Button(Tr("清空筛选"));
  ImGui::SameLine();
- if(Button("恢复默认")||clear){
+ if(Button(Tr("恢复默认"))||clear){
   auto open=std::move(f.expanded);reset();f.expanded=std::move(open);
   if(clear)f.excluded.clear();
  }
@@ -238,16 +245,16 @@ void ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
  ImGui::PushID(int(k.id));ImGui::PushID(child?1:0);
  if(child)ImGui::Indent(S(15));
  std::string title;
- if(child)title=std::string(s.assigned?"独立  ":"跟随  ")+ShapeMesh(row);
- else if(row.id.absolute)title="绝对时间 · @time";
+ if(child)title=std::string(s.assigned?Tr("独立  "):Tr("跟随  "))+ShapeMesh(row,true);
+ else if(row.id.absolute)title=Tr("绝对时间 · @time");
  else title=*k.alias&&c.name!=k.alias?std::string(k.alias)+" · "+c.name:c.name;
- const float button=S(64),gap=S(6);
+ const float button=S(i18n::English()?94.f:64.f),gap=S(6);
  float width=ImGui::GetContentRegionAvail().x;
  const float height=ImGui::GetTextLineHeight()+S(2);
  if(s.expandable){
   const bool open=f.expanded.contains(c.name);
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(4),S(1)});
-  if(PartButton(open?"收起":"展开",open,S(50))){
+  if(PartButton(open?Tr("收起"):Tr("展开"),open,S(i18n::English()?88.f:50.f))){
    if(open)f.expanded.erase(c.name);else f.expanded.insert(c.name);
   }
   ImGui::PopStyleVar();
@@ -255,13 +262,13 @@ void ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
  }
  std::string info;
  if(s.expandable){
-  if(s.mixed)info="多值 · ";
-  info+=std::to_string(c.rows.size())+" 网格";
-  if(s.pins)info+=" · "+std::to_string(s.pins)+" 独立";
+  if(s.mixed)info=Tr("多值 · ");
+  info+=std::to_string(c.rows.size())+Tr(" 网格");
+  if(s.pins)info+=" · "+std::to_string(s.pins)+(i18n::English()&&s.pins==1?" override":Tr(" 独立"));
  }else{
   char state[128];
-  snprintf(state,sizeof(state),"%.2f → %.2f  ·  %s",k.current,k.target,*k.owner?k.owner:"原生");
-  info=child?std::string(state):ShapeMesh(row);
+  snprintf(state,sizeof(state),"%.2f → %.2f  ·  %s",k.current,k.target,*k.owner?k.owner:Tr("原生"));
+  info=child?std::string(state):ShapeMesh(row,true);
  }
  const float space=ImGui::GetContentRegionAvail().x-gap;
  const float detail=std::min(space*(child?.44f:.55f),ImGui::CalcTextSize(info.c_str()).x+1);
@@ -273,8 +280,8 @@ void ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
   ImGui::BeginTooltip();ImGui::TextUnformatted(title.c_str());ImGui::TextUnformatted(info.c_str());
   ImGui::Text("%s   [%.3f, %.3f]",row.id.name.c_str(),s.low,s.high);
   if(*k.note)ImGui::TextUnformatted(k.note);
-  if(s.expandable)ImGui::TextUnformatted("总值调整本套装备所有跟随网格。独立值保留，各网格按自己的范围限幅。");
-  else ImGui::Text("%s   当前 %.3f   目标 %.3f   %s",ShapeMesh(row).c_str(),k.current,k.target,*k.owner?k.owner:"原生");
+  if(s.expandable)ImGui::TextUnformatted(Tr("总值调整本套装备所有跟随网格。独立值保留，各网格按自己的范围限幅。"));
+  else ImGui::Text(Tr("%s   当前 %.3f   目标 %.3f   %s"),ShapeMesh(row,true).c_str(),k.current,k.target,*k.owner?k.owner:Tr("原生"));
   ImGui::EndTooltip();
  }
  const float input=S(82);
@@ -287,23 +294,23 @@ void ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
  if(edit)SetShapeValue(r,c,child,s,value);
  ImGui::EndDisabled();
  ImGui::SameLine(0,gap);
- const char* action=allPinned?"统一":child?(s.assigned?"跟随":"独立"):(s.assigned?"归还":"接管");
+ const char* action=allPinned?Tr("统一"):child?(s.assigned?Tr("跟随"):Tr("独立")):(s.assigned?Tr("归还"):Tr("接管"));
  if(PartButton(action,s.assigned&&!allPinned,button)){
   if(allPinned)ImGui::OpenPopup("统一同名键");
   else if(s.assigned)SetShapeValue(r,c,child,s,std::nullopt);
   else SetShapeValue(r,c,child,s,value);
  }
- if(allPinned)Tip("全部网格都有独立值。可统一设置，或展开后逐项恢复跟随。");
- else if(child)Tip("独立会固定此网格的值。跟随会取消独立值，恢复总值或下层驱动。");
- else Tip("接管可固定数值，包括 0。归还只释放此滑块，保留独立值。");
+ if(allPinned)Tip(Tr("全部网格都有独立值。可统一设置，或展开后逐项恢复跟随。"));
+ else if(child)Tip(Tr("独立会固定此网格的值。跟随会取消独立值，恢复总值或下层驱动。"));
+ else Tip(Tr("接管可固定数值，包括 0。归还只释放此滑块，保留独立值。"));
  if(allPinned&&ImGui::BeginPopup("统一同名键")){
   ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+S(290));
-  ImGui::Text("将 %s 的 %u 个独立值统一为 %.3f？",c.name.c_str(),unsigned(s.pins),value);
+  ImGui::Text(Tr("将 %s 的 %u 个独立值统一为 %.3f？"),c.name.c_str(),unsigned(s.pins),value);
   ImGui::PopTextWrapPos();
-  if(Button("确认统一")){SetShapeValue(r,c,child,s,value,true);ImGui::CloseCurrentPopup();}
+  if(Button(Tr("确认统一"))){SetShapeValue(r,c,child,s,value,true);ImGui::CloseCurrentPopup();}
   ImGui::SameLine();
-  if(Button("取消"))ImGui::CloseCurrentPopup();
-  if(s.assigned&&Button("仅归还总值")){SetShapeValue(r,c,child,s,std::nullopt);ImGui::CloseCurrentPopup();}
+  if(Button(Tr("取消")))ImGui::CloseCurrentPopup();
+  if(s.assigned&&Button(Tr("仅归还总值"))){SetShapeValue(r,c,child,s,std::nullopt);ImGui::CloseCurrentPopup();}
   ImGui::EndPopup();
  }
  if(child)ImGui::Unindent(S(15));
@@ -322,21 +329,21 @@ void ShapeValues(ShapeRules& r,const shape::View& view,const ShapeMask& mask){
   if(!row.id.absolute&&Equip(row.id.path)==outfit)unlinked.erase(ShapeName(row.id.name));
  }
  const auto count=missing.size()+unlinked.size();
- if(count&&ImGui::CollapsingHeader(("未匹配的绑定 · "+std::to_string(count)).c_str())){
+ if(count&&ImGui::CollapsingHeader((Tr("未匹配的绑定 · ")+std::to_string(count)).c_str())){
   int i=0;
   for(auto& name:unlinked){
    ImGui::PushID(++i);
-   if(Button("归还")){r.linked.erase(name);Changed();}
-   ImGui::SameLine();ImGui::TextWrapped("总值 · %s",name.c_str());ImGui::PopID();
+   if(Button(Tr("归还"))){r.linked.erase(name);Changed();}
+   ImGui::SameLine();ImGui::TextWrapped(Tr("总值 · %s"),name.c_str());ImGui::PopID();
   }
   for(auto& id:missing){
    ImGui::PushID(++i);
-   if(Button("归还")){r.values.erase(id);Changed();}
+   if(Button(Tr("归还"))){r.values.erase(id);Changed();}
    ImGui::SameLine();ImGui::TextWrapped("%s · %s",PartName(int(id.part)),id.name.c_str());
    Tip(id.path.c_str());ImGui::PopID();
   }
  }
- if(list.empty()){ImGui::TextDisabled("%s",none?"未勾选分类，请在筛选中选择分类":"没有匹配的形态键");return;}
+ if(list.empty()){ImGui::TextDisabled("%s",none?Tr("未勾选分类，请在筛选中选择分类"):Tr("没有匹配的形态键"));return;}
  // Flatten before clipping so every header and every expanded child has
  // exactly one row. The clipper stays cheap even on very large models.
  struct Line {const ShapeChannel* channel;const shape::Row* child;};
@@ -366,10 +373,10 @@ void ShapePanel(Group& g,bool readOnly){
  auto snapshot=shape::published.load();
  const shape::View pending;
  const auto& view=snapshot?*snapshot:pending;
- if(!view.status.empty())ImGui::TextWrapped("%s",view.status.c_str());
+ if(!view.status.empty())ImGui::TextWrapped("%s",i18n::Message(view.status).c_str());
  if(view.missing||view.conflicts||view.returned){
-  ImGui::TextColored(danger,"待匹配 %u   冲突 %u   已收回 %u",view.missing,view.conflicts,view.returned);
-  if(view.returned&&Button("重新接管"))++shape::retry;
+  ImGui::TextColored(danger,Tr("待匹配 %u   冲突 %u   已收回 %u"),view.missing,view.conflicts,view.returned);
+  if(view.returned&&Button(Tr("重新接管")))++shape::retry;
  }
  ShapeMask mask(g);
  const bool compact=ImGui::GetContentRegionAvail().y<S(235);
@@ -378,12 +385,12 @@ void ShapePanel(Group& g,bool readOnly){
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{S(6),S(4)});
  }
  ImGui::AlignTextToFramePadding();
- ImGui::TextDisabled("自由调节");
+ ImGui::TextDisabled(Tr("自由调节"));
  ImGui::SameLine();
- if(!g.main){ImGui::TextDisabled("·  %zu 个形态键",mask.keys.size());ImGui::SameLine();}
+ if(!g.main){ImGui::TextDisabled(Tr("·  %zu 个形态键"),mask.keys.size());ImGui::SameLine();}
  ImGui::SameLine(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-S(82)));
- if(PartButton("更多",false,S(82)))ImGui::OpenPopup("形态工具");
- Tip("复制形态、全部跟随和切换动画");
+ if(PartButton(Tr("更多"),false,S(82)))ImGui::OpenPopup("形态工具");
+ Tip(Tr("复制形态、全部跟随和切换动画"));
  ShapeRules preview;
  if(readOnly)preview=EffectiveRules(g).shapes;
  auto& rules=readOnly?preview:g.working.shapes;
@@ -391,14 +398,14 @@ void ShapePanel(Group& g,bool readOnly){
  ImGui::SetNextWindowSizeConstraints({S(300),0},{S(430),ImGui::GetIO().DisplaySize.y*.8f});
  if(ImGui::BeginPopup("形态工具")){
  ImGui::SetNextItemWidth(S(276));
- if(ImGui::BeginCombo("##复制形态","复制其他预设的形态")){
+ if(ImGui::BeginCombo("##复制形态",Tr("复制其他预设的形态"))){
   for(auto& group:Get().data.groups)if(group.scope==g.scope&&!group.MeshScoped()){
    for(auto& p:group.presets)if(!p.rules.shapes.Empty()){
     ImGui::PushID(int(p.id));
     auto source=p.rules.shapes;
     LimitShapeValues(source,mask.keys,mask.main);
     if(!source.values.empty()||!source.linked.empty()){
-     if(ImGui::Selectable((group.name+" / "+p.name).c_str())){
+     if(ImGui::Selectable((GroupName(group)+" / "+p.name).c_str())){
       // Do not copy legacy selections, nor erase dormant pins in the main list.
       LimitShapeValues(rules,mask.keys,!mask.main);
       rules.linked.merge(source.linked);rules.values.merge(source.values);rules.transition=source.transition;
@@ -410,18 +417,18 @@ void ShapePanel(Group& g,bool readOnly){
   }
   ImGui::EndCombo();
  }
- if(Button("全部跟随",120)){
+ if(Button(Tr("全部跟随"),120)){
   LimitShapeValues(rules,mask.keys,!mask.main);
   rules.preset.clear();rules.groups.clear();rules.choices.clear();rules.transition={};
   Changed("当前分组的形态已恢复跟随");
  }
- Tip("只归还本组的调节。全局组优先，同类分组按从上到下的顺序生效。");
+ Tip(Tr("只归还本组的调节。全局组优先，同类分组按从上到下的顺序生效。"));
  ShapeTiming(rules.transition);
  ImGui::EndPopup();
  }
  if(!rules.preset.empty()||!rules.groups.empty()||!rules.choices.empty()){
-  ImGui::TextDisabled("已保留旧版形态绑定");
-  Tip("旧版绑定继续生效，单键值优先。点「更多 → 全部跟随」可清除此预设的形态设置。");
+  ImGui::TextDisabled(Tr("已保留旧版形态绑定"));
+  Tip(Tr("旧版绑定继续生效，单键值优先。点「更多 → 全部跟随」可清除此预设的形态设置。"));
  }
  ShapeValues(rules,view,mask);
  if(compact)ImGui::PopStyleVar(2);

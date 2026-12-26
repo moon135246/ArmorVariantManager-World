@@ -324,6 +324,7 @@ std::string Utf8(const std::wstring&);
 std::filesystem::path PathUtf8(const std::string&);
 void WriteDocument(std::ostream&,const Document&,bool equipment=false);
 bool ReadDocument(std::istream&,Document&,bool startupDefaults=true);
+void LoadLanguage();bool SetEnglish(bool enabled);
 bool SaveSettings();bool LoadSettings();bool MigrateStorage();
 bool SaveEquipmentProfiles();
 bool LoadEquipmentProfile(const std::string& scope);

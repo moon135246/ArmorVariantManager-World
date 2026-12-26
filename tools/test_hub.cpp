@@ -15,6 +15,22 @@ namespace fixture {
  WphPluginV1 entry{};
  WphResult registrationResult=WPH_NOT_READY,stopResult=WPH_BUSY;
  WphHandle retiring=0;
+ WphResult bindResult=WPH_BUSY;
+ unsigned bindings=0;
+ WphLocalizationV1 names{};
+ uint32_t WINAPI English(){return WPH_LANG_EN;}
+ WphResult WINAPI Bind(WphHandle h,const WphLocalizationV1* data){
+  if(h!=42||!data||!data->on_change||data->abi!=WPH_LANGUAGE_ABI_V1||data->size!=sizeof(*data))return WPH_INVALID;
+  ++bindings;
+  if(bindResult==WPH_OK){
+   names=*data;names.on_change(h,WPH_LANG_EN,nullptr,entry.context);
+  }
+  return bindResult;
+ }
+ const WphLanguageApiV1* LanguageApi(){
+  static WphLanguageApiV1 api{sizeof(api),WPH_LANGUAGE_ABI_V1,English,Bind};
+  return &api;
+ }
  std::map<std::string,ImRect> items,labels;
  ImRect precedingChip;
  void Check(bool ok,const char* text){
@@ -44,6 +60,9 @@ namespace ImGui {
  void HubUnformatted(const char* text,const char* end=nullptr){
   TextUnformatted(text,end);
   if(!end&&!strcmp(text,"与 Hub 开关键冲突"))fixture::Track(text);
+ }
+ bool HubInvisible(const char* label,const ImVec2& size,ImGuiButtonFlags flags=0){
+  auto hit=InvisibleButton(label,size,flags);fixture::Track(label);return hit;
  }
  bool HubButton(const char* label,const ImVec2& size=ImVec2(0,0)){
   auto hit=Button(label,size);fixture::Track(label);return hit;
@@ -76,6 +95,7 @@ namespace worlddiff {
 }
 #define TextColored HubColored
 #define TextUnformatted HubUnformatted
+#define InvisibleButton HubInvisible
 #define Button HubButton
 #define Checkbox HubCheckbox
 #define BeginCombo HubCombo
@@ -87,6 +107,7 @@ namespace worlddiff {
 #undef BeginCombo
 #undef Checkbox
 #undef Button
+#undef InvisibleButton
 #undef TextUnformatted
 #undef TextColored
 using namespace worlddiff;
@@ -265,6 +286,29 @@ int wmain(int argc,wchar_t** argv)try{
  Check(labels.contains("配置自动保存 · Home / F9 开关 Hub · Ctrl+F9 紧急恢复"),"default text footer");
  Check(items.contains("部位与材质")&&items.contains("变身与条件")&&items.contains("预设快捷键"),"all pages present");
  preview(L"white.bmp");
+ {
+  constexpr auto toggle="##WorldDiffLanguage";
+  Check(items.contains(toggle)&&!i18n::Managed(),"legacy Hub keeps language button");
+  bindResult=WPH_INVALID;host.BindLanguage(LanguageApi);settle();
+  Check(items.contains(toggle)&&!i18n::Managed()&&bindings==1,"failed binding keeps standalone preference");
+  host.languageDone=false;bindResult=WPH_BUSY;
+  host.Poll(now+=1000,Find,LanguageApi);settle();
+  Check(items.contains(toggle)&&!i18n::Managed()&&bindings==2,"busy binding leaves language available");
+  bindResult=WPH_OK;
+  host.Poll(now+=1000,Find,LanguageApi);settle();
+  Check(bindings==3&&i18n::Managed()&&i18n::English()&&!items.contains(toggle)&&items.contains("Parts & materials"),"initial callback adopts Hub locale");
+  Check(std::wstring(names.name_zh)==L"差分管理器"&&std::wstring(names.name_en)==L"Armor Variant Manager"&&names.description_en,"translated directory");
+  Check(!SetEnglish(false)&&!fs::exists(state.directory/L"Language.cfg"),"no writes from managed mode");
+  preview(L"english.bmp");
+  click("Conditions");strcpy_s(ui::search,"草稿");
+  names.on_change(host.handle,WPH_LANG_ZH,wnd,entry.context);settle();
+  Check(ui::tab==1&&items.contains("变身与条件")&&!items.contains(toggle)&&std::string(ui::search)=="草稿","live translation preserves draft and active tab");
+  ui::search[0]=0;
+  DestroyWindow(wnd);names.on_change(host.handle,WPH_LANG_EN,nullptr,entry.context);wnd=create();settle();
+  Check(items.contains("Conditions")&&!items.contains(toggle)&&i18n::English(),"switch while page destroyed");
+  names.on_change(host.handle,WPH_LANG_ZH,wnd,entry.context);settle();
+  click("部位与材质");settle();
+ }
  {
   auto view=std::make_shared<shape::View>();view->status.clear();
   shape::Row row;row.id={1,state.models.front().relativePath,"body","Collar",false};
@@ -489,10 +533,13 @@ int wmain(int argc,wchar_t** argv)try{
  directed(VK_F9,1);
  Check(!state.data.enabled&&group.selected==0&&saved->key==VK_F8,"Ctrl+F9 restores game state with presets intact");
  DestroyWindow(wnd);
+ names.on_change(host.handle,WPH_LANG_EN,nullptr,entry.context);
  page.stopping=true;poll();
+ Check(i18n::Managed()&&i18n::English(),"busy unregister retains Hub language");
  Check(retiring==42&&unregistrations==1&&host.handle==42&&page.gui&&hub::OwnsPanel(),"busy unregister keeps context and handle");
  Check(!entry.create_page(parent,entry.context),"reject callbacks while stopping");
  stopResult=WPH_OK;poll();poll();
+ Check(!i18n::Managed()&&!i18n::English(),"standalone language restored after unregister");
  Check(!host.handle&&!page.gui&&!hub::OwnsPanel()&&IsMenuKey(VK_F8,state.data)&&registrations==4,"restore previous menu only after successful unregister");
  Check(!ui::startupNotice.Show(now,true,false),"retiring a page cannot rearm a startup notice");
  Check(!ValidateHotkey(*FindHotkey(hotkey),state.data,true)&&FindHotkey(hotkey)->key==VK_F8,"fallback protects its key without deleting the saved binding");

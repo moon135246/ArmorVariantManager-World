@@ -20,6 +20,23 @@ static bool ReadStartupPreference(std::istream& in,unsigned version,const std::f
  }
  return true;
 }
+// Separate from versioned Settings.cfg so old builds and equipment imports
+// never need a migration, and following the Hub performs no preference writes.
+void LoadLanguage(){
+ std::string text;
+ auto& s=Get();
+ i18n::local=ReadText(s.directory/L"Language.cfg",text)&&(text=="en\n"||text=="en"||text=="en\r\n")
+     ?i18n::Language::English:i18n::Language::Chinese;
+}
+bool SetEnglish(bool enabled){
+ if(i18n::Managed())return false;
+ auto& s=Get();
+ if(s.directory.empty()||!AtomicText(s.directory/L"Language.cfg",enabled?"en\n":"zh\n")){
+  s.notice="无法保存语言设置，请检查目录权限";return false;
+ }
+ i18n::local=enabled?i18n::Language::English:i18n::Language::Chinese;
+ return true;
+}
 bool SaveSettings(){
  auto& s=Get();if(!s.storageReady)return false;auto& d=s.data;if(d.transformsEnabled&&d.hotkeysEnabled){s.notice="变身与预设快捷键不能同时开启，未保存设置";return false;}std::ostringstream text;
  text<<"WorldDiffSettings "<<132<<"\nSET "<<d.enabled<<' '<<d.autoDefault<<' '<<d.autoOpen<<' '<<d.menuKey<<' '<<d.scale<<' '<<d.hideDragHint<<' '<<d.transformsEnabled<<' '<<d.autoFind<<' '<<(d.showStartupNotice?"1":"+0")<<' '<<d.hotkeysEnabled<<' '<<static_cast<int>(d.theme)<<' '<<d.worldDiffPriority<<' '<<d.dissolveEnabled<<' '<<d.dissolveMs<<' '<<static_cast<int>(d.dissolveStyle)<<'\n';

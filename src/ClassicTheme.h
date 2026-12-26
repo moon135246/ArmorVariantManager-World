@@ -1,11 +1,13 @@
 #pragma once
 #include "Version.h"
+#include "Language.h"
 #include "imgui.h"
 #include "UiTheme.h"
 #include <algorithm>
 #include <string>
 
 namespace worlddiff::overlay::paper {
+using i18n::Tr;
 constexpr ImU32 rgb(unsigned hex) {
     return IM_COL32((hex>>16)&255,(hex>>8)&255,hex&255,255);
 }
@@ -162,13 +164,13 @@ inline void DrawStartupNotice(const char* menuKey, float scale, app::UiTheme the
         draw->AddText(font, size*scale, point(x,centerY-size*.5f), color, label);
     };
 
-    constexpr const char* title = "世界版差分管理器 " WORLDDIFF_VERSION_TEXT;
-    constexpr const char* status = "已加载";
+    const char* title = i18n::English()?"Armor Variant Manager " WORLDDIFF_VERSION_TEXT:"世界版差分管理器 " WORLDDIFF_VERSION_TEXT;
+    const char* status = Tr("已加载");
     constexpr const char* pauseKey = "Ctrl+F9";
     const float available = std::max(1.f, ImGui::GetIO().DisplaySize.x - 2 * origin.x);
     if(theme==app::UiTheme::Basic){
-        constexpr const char* header = "世界版差分管理器 " WORLDDIFF_VERSION_TEXT " 已加载";
-        const std::string keys = std::string(menuKey) + " 打开面板  |  Ctrl+F9 暂停控制";
+        const char* header = i18n::English()?"Armor Variant Manager " WORLDDIFF_VERSION_TEXT " loaded":"世界版差分管理器 " WORLDDIFF_VERSION_TEXT " 已加载";
+        const std::string keys = std::string(menuKey) + Tr(" 打开面板  |  Ctrl+F9 暂停控制");
         float w = 20 + std::max(width(regular,22,header), width(regular,22,keys.c_str()));
         scale = std::min(scale, available / w);
         draw->AddRectFilled(origin,point(w,68),IM_COL32(20,24,32,214),12*scale);
@@ -179,15 +181,15 @@ inline void DrawStartupNotice(const char* menuKey, float scale, app::UiTheme the
     }
     float statusW = width(bold,16,status)+12;
     float menuW = width(bold,17,menuKey)+12, pauseW = width(bold,17,pauseKey)+12;
-    float openW = width(regular,18,"打开面板"), stopW = width(regular,18,"暂停控制");
+    float openW = width(regular,18,Tr("打开面板")), stopW = width(regular,18,Tr("暂停控制"));
     float cardW = std::max({262.f, 19+width(bold,20,title)+12+statusW+9,
                             9+menuW+5+openW+28+pauseW+5+stopW+9});
     scale = std::min(scale, available / cardW);
     if(&c==&glass){
         GlassSurface(draw,origin,point(cardW,68),14*scale,rgb(0xf0f8ff),rgb(0xd9ebeb),rgb(0xffffff));
         rect(1,34,cardW-2,1,c.edge);
-        text(12,17.5f,bold,20,c.onTitle,"世界版差分管理器");
-        float versionX=12+width(bold,20,"世界版差分管理器")+7;
+        text(12,17.5f,bold,20,c.onTitle,Tr("世界版差分管理器"));
+        float versionX=12+width(bold,20,Tr("世界版差分管理器"))+7;
         text(versionX,17.5f,regular,15,c.muted,WORLDDIFF_VERSION_TEXT);
         GlassSurface(draw,point(cardW-9-statusW,8),point(cardW-9,28),10*scale,rgb(0x478ff8),rgb(0x255fc2),c.primary);
     }else{
@@ -210,10 +212,10 @@ inline void DrawStartupNotice(const char* menuKey, float scale, app::UiTheme the
         text(x+6,51,bold,17,c.text,key);
     };
     keycap(9,menuW,menuKey);
-    text(9+menuW+5,51,regular,18,c.text,"打开面板");
+    text(9+menuW+5,51,regular,18,c.text,Tr("打开面板"));
     rect(divider,44,1,14,(&c==&night?c.edge:IM_COL32(183,183,177,255)));
     keycap(next,pauseW,pauseKey);
-    text(next+pauseW+5,51,regular,18,c.text,"暂停控制");
+    text(next+pauseW+5,51,regular,18,c.text,Tr("暂停控制"));
     if(&c!=&glass)draw->AddRect(origin,point(cardW,68),IM_COL32(100,100,94,255),0,scale);
 }
 

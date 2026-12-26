@@ -84,7 +84,7 @@ DWORD WINAPI Thread(void*){
   if (!privateFont) RuntimeLog("Native editor could not register the embedded font");
  }
  threadId=GetCurrentThreadId();CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);WNDCLASSW wc{};wc.lpfnWndProc=HostProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"WorldDiff104NativeText";wc.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32513));RegisterClassW(&wc);brush=CreateSolidBrush(RGB(37,46,58));
- host=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,L"WorldDiff 中文输入",WS_POPUP,0,0,200,30,owner,nullptr,wc.hInstance,nullptr);
+ host=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,L"WorldDiff IME",WS_POPUP,0,0,200,30,owner,nullptr,wc.hInstance,nullptr);
  edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL|ES_LEFT,0,0,200,30,host,(HMENU)1,wc.hInstance,nullptr);
  if(edit){editOriginal=(WNDPROC)SetWindowLongPtrW(edit,GWLP_WNDPROC,(LONG_PTR)EditProc);ime=ImmCreateContext();ImmAssociateContext(edit,ime);}
  RuntimeLog("Native Unicode/IME editor initialized (dedicated Win32 EDIT context)");

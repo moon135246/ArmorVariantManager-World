@@ -6,6 +6,8 @@
 #include "EmbeddedFonts.h"
 #include "Version.h"
 #include "sdk/WorldPluginHub.h"
+#include "sdk/WorldPluginHubLanguage.h"
+#include "Language.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 #include <array>
@@ -331,7 +333,7 @@ HWND WINAPI CreatePage(HWND parent,void* context) noexcept {
   page.stopping=true;return nullptr;
  }
  // Defer graphics setup until the host has sized and shown this page.
- HWND hwnd=CreateWindowExW(0,PageClass,L"差分管理器",WS_CHILD|WS_TABSTOP|WS_CLIPSIBLINGS,
+ HWND hwnd=CreateWindowExW(0,PageClass,i18n::English()?L"Armor Variant Manager":L"差分管理器",WS_CHILD|WS_TABSTOP|WS_CLIPSIBLINGS,
                            0,0,1,1,parent,nullptr,Module(),&page);
  if(!hwnd)page.stopping=true;
  return hwnd;
@@ -382,12 +384,44 @@ void PublishToggleKeys(ToggleKeys keys){
  toggleKeys.store(keys);
 }
 
+void WINAPI LanguageChanged(WphHandle,uint32_t lang,HWND hwnd,void*) noexcept {
+ if(lang!=WPH_LANG_ZH && lang!=WPH_LANG_EN)return;
+ const bool english=lang==WPH_LANG_EN;
+ i18n::host=english?i18n::Language::English:i18n::Language::Chinese;
+ if(hwnd){
+  SetWindowTextW(hwnd,english?L"Armor Variant Manager":L"差分管理器");
+  InvalidateRect(hwnd,nullptr,FALSE);
+ }
+}
 struct Registration {
  Page page;
  WphHandle handle=0;
  ULONGLONG nextPoll=0;
  WphResult lastResult=WPH_OK;
 
+ bool languageDone=false;
+ using FindLanguage=const WphLanguageApiV1* (*)();
+ void BindLanguage(FindLanguage find){
+  if(languageDone)return;
+  const auto* api=find();
+  if(!api)return;
+  WphLocalizationV1 labels{};
+  labels.size=sizeof(labels);labels.abi=WPH_LANGUAGE_ABI_V1;
+  labels.name_zh=L"差分管理器";labels.name_en=L"Armor Variant Manager";
+  labels.description_zh=L"管理防具部位、材质和外观预设，配置变身条件与快捷键。";
+  labels.description_en=L"Manage armor parts, materials and appearance presets. Set up conditions and shortcuts.";
+  labels.on_change=LanguageChanged;
+  // The first callback runs inside bind. Publish ownership only on success.
+  const auto result=api->bind(handle,&labels);
+  languageDone=result!=WPH_BUSY&&result!=WPH_NOT_READY;
+  if(result==WPH_OK){
+   if(i18n::host.load()==i18n::Language::None)LanguageChanged(handle,api->get_language(),nullptr,nullptr);
+   i18n::bound=true;
+  }else{
+   i18n::host=i18n::Language::None;
+   if(languageDone)RuntimeLog("WorldDiff: Hub language bind returned %d, using local language.",result);
+  }
+ }
  void RefreshKeys(ULONGLONG now){
   const auto keys=ReadToggleKeys();
   std::lock_guard lock(app::Get().mutex);
@@ -398,7 +432,7 @@ struct Registration {
   PublishToggleKeys(*keys);
  }
 
- void Poll(ULONGLONG now,const WphApiV1* (*findApi)()=WphFindApiV1){
+ void Poll(ULONGLONG now,const WphApiV1* (*findApi)()=WphFindApiV1,FindLanguage language=WphFindLanguageApiV1){
   if(now<nextPoll)return;
   nextPoll=now+1000;
   if(page.stopping&&!handle)return;
@@ -419,6 +453,7 @@ struct Registration {
    // also retires via this worker path, never inside a callback or DllMain.
    WphResult result=api->unregister_plugin(handle);
    if(result==WPH_OK){
+    i18n::bound=false;i18n::host=i18n::Language::None;languageDone=false;
     handle=0;
     if(page.gui){ImGui::DestroyContext(page.gui);page.gui=nullptr;}
     UnregisterClassW(PageClass,Module());
@@ -428,7 +463,7 @@ struct Registration {
    lastResult=result;
    return;
   }
-  if(handle){RefreshKeys(now);return;}
+  if(handle){BindLanguage(language);RefreshKeys(now);return;}
   WphPluginV1 entry{};
   entry.size=sizeof(entry);
   entry.id="worlddiff";entry.name=L"差分管理器";
@@ -439,6 +474,7 @@ struct Registration {
   WphResult result=api->register_plugin(&entry,&candidate);
   if(result==WPH_OK){
    handle=candidate;
+   BindLanguage(language);
    PublishToggleKeys(ReadToggleKeys().value_or(ToggleKeys{VK_F10,0}));
    RuntimeLog("WorldDiff " WORLDDIFF_VERSION_TEXT ": World Plugin Hub native page registered (ABI 1).");
   }else{

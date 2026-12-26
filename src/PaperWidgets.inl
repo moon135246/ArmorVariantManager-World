@@ -190,10 +190,19 @@ bool PanelHeader(const char* label,ImGuiTreeNodeFlags flags,bool current=false){
  ImGui::PopFont();ImGui::PopStyleColor(4);return open;
 }
 bool PanelModal(const char* label,bool* open,ImGuiWindowFlags flags){
- if(paper::active)ImGui::PushStyleColor(ImGuiCol_Text,paper::colors->onTitle);
+ // Keep the popup's original ID even when the Hub switches language mid-edit.
+ const bool translate=i18n::English();
+ const auto ink=paper::active?paper::colors->onTitle:ImGui::GetColorU32(ImGuiCol_Text);
+ ImGui::PushStyleColor(ImGuiCol_Text,translate?ImU32(0):ink);
  bool shown=ImGui::BeginPopupModal(label,open,flags);
+ ImGui::PopStyleColor();
  if(shown&&paper::IsGlass())GlassWindowTint(true,paper::glass.panel);
- if(paper::active)ImGui::PopStyleColor();
+ if(shown&&translate){
+  auto* w=ImGui::GetCurrentWindow();auto bar=w->TitleBarRect();
+  w->DrawList->PushClipRect(bar.Min,bar.Max,false);
+  w->DrawList->AddText({bar.Min.x+S(10),bar.GetCenter().y-ImGui::GetFontSize()*.5f},ink,Tr(label));
+  w->DrawList->PopClipRect();
+ }
  return shown;
 }
 bool PresetFileModal(const char* title,const char* caption,float width,ImVec2 padding=ImVec2(18,12)){
@@ -206,6 +215,7 @@ bool PresetFileModal(const char* title,const char* caption,float width,ImVec2 pa
  bool open=ImGui::BeginPopupModal(title,nullptr,flags);
  ImGui::PopStyleColor(2);ImGui::PopStyleVar();
  if(open){
+  title=Tr(title);
   auto* w=ImGui::GetCurrentWindow();auto bar=w->TitleBarRect();
   auto* d=w->DrawList;float y=bar.GetCenter().y;
   d->PushClipRect(bar.Min,bar.Max,false);
@@ -222,7 +232,7 @@ bool PresetFileModal(const char* title,const char* caption,float width,ImVec2 pa
  return open;
 }
 bool BeginManager(bool* open){
- const char* label="差分管理器 · 世界版 " WORLDDIFF_VERSION_TEXT "###WorldDiffInternal";
+ const char* label=i18n::English()?"Armor Variant Manager · World " WORLDDIFF_VERSION_TEXT "###WorldDiffInternal":"差分管理器 · 世界版 " WORLDDIFF_VERSION_TEXT "###WorldDiffInternal";
  if(CurrentPage()){
   // Hub owns the title, close action and outer frame.
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,0.f);
@@ -236,7 +246,7 @@ bool BeginManager(bool* open){
  }
  if(!paper::active)return ImGui::Begin(label,open,ImGuiWindowFlags_NoCollapse);
  ImGui::PushStyleColor(ImGuiCol_Text,paper::colors->onTitle);ImGui::PushFont(PaperBold(),ImGui::GetFontSize());
- bool shown=ImGui::Begin("    差分管理器  |  世界版  " WORLDDIFF_VERSION_TEXT "###WorldDiffInternal",open,ImGuiWindowFlags_NoCollapse);
+ bool shown=ImGui::Begin(i18n::English()?"    Armor Variant Manager  |  World  " WORLDDIFF_VERSION_TEXT "###WorldDiffInternal":"    差分管理器  |  世界版  " WORLDDIFF_VERSION_TEXT "###WorldDiffInternal",open,ImGuiWindowFlags_NoCollapse);
  ImGui::PopFont();ImGui::PopStyleColor();
  if(shown&&paper::IsGlass())GlassWindowTint(false,paper::glass.window);
  else if(shown){

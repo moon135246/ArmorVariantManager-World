@@ -399,6 +399,7 @@ void Initialize(SharedState* live,const std::filesystem::path& dir,const std::fi
    if(ec)break;
   }
  }
+ LoadLanguage();
  s.storageReady=!ec&&(settings?LoadSettings():MigrateStorage());if(!s.storageReady)s.notice="配置迁移或读取失败，已暂停编辑；原文件保留。";
  s.declinedStockMotion.clear();s.stockMotionChoicesReady=ReadStockMotionChoices();
  if(!s.stockMotionChoicesReady&&s.storageReady)s.notice="收拔刀提示记录无法读取，原文件已保留。";

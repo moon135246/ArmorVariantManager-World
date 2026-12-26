@@ -47,22 +47,22 @@ MotionDialogPress DrawMotionDialogFooter(std::initializer_list<MotionDialogButto
 }
 
 void DrawMotionSelection(const StockMotionPlan& plan,StockMotionSelection& selection){
- ImGui::TextWrapped("规则来源  %s",plan.ini?"MHWI-VisualControllerExtended.ini":"内置进阶规则 1.4.0");
- if(!plan.sourceEnabled)ImGui::TextWrapped("原插件已停用。确认后由差分管理器独立运行所选条件。");
- ImGui::TextWrapped("只勾选需要接管的部位。每个 ID 取首条命中的规则。");
- if(plan.advanced.contains(0))ImGui::TextWrapped("ID 0 可能包含整套外观，请核实后再勾选。");
- if(Button("全选")){selection.basic=true;selection.excluded.clear();}
- ImGui::SameLine();if(Button("清空")){
+ ImGui::TextWrapped(Tr("规则来源  %s"),plan.ini?"MHWI-VisualControllerExtended.ini":Tr("内置进阶规则 1.4.0"));
+ if(!plan.sourceEnabled)ImGui::TextWrapped(Tr("原插件已停用。确认后由差分管理器独立运行所选条件。"));
+ ImGui::TextWrapped(Tr("只勾选需要接管的部位。每个 ID 取首条命中的规则。"));
+ if(plan.advanced.contains(0))ImGui::TextWrapped(Tr("ID 0 可能包含整套外观，请核实后再勾选。"));
+ if(Button(Tr("全选"))){selection.basic=true;selection.excluded.clear();}
+ ImGui::SameLine();if(Button(Tr("清空"))){
   selection.basic=false;
   for(auto& [id,item]:plan.advanced)selection.excluded.insert(id);
  }
  ImGui::SameLine();
- ImGui::Text("已选 %zu / %zu 个进阶 ID",plan.advanced.size()-selection.excluded.size(),plan.advanced.size());
+ ImGui::Text(Tr("已选 %zu / %zu 个进阶 ID"),plan.advanced.size()-selection.excluded.size(),plan.advanced.size());
  const float height=std::min(S(224),std::max(S(90),ImGui::GetIO().DisplaySize.y*.29f));
  ImGui::BeginChild("识别结果",{0,height},ImGuiChildFlags_Borders);
  if(!plan.groups.empty()){
-  const auto basic=plan.groups.size()==2?"基础变身 · 收拔刀、气刃与虫灯":
-    plan.groups.contains(MotionGroupKind::WeaponTier)?"基础变身 · 气刃与虫灯":"基础变身 · 收刀与拔刀";
+  const auto basic=plan.groups.size()==2?Tr("基础变身 · 收拔刀、气刃与虫灯"):
+    plan.groups.contains(MotionGroupKind::WeaponTier)?Tr("基础变身 · 气刃与虫灯"):Tr("基础变身 · 收刀与拔刀");
   PanelCheckbox(basic,&selection.basic);
   ImGui::Separator();
  }
@@ -80,10 +80,10 @@ void DrawMotionSelection(const StockMotionPlan& plan,StockMotionSelection& selec
    if(!parts.empty())parts+="、";
    parts+=PartName(PartIndex(ProfilePart(path)));count+=model.meshes.size();
   }
-  ImGui::TextWrapped("%s · %zu 个网格%s",parts.c_str(),count,plan.generatedIds.contains(id)?" · 已接管":"");
+  ImGui::TextWrapped(Tr("%s · %zu 个网格%s"),parts.c_str(),count,plan.generatedIds.contains(id)?Tr(" · 已接管"):"");
   for(auto& r:item.rules){
    ImGui::PushStyleColor(ImGuiCol_Text,muted);
-   ImGui::TextWrapped("Rule%d  %s%s · %s",r.number,r.show?"显示":"隐藏",r.latch?"并保持":"",r.when.Text().c_str());
+   ImGui::TextWrapped("Rule%d  %s%s · %s",r.number,r.show?Tr("显示"):Tr("隐藏"),r.latch?Tr("并保持"):"",r.when.Text().c_str());
    ImGui::PopStyleColor();
   }
   ImGui::Separator();ImGui::PopID();
@@ -108,13 +108,13 @@ void DrawStockMotion(const std::set<std::string>& scopes,const StockMotionPlan& 
   error.clear();
   ImGui::OpenPopup(title);
  };
- if(!plan.warning.empty())ImGui::TextWrapped("%s。仅检查基础变身。",plan.warning.c_str());
+ if(!plan.warning.empty())ImGui::TextWrapped(Tr("%s。仅检查基础变身。"),i18n::Message(plan.warning).c_str());
  if(!plan.Empty()){
   if(plan.generated&&!plan.conflicts.empty()){
-   ImGui::TextColored(muted,"变身预设与已有条件冲突");
+   ImGui::TextColored(muted,Tr("变身预设与已有条件冲突"));
    ImGui::SameLine();
   }
-  if(Button(plan.generated?"重新生成变身预设":"检查变身预设"))open(plan,true);
+  if(Button(plan.generated?Tr("重新生成变身预设"):Tr("检查变身预设")))open(plan,true);
  }
  if(s.stockMotionChoicesReady&&!ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel)){
   static DWORD lastScan=0;
@@ -193,46 +193,46 @@ void DrawStockMotion(const std::set<std::string>& scopes,const StockMotionPlan& 
   error.clear();
  };
  auto showAutomationChange=[&]{
-  if(s.data.hotkeysEnabled)ImGui::TextWrapped("启用变身时会暂停预设快捷键，原快捷键方案会保留。");
+  if(s.data.hotkeysEnabled)ImGui::TextWrapped(Tr("启用变身时会暂停预设快捷键，原快捷键方案会保留。"));
  };
  auto drawError=[&]{
   if(error.empty())return;
   ImGui::PushStyleColor(ImGuiCol_Text,danger);
-  ImGui::TextWrapped("%s",error.c_str());
+  ImGui::TextWrapped("%s",i18n::Message(error).c_str());
   ImGui::PopStyleColor();
  };
 
  if(!confirming){
   // Lead with the equipment name, then keep the two requested sentences on their own lines.
   if(paper::active)ImGui::PushFont(PaperBold(),S(22));
-  ImGui::TextWrapped("检测到 %s",EquipmentLabel(prompt.scope).c_str());
+  ImGui::TextWrapped(Tr("检测到 %s"),EquipmentLabel(prompt.scope).c_str());
   if(paper::active)ImGui::PopFont();
   ImGui::Dummy({0,S(4)});
-  if(!prompt.warning.empty())ImGui::TextWrapped("%s。仅检查基础变身。",prompt.warning.c_str());
+  if(!prompt.warning.empty())ImGui::TextWrapped(Tr("%s。仅检查基础变身。"),i18n::Message(prompt.warning).c_str());
   if(!prompt.advanced.empty()){
    DrawMotionSelection(prompt,selection);
    if(!prompt.generatedIds.empty()){
     const bool refreshable=std::any_of(prompt.generatedIds.begin(),prompt.generatedIds.end(),[&](auto id){return !selection.excluded.contains(id);});
     ImGui::BeginDisabled(!refreshable);
-    if(Button("更新已接管的规则"))confirm(StockMotionAction::Refresh);
+    if(Button(Tr("更新已接管的规则")))confirm(StockMotionAction::Refresh);
     ImGui::EndDisabled();
-    Tip("只更新勾选且已接管的进阶 ID，保留普通分组、个人预设及自定义条件。");
+    Tip(Tr("只更新勾选且已接管的进阶 ID，保留普通分组、个人预设及自定义条件。"));
    }
   }else{
    ImGui::PushTextWrapPos(0);
    ImGui::PushStyleColor(ImGuiCol_Text,muted);
-   ImGui::TextUnformatted("当前外观可能使用了变身插件，");
+   ImGui::TextUnformatted(Tr("当前外观可能使用了变身插件，"));
    ImGui::PopStyleColor();
-   ImGui::TextUnformatted("是否生成变身预设／条件？");
+   ImGui::TextUnformatted(Tr("是否生成变身预设／条件？"));
    ImGui::PopTextWrapPos();
   }
   showAutomationChange();
   drawError();
   const bool any=(selection.basic&&!prompt.groups.empty())||selection.excluded.size()<prompt.advanced.size();
   const auto clicked=DrawMotionDialogFooter(
-      {{prompt.hasProfile?"追加并启用":"生成并启用",MotionDialogPress::Primary,ButtonTone::Primary,any},
-       {prompt.hasProfile?"覆盖并启用":nullptr,MotionDialogPress::Overwrite,ButtonTone::Normal,any}},
-      {{"不生成",MotionDialogPress::Decline},{manual||!error.empty()?"取消":nullptr,MotionDialogPress::Cancel,ButtonTone::Quiet}});
+      {{prompt.hasProfile?Tr("追加并启用"):Tr("生成并启用"),MotionDialogPress::Primary,ButtonTone::Primary,any},
+       {prompt.hasProfile?Tr("覆盖并启用"):nullptr,MotionDialogPress::Overwrite,ButtonTone::Normal,any}},
+      {{Tr("不生成"),MotionDialogPress::Decline},{manual||!error.empty()?Tr("取消"):nullptr,MotionDialogPress::Cancel,ButtonTone::Quiet}});
   switch(clicked){
    case MotionDialogPress::Primary:
     if(prompt.hasProfile)confirm(StockMotionAction::Append);
@@ -251,20 +251,20 @@ void DrawStockMotion(const std::set<std::string>& scopes,const StockMotionPlan& 
   const bool append=action==StockMotionAction::Append;
   const bool refresh=action==StockMotionAction::Refresh;
   if(append||refresh){
-   if(refresh)ImGui::TextWrapped("先备份，再替换所选 ID 的进阶规则。对这些规则的手动修改会被替换，其他条件和预设保留。");
-   else ImGui::TextWrapped("追加变身分组和条件，保留原有预设、手动隐藏及已接管 ID 的规则。");
+   if(refresh)ImGui::TextWrapped(Tr("先备份，再替换所选 ID 的进阶规则。对这些规则的手动修改会被替换，其他条件和预设保留。"));
+   else ImGui::TextWrapped(Tr("追加变身分组和条件，保留原有预设、手动隐藏及已接管 ID 的规则。"));
    if(!selected.advanced.empty()){
     std::string ids;
     for(auto& [id,group]:selected.advanced)if(refresh||!selected.generatedIds.contains(id))
      ids+=(ids.empty()?"":"、")+std::to_string(id);
-    if(!ids.empty())ImGui::TextWrapped("进阶 ID  %s",ids.c_str());
-    else ImGui::TextWrapped("已接管全部勾选的进阶 ID。如需替换规则，请返回选择更新。");
+    if(!ids.empty())ImGui::TextWrapped(Tr("进阶 ID  %s"),ids.c_str());
+    else ImGui::TextWrapped(Tr("已接管全部勾选的进阶 ID。如需替换规则，请返回选择更新。"));
    }
    for(auto& [kind,models]:selected.groups)if(selected.generated||!selected.generatedGroups.contains(kind))
-    ImGui::BulletText("%s",kind==MotionGroupKind::WeaponTier?"气刃与虫灯 · 0 至 3 档":"收刀与拔刀");
-   if(!selected.canAppend)ImGui::TextWrapped("当前装备预设与模型不匹配。请先重新匹配预设，再追加。");
+    ImGui::BulletText("%s",kind==MotionGroupKind::WeaponTier?Tr("气刃与虫灯 · 0 至 3 档"):Tr("收刀与拔刀"));
+   if(!selected.canAppend)ImGui::TextWrapped(Tr("当前装备预设与模型不匹配。请先重新匹配预设，再追加。"));
    if(!selected.conflicts.empty()){
-    ImGui::TextWrapped("以下部位已有影响相同网格的变身条件。请先调整这些条件，再追加。");
+    ImGui::TextWrapped(Tr("以下部位已有影响相同网格的变身条件。请先调整这些条件，再追加。"));
     size_t count=0;
     for(auto& [path,rules]:selected.conflicts)count+=rules.size();
     const bool scrolling=count>4;
@@ -276,16 +276,16 @@ void DrawStockMotion(const std::set<std::string>& scopes,const StockMotionPlan& 
     if(scrolling)ImGui::EndChild();
    }
   }else{
-   ImGui::TextColored(danger,"将替换当前装备的整份预设");
-   ImGui::TextWrapped("覆盖前会先备份。旧分组、普通预设及变身条件可从备份中恢复。");
+   ImGui::TextColored(danger,Tr("将替换当前装备的整份预设"));
+   ImGui::TextWrapped(Tr("覆盖前会先备份。旧分组、普通预设及变身条件可从备份中恢复。"));
   }
   showAutomationChange();
   drawError();
   const auto clicked=DrawMotionDialogFooter(
-      {{refresh?"确认更新":append?"确认追加":"确认覆盖",MotionDialogPress::Primary,append||refresh?ButtonTone::Primary:ButtonTone::Delete,
+      {{refresh?Tr("确认更新"):append?Tr("确认追加"):Tr("确认覆盖"),MotionDialogPress::Primary,append||refresh?ButtonTone::Primary:ButtonTone::Delete,
         (!append&&!refresh)||(selected.canAppend&&selected.conflicts.empty()&&!selected.Empty()&&
           (refresh||!selected.groups.empty()||!selected.generated))}},
-      {{"返回",MotionDialogPress::Back,ButtonTone::Quiet}});
+      {{Tr("返回"),MotionDialogPress::Back,ButtonTone::Quiet}});
   if(clicked==MotionDialogPress::Primary)submit(action);
   if(clicked==MotionDialogPress::Back){confirming=false;error.clear();}
  }

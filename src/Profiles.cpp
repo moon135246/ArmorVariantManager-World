@@ -1,4 +1,5 @@
 #include "State.h"
+#include "Language.h"
 #include "ArmorNames.h"
 #include <algorithm>
 #include <fstream>

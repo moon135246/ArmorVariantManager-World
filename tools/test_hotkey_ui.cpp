@@ -74,6 +74,14 @@ void KeyTrackedText(const char* text,const char* end=nullptr){keyui::text.emplac
 namespace ImGui {
 void KeyTrackedRenderText(ImVec2 pos,const char* label,const char* end=nullptr,bool hide=true){RenderText(pos,label,end,hide);if(std::strcmp(label,"选择模式")==0||std::strcmp(label,"并行模式")==0)keyui::items[label]={GetItemRectMin(),GetItemRectMax()};}
 }
+namespace ImGui {
+bool KeyTrackedInvisibleButton(const char* label,const ImVec2& size,ImGuiButtonFlags flags=0){
+ auto hit=InvisibleButton(label,size,flags);
+ keyui::items[label]={GetItemRectMin(),GetItemRectMax()};
+ return hit;
+}
+}
+#define InvisibleButton KeyTrackedInvisibleButton
 #define RenderText KeyTrackedRenderText
 #define Button KeyTrackedButton
 #define Checkbox KeyTrackedCheckbox
@@ -84,6 +92,7 @@ void KeyTrackedRenderText(ImVec2 pos,const char* label,const char* end=nullptr,b
 #define CollapsingHeader KeyTrackedHeader
 #define InputInt KeyTrackedInputInt
 #include "../src/Panel.cpp"
+#undef InvisibleButton
 #undef RenderText
 #undef Button
 #undef Checkbox
@@ -108,6 +117,50 @@ int main(int argc,char** argv){try{
    check(ui::templateSearch.task.wait_for(std::chrono::seconds(10))==std::future_status::ready,"template search completes");
   }
   draw();};
+ {
+  const auto originalTheme=s.data.theme;
+  auto previous=active;
+  auto revision=s.documentRevision;
+  const auto cfg=s.directory/L"Language.cfg";
+  constexpr auto button="##WorldDiffLanguage";
+  LoadLanguage();
+  check(!i18n::English()&&!std::filesystem::exists(cfg),"standalone Chinese default without a write");
+  for(auto& word:i18n::catalog)check(i18n::Lookup(word.zh)==word.en,"bilingual catalog order and uniqueness");
+  settle();
+  strcpy_s(ui::search,"自定义");
+  click(button);settle();
+  check(i18n::English()&&ui::tab==2&&keyui::items.contains("Preset shortcuts"),"click switches in place");
+  check(std::string(ui::search)=="自定义"&&Find(main)->presets[0].name=="隐藏"&&revision==s.documentRevision,"no edits to presets or filter text");
+  check(i18n::Message("已应用：隐藏")=="Applied · 隐藏","user names are not translated");
+  check(i18n::Message("第 11 字符 · 缺少数值")=="Character 11 · Missing value","dynamic condition error");
+  check(std::string(WeaponName(3))=="太刀","parser vocabulary is language neutral");
+  check(EquipmentLabel("pl105_0000")=="Direwolf+ (pl105_0000)"&&EquipmentLabel("pl106_0000")=="Thermae (pl106_0000)","Steam armor series rows");
+  check(EquipmentLabel("pl999_0000")=="pl999_0000","unknown model keeps raw ID");
+  for(auto& row:armor_names::entries){
+   auto* en=armor_names::Find(row.id);
+   check(en&&en->id==row.id&&en!=&row&&!en->female.empty()&&!en->male.empty()&&!en->aliases.empty(),"English armor entry and aliases");
+  }
+  auto sample=CustomExpression{};
+  check(CompileCondition("weapon == 3 && spirit == 3",sample)&&CompileCondition("武器 == 太刀 && 气刃 == 3",sample),"both sets of condition examples compile");
+  i18n::local=i18n::Language::Chinese;LoadLanguage();
+  check(i18n::English()&&std::filesystem::exists(cfg),"standalone language persists");
+  for(auto theme:{UiTheme::ClassicWhite,UiTheme::Basic,UiTheme::ClassicBlack,UiTheme::Glass}){
+   s.data.theme=theme;
+   for(auto size:cases){
+    active=size;
+    for(page=0;page<5;++page){
+     settle();
+     auto last=keyui::items.at("About"),toggle=keyui::items.at(button);
+     auto window=ImGui::FindWindowByName("###WorldDiffInternal");
+     check(toggle.Min.x>last.Max.x&&toggle.Max.x<=window->InnerRect.Max.x+1&&std::abs(toggle.Min.y-last.Min.y)<2,"English nav and language button fit");
+    }
+   }
+  }
+  ui::search[0]=0;active=previous;s.data.theme=originalTheme;page=2;settle();click(button);settle();
+  check(!i18n::English()&&keyui::items.contains("预设快捷键"),"click returns to Chinese");
+  std::ofstream(cfg)<<"invalid\n";LoadLanguage();
+  check(!i18n::English()&&std::filesystem::file_size(cfg)>5,"invalid language leaves preference file untouched");
+ }
  auto modalActive=[&]{for(auto* window:ImGui::GetCurrentContext()->Windows)if(window->Active&&std::strstr(window->Name,"功能互斥提示"))return true;return false;};
  settle();check(keyui::items.count("预设快捷键")&&keyui::items.count("设置")&&keyui::items.count("关于"),"five tabs use the requested ordering and abbreviated names");check(keyui::items.at("预设快捷键").Min.x>keyui::items.at("变身与条件").Min.x&&keyui::items.at("设置").Min.x>keyui::items.at("预设快捷键").Min.x,"shortcut tab sits between transformation and settings at standard width");
  {
@@ -461,6 +514,16 @@ int main(int argc,char** argv){try{
  if(!std::filesystem::exists(notesFile))notesFile=L"notes.md";
  if(std::filesystem::exists(notesFile))std::filesystem::copy_file(notesFile,s.directory/L"更新日志.md",std::filesystem::copy_options::overwrite_existing);
  const char* names[]={"main","conditions","hotkeys","settings","about"};
+ if(argc>2){
+  page=0;settle();click("##WorldDiffLanguage");io.AddMousePosEvent(-100,-100);
+  check(i18n::English(),"preview captures English");
+  for(page=0;page<5;page++){
+   settle();capture((std::string("en-")+names[page]).c_str());
+  }
+  page=0;active=cases[2];settle();capture("en-compact");
+  active={1642,1048,1,1602,1008};settle();click("##WorldDiffLanguage");io.AddMousePosEvent(-100,-100);settle();
+  check(!i18n::English(),"preview restores Chinese");
+ }
  for(page=0;page<5;page++){
   settle();
   if(page==2){
