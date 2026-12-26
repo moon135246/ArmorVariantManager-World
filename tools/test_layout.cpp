@@ -56,7 +56,7 @@ bool LayoutTrackedButton(const char* label,const ImVec2& size=ImVec2(0,0)){
 #undef Selectable
 #undef MenuItem
 #include "save_imgui_frame.inl"
-#include "../src/EmbeddedFonts.h"
+#include "../src/PanelFonts.h"
 namespace worlddiff::overlay {
 void NativeInputClose(){}
 void SetVisible(bool){}

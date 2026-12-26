@@ -1,5 +1,6 @@
 #include "Overlay.h"
 #include "Language.h"
+#include "PanelFonts.h"
 #include "WorldUploadHeap/WorldUploadHeap.h"
 #include "PanelStyle.h"
 #include "Version.h"
@@ -22,9 +23,26 @@ namespace worlddiff::overlay {
 namespace {
 using namespace app;
 using i18n::Tr;
-const std::string& GroupName(const Group& group){
- static const std::string main="Main";
- return group.main&&i18n::English()?main:group.name;
+// Keep user names intact. When a western-only font cannot display a name,
+// use the same stable ID in the list, current selection and binding menus.
+std::string DisplayName(const std::string& name,uint64_t id,const char* label){
+ if(i18n::latinOnly){
+  const char* end=name.data()+name.size();
+  for(const char* p=name.data();p<end;){
+   unsigned c=0;int n=ImTextCharFromUtf8(&c,p,end);
+   if(n<=0||c==0xfffd||c>0xffff||!ImGui::GetFont()->IsGlyphInFont(static_cast<ImWchar>(c)))
+    return std::string(label)+" #"+std::to_string(id);
+   p+=n;
+  }
+ }
+ return name;
+}
+std::string GroupName(const Group& group){
+ if(group.main&&i18n::English())return "Main";
+ return DisplayName(group.name,group.id,"Group");
+}
+std::string PresetName(const Preset& preset){
+ return DisplayName(preset.name,preset.id,"Preset");
 }
 std::string outfit;uint64_t groupId=0;int tab=0,part=-1;bool shapePage=false,meshMode=true,creating=false,globalGroup=false;
 char groupName[192]{},presetName[192]{},search[192]{},rename[192]{};std::set<Target> staged;
@@ -193,7 +211,7 @@ void GroupsPane(float width,float height){
  for(auto& g:s.data.groups)if(g.scope==outfit&&g.main){ImGui::PushID((int)g.id);if(ListRow(Tr("主列表"),groupId==g.id)){groupId=g.id;creating=false;editingMembers=0;staged.clear();stagedKeys.clear();}ImGui::PopID();}
  std::vector<uint64_t> keys;for(auto& g:s.data.groups)if(g.scope==outfit&&!g.main)keys.push_back(g.id);
  ReorderList order("groups/"+outfit,keys,S(42),S(6));
- for(auto key:keys){auto* g=Find(key);if(!g)continue;bool ghost=order.BeginRow(key);ImGui::PushID((int)g->id);std::string label=g->global?Tr("[全局] ")+g->name:g->name;
+ for(auto key:keys){auto* g=Find(key);if(!g)continue;fonts::Observe(g->name);bool ghost=order.BeginRow(key);ImGui::PushID((int)g->id);std::string label=g->global?Tr("[全局] ")+GroupName(*g):GroupName(*g);
   if(ListRow(label.c_str(),groupId==g->id,ghost)&&!order.Dragging()){groupId=g->id;if(!g->main&&!g->MeshScoped()){if(g->members.empty())shapePage=true;else if(GroupShapeKeys(*g).empty()&&!HasLegacySelection(*g))shapePage=false;}creating=false;editingMembers=0;staged.clear();stagedKeys.clear();}
   if(revealGroup==key){
    ImGui::SetScrollHereY(.5f);revealGroup=0;
@@ -246,7 +264,7 @@ void PresetsPane(float width,float height){
  ImGui::BeginChild("预设列表",ImVec2(0,std::max(S(20),ImGui::GetContentRegionAvail().y-actionsHeight-ImGui::GetStyle().ItemSpacing.y)));
  PaperContours(g?g->presets.size():0);
  if(g){std::vector<uint64_t> keys;for(auto& p:g->presets)keys.push_back(p.id);ReorderList order("presets/"+std::to_string(g->id),keys,S(42),S(6));
-  for(auto key:keys){auto it=std::find_if(g->presets.begin(),g->presets.end(),[&](auto& p){return p.id==key;});if(it==g->presets.end())continue;auto& p=*it;bool ghost=order.BeginRow(key);ImGui::PushID((int)p.id);auto label=p.name+(!paper::active&&g->defaultPreset==p.id?Tr("  [默认]"):"");
+  for(auto key:keys){auto it=std::find_if(g->presets.begin(),g->presets.end(),[&](auto& p){return p.id==key;});if(it==g->presets.end())continue;auto& p=*it;fonts::Observe(p.name);bool ghost=order.BeginRow(key);ImGui::PushID((int)p.id);auto label=PresetName(p)+(!paper::active&&g->defaultPreset==p.id?Tr("  [默认]"):"");
    const auto preview=PreviewPreset(*g);
    const auto active=ActivePreset(*g);
    if(preview==p.id)label+=Tr("  [手动预览]");
@@ -264,7 +282,7 @@ void PresetsPane(float width,float height){
  Preset* selected=nullptr;if(g)for(auto& p:g->presets)if(p.id==g->selected)selected=&p;
  bool modified=selected&&selected->rules!=g->working;
  const bool preview=g&&PreviewPreset(*g);
- ImGui::TextColored(muted,g&&(preview||ActivePreset(*g))?Tr("基础预设：%s%s"):Tr("当前预设：%s%s"),selected?selected->name.c_str():Tr("未保存的调整"),modified?Tr("（已修改）"):"");
+ ImGui::TextColored(muted,g&&(preview||ActivePreset(*g))?Tr("基础预设：%s%s"):Tr("当前预设：%s%s"),selected?PresetName(*selected).c_str():Tr("未保存的调整"),modified?Tr("（已修改）"):"");
  float cell=(ImGui::GetContentRegionAvail().x-S(16))/3.f;
  ImGui::BeginDisabled(!selected);if(ActionButton(Tr("设为默认"),Icon::Star,cell))SetDefault(*g,selected->id);ImGui::SameLine(0,S(8));if(ActionButton(Tr("覆盖预设"),Icon::Copy,cell))SavePreset(*g,selected->name,true);
  ImGui::SameLine(0,S(8));if(ActionButton(Tr("删除预设"),Icon::Trash,cell)){confirmPreset=selected->id;ImGui::OpenPopup("删除预设？");}ImGui::EndDisabled();
@@ -276,6 +294,7 @@ void PresetsPane(float width,float height){
  ImGui::EndChild();
 }
 void MeshNameRow(const Model& model,const Target& target,const std::string& label,bool allowed,ReorderList* order,float trailingWidth=0){
+ fonts::Observe(label);
  if(!allowed)ImGui::PushStyleColor(ImGuiCol_Text,muted);
  // Keep the real selectable for keyboard, context menus and reordering, but
  // give its full name area the same rounded hover treatment as group rows.
@@ -436,11 +455,11 @@ void TargetsPanel(){
     ImGui::BeginDisabled(!item.allowed||readOnly||(!creating&&locked));if(PanelCheckbox("##可见",&shown)){if(creating){if(shown)staged.insert(item.target);else staged.erase(item.target);}else SetVisible(*g,item.target,shown);}ImGui::EndDisabled();
     float trailingWidth=0;
     if(locked&&!creating)trailingWidth=ImGui::CalcTextSize(Tr("全局隐藏")).x+ImGui::GetStyle().ItemSpacing.x;
-    else if(!item.allowed&&item.owner){auto tag="["+item.owner->name+"]";trailingWidth=ImGui::CalcTextSize(tag.c_str()).x+ImGui::GetStyle().ItemSpacing.x;}
+    else if(!item.allowed&&item.owner){auto tag="["+GroupName(*item.owner)+"]";trailingWidth=ImGui::CalcTextSize(tag.c_str()).x+ImGui::GetStyle().ItemSpacing.x;}
     else if(!creating&&hidden&&hidden<item.meshes.size())trailingWidth=ImGui::CalcTextSize(Tr("部分隐藏")).x+ImGui::GetStyle().ItemSpacing.x;
     ImGui::SameLine();if(item.target.mesh)MeshNameRow(model,item.target,item.label,item.allowed,order?&*order:nullptr,trailingWidth);else if(!item.allowed)ImGui::TextDisabled("%s",item.label.c_str());else ImGui::TextUnformatted(item.label.c_str());
     if(locked&&!creating){ImGui::SameLine();ImGui::TextColored(danger,Tr("全局隐藏"));}
-    else if(!item.allowed&&item.owner){ImGui::SameLine();ImGui::TextColored(accent,"[%s]",item.owner->name.c_str());}
+    else if(!item.allowed&&item.owner){ImGui::SameLine();ImGui::TextColored(accent,"[%s]",GroupName(*item.owner).c_str());}
     else if(!creating&&hidden&&hidden<item.meshes.size()){ImGui::SameLine();ImGui::TextColored(muted,Tr("部分隐藏"));}
     ImGui::PopID();if(order)order->EndRow();any=true;
    }
@@ -513,7 +532,7 @@ bool LanguageButton(float width){
 bool PageTabs(){
  const char* pages[]={Tr("部位与材质"),Tr("变身与条件"),Tr("预设快捷键"),Tr("设置"),Tr("关于")};float width=ImGui::GetContentRegionAvail().x,used=0;
  const float start=ImGui::GetCursorPosX();
- const bool local=!i18n::Managed();
+ const bool local=!i18n::Managed()&&!i18n::latinOnly;
  const float languageWidth=S(114);
  if(local)width-=languageWidth+S(12);
  float gap=S(8),padding=S(paper::active?22.f:20.f);
@@ -863,6 +882,7 @@ void DrawPanel(){
  ImGui::PushFont(nullptr,(paper::active?20.f:22.f)*scale);bool open=true;ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(S(18),S(14)));
  bool changeLanguage=false;
  if(BeginSizedManager(&open)){
+  if(i18n::latinOnly)ImGui::TextWrapped("Temporary English mode. Install the optional WorldDiff Chinese font pack and restart the game. Your language preference is unchanged.");
   if(ImGui::BeginTable("装备与控制",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_NoPadOuterX)){
   float controlsWidth=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x+ImGui::CalcTextSize(Tr("启用")).x+ImGui::GetStyle().ItemSpacing.x+ImGui::CalcTextSize(Tr("暂停并恢复")).x+ImGui::GetStyle().FramePadding.x*2;
   ImGui::TableSetupColumn("装备状态",ImGuiTableColumnFlags_WidthStretch);ImGui::TableSetupColumn("控制",ImGuiTableColumnFlags_WidthFixed,controlsWidth);ImGui::TableNextColumn();

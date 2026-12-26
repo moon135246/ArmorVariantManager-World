@@ -1,5 +1,5 @@
 #include "NativeInput.h"
-#include "EmbeddedFonts.h"
+#include "PanelFonts.h"
 #include "Overlay.h"
 #include "PanelStyle.h"
 #include "WorldHub.h"
@@ -17,7 +17,8 @@ namespace worlddiff::overlay {
 namespace {
 constexpr UINT kUpdate=WM_APP+0x441,kClose=WM_APP+0x442;
 std::mutex mutex;std::atomic<DWORD> threadId{0};std::atomic<bool> started{false},shown{false};
-const wchar_t* editorFamily=fonts::Family;
+const wchar_t* editorFamily=L"Segoe UI";
+bool useSupplement=false;
 std::atomic<HWND> owner{},host{},edit{};WNDPROC editOriginal=nullptr;HIMC ime=nullptr;HFONT font=nullptr;HBRUSH brush=nullptr;
 struct Session {ImGuiID id=0;std::string value,initial;RECT screen{};size_t capacity=0;int height=22;float rounding=6,paddingX=9;COLORREF background=RGB(37,46,58),foreground=RGB(241,244,248);bool focus=false;};
 Session session;bool frameSawActive=false;ImGuiID nativeId=0;
@@ -77,11 +78,11 @@ LRESULT CALLBACK HostProc(HWND hwnd,UINT message,WPARAM w,LPARAM l){
 }
 DWORD WINAPI Thread(void*){
  HANDLE privateFont = nullptr;
- if (editorFamily == fonts::Family) {
-  const auto regular = fonts::Read(WORLDDIFF_FONT_REGULAR);
-  DWORD count = 0;
-  if (regular.data) privateFont = AddFontMemResourceEx(regular.data, regular.size, nullptr, &count);
-  if (!privateFont) RuntimeLog("Native editor could not register the embedded font");
+ if (useSupplement) {
+  const auto& regular=fonts::Installed().regular;
+  DWORD count=0;
+  if(!regular.empty())privateFont=AddFontMemResourceEx(const_cast<unsigned char*>(regular.data()),static_cast<DWORD>(regular.size()),nullptr,&count);
+  if(!privateFont)RuntimeLog("Native editor could not register the optional font");
  }
  threadId=GetCurrentThreadId();CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);WNDCLASSW wc{};wc.lpfnWndProc=HostProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"WorldDiff104NativeText";wc.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32513));RegisterClassW(&wc);brush=CreateSolidBrush(RGB(37,46,58));
  host=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,wc.lpszClassName,L"WorldDiff IME",WS_POPUP,0,0,200,30,owner,nullptr,wc.hInstance,nullptr);
@@ -97,7 +98,7 @@ DWORD WINAPI Thread(void*){
  return 0;
 }
 }
-void NativeInputInitialize(HWND game,bool useYaHei){owner=game;if(started.exchange(true))return;editorFamily=useYaHei?L"Microsoft YaHei UI":fonts::Family;HANDLE thread=CreateThread(nullptr,0,Thread,nullptr,0,nullptr);if(thread)CloseHandle(thread);else started=false;}
+void NativeInputInitialize(HWND game,fonts::FontChoice choice){owner=game;if(started.exchange(true))return;editorFamily=fonts::Editor(choice);useSupplement=choice==fonts::Supplement;HANDLE thread=CreateThread(nullptr,0,Thread,nullptr,0,nullptr);if(thread)CloseHandle(thread);else started=false;}
 bool NativeInputThread(){return GetCurrentThreadId()==threadId.load();}
 bool NativeInputActive(){return shown.load();}
 bool NativeInputOwnWindow(HWND h){return h&&(h==host||h==edit);}
@@ -106,6 +107,7 @@ void NativeInputBeginFrame(){frameSawActive=false;}
 void NativeInputEndFrame(){if(shown&&!frameSawActive)NativeInputClose();}
 bool TextField(const char* label,const char* hint,char* value,size_t capacity){
  if(!value||capacity<2)return false;
+ fonts::Observe(value);
  // The Hub page already has a Unicode HWND, an IME and keyboard focus.
  // Never activate the game's floating EDIT over another plugin's page.
  if(CurrentPage())return ImGui::InputTextWithHint(label,hint?hint:"",value,capacity);

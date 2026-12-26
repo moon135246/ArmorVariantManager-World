@@ -38,7 +38,7 @@ bool UpdateTrackedSlider(const char* label,float* value,float low,float high,con
 #undef SliderFloat
 #undef TextUnformatted
 #include "save_imgui_frame.inl"
-#include "../src/EmbeddedFonts.h"
+#include "../src/PanelFonts.h"
 #include "../src/StartupNotice.h"
 #include <chrono>
 namespace worlddiff::overlay {
@@ -275,6 +275,13 @@ int main(int argc,char** argv){try{
   check(worldheap::saves==enSaves+1&&worldheap::fixture.mode==1024,"DX11 leaves the saved experimental mode intact");
   worldheap::activeDX12=true;
   i18n::bound=false;i18n::host=i18n::Language::None;worldheap::fixture={};
+  const auto preferred=i18n::local.load();
+  i18n::latinOnly=true;
+  check(!SetEnglish(true)&&i18n::local==preferred&&i18n::English(),"font fallback preserves local preference");
+  i18n::bound=true;i18n::host=i18n::Language::Chinese;
+  check(i18n::English()&&!SetEnglish(false)&&i18n::host==i18n::Language::Chinese,"font fallback preserves Hub preference");
+  i18n::latinOnly=false;check(!i18n::English(),"Chinese resumes when supported");
+  i18n::bound=false;i18n::host=i18n::Language::None;
   check(renderHeap().find("模拟状态")!=std::string::npos,"standalone language restored");
   check(Read(state.configPath)==saved,"shared settings never change Settings.cfg");
  }

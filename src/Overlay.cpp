@@ -21,7 +21,7 @@
 #endif
 #include "State.h"
 #include "NativeInput.h"
-#include "EmbeddedFonts.h"
+#include "PanelFonts.h"
 #include "Dx12Backend.h"
 #include "GamePresentSource.h"
 #include "imgui.h"
@@ -45,6 +45,7 @@ std::atomic<bool> open{false},deviceLost{false},inputRequested{false},inputInsta
 thread_local bool ownInput=false;
 std::atomic<HWND> window{};IDXGISwapChain* bound=nullptr;
 fonts::FontChoice panelFont=fonts::Unavailable;
+fonts::Fallbacks fallbackFonts;
 ImGuiContext* gameGui=nullptr; // bound under renderMutex on each game thread
 bool commonReady=false,ready=false,is12=false;
 bool autoOpened=false;std::atomic<DWORD> messageToggleAt{0};
@@ -171,9 +172,11 @@ void CreateRtv(IDXGISwapChain* swap){if(rtv){rtv->Release();rtv=nullptr;}ID3D11T
 bool Common(HWND hwnd){
  if(commonReady)return true;
  gameGui=ImGui::CreateContext();ImGui::SetCurrentContext(gameGui);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;io.ConfigWindowsMoveFromTitleBarOnly=true;
+ fallbackFonts={};io.Fonts->UserData=&fallbackFonts;
  panelFont=fonts::LoadPanelFonts(*io.Fonts);
+ RuntimeLog("AVM panel font standalone choice=%d faces=%d englishFallback=%d",int(panelFont),io.Fonts->Fonts.Size,int(i18n::latinOnly.load()));
  if(panelFont==fonts::Unavailable){
-  RuntimeLog("Embedded panel fonts could not be loaded");
+  RuntimeLog("Panel fonts could not be loaded");
   ImGui::DestroyContext();gameGui=nullptr;return false;
  }
  ApplyPanelStyle();
@@ -259,7 +262,10 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
     }
     const bool draw=!embedded&&open;
     if(!embedded){
-     if(draw)NativeInputInitialize(window,panelFont==fonts::YaHei);
+     if(draw){
+      NativeInputInitialize(window,panelFont);
+      if(fallbackFonts.pending.any())fallbackFonts.Apply(*ImGui::GetIO().Fonts);
+     }
      ownInput=true;if(is12)dx12::NewFrame();else ImGui_ImplDX11_NewFrame();ImGui_ImplWin32_NewFrame();ownInput=false;
      auto& io=ImGui::GetIO();
      const bool focused=GetForegroundWindow()==window;

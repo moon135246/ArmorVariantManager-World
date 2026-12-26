@@ -10,9 +10,9 @@ namespace worlddiff::i18n {
 // Never persist the platform's selection over a standalone preference.
 enum class Language { None, Chinese, English };
 inline std::atomic<Language> local{Language::Chinese}, host{Language::None};
-inline std::atomic<bool> bound{};
+inline std::atomic<bool> bound{}, latinOnly{}; // A display override only, never saved.
 inline bool Managed(){return bound.load() && host.load()!=Language::None;}
-inline bool English(){return (Managed()?host.load():local.load())==Language::English;}
+inline bool English(){return latinOnly.load() || (Managed()?host.load():local.load())==Language::English;}
 
 struct Translation {std::string_view zh;const char* en;};
 inline constexpr Translation catalog[]={

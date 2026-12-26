@@ -44,7 +44,7 @@ if defined EFFECT_LIB (
   call src\shaders\BakeDx11.cmd "%OUT%"
   if errorlevel 1 exit /b 1
 )
-call src\BakeFonts.cmd "%OUT%\Fonts.res"
+rc /nologo /fo "%OUT%\Fonts.res" src\Fonts.rc
 if errorlevel 1 exit /b 1
 cl /nologo /TC /O2 /MT /W3 /c /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook third_party\safetyhook\Zydis.c /Fo:%OUT%\Zydis.obj
 if errorlevel 1 exit /b 1
@@ -53,7 +53,7 @@ cl /nologo /std:c++latest /experimental:deterministic "/pathmap:%CD%=." %PROBE_F
 third_party\safetyhook\safetyhook.cpp ^
 third_party\imgui\imgui.cpp third_party\imgui\imgui_draw.cpp third_party\imgui\imgui_tables.cpp third_party\imgui\imgui_widgets.cpp ^
 third_party\imgui\imgui_impl_dx11.cpp third_party\imgui\imgui_impl_dx12.cpp third_party\imgui\imgui_impl_win32.cpp ^
-%OUT%\Zydis.obj %OUT%\FontCodec.obj %OUT%\Fonts.res /Fo:%OUT%\ /Fe:%OUT%\WorldDiff.dll ^
+%OUT%\Zydis.obj %OUT%\Fonts.res /Fo:%OUT%\ /Fe:%OUT%\WorldDiff.dll ^
 /link /Brepro %EFFECT_LIB% d3d11.lib d3d12.lib dxgi.lib dinput8.lib dxguid.lib user32.lib gdi32.lib imm32.lib dwmapi.lib ole32.lib
 if errorlevel 1 exit /b 1
 if defined PROBE_FLAG exit /b 0

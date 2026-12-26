@@ -10,7 +10,7 @@ if errorlevel 1 exit /b 1
 if not exist build mkdir build
 call src\shaders\BakeDx11.cmd build
 if errorlevel 1 exit /b 1
-call src\BakeFonts.cmd "build\Fonts.res"
+rc /nologo /fo "build\Fonts.res" src\Fonts.rc
 if errorlevel 1 exit /b 1
 cl /nologo /TC /O2 /MT /W3 /c /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook third_party\safetyhook\Zydis.c /Fo:build\Zydis.obj
 if errorlevel 1 exit /b 1
@@ -20,7 +20,7 @@ src\SilverPipeline.cpp src\SilverGeometry.cpp src\SilverBindings.cpp src\Dx11Dis
 third_party\safetyhook\safetyhook.cpp ^
 third_party\imgui\imgui.cpp third_party\imgui\imgui_draw.cpp third_party\imgui\imgui_tables.cpp third_party\imgui\imgui_widgets.cpp ^
 third_party\imgui\imgui_impl_dx11.cpp third_party\imgui\imgui_impl_dx12.cpp third_party\imgui\imgui_impl_win32.cpp ^
-build\Zydis.obj build\FontCodec.obj build\Fonts.res /Fo:build\ /Fe:build\test_render_compat.exe ^
+build\Zydis.obj build\Fonts.res /Fo:build\ /Fe:build\test_render_compat.exe ^
 /link d3dcompiler.lib d3d11.lib d3d12.lib dxgi.lib dinput8.lib dxguid.lib user32.lib gdi32.lib imm32.lib dwmapi.lib ole32.lib
 if errorlevel 1 exit /b 1
 build\test_render_compat.exe

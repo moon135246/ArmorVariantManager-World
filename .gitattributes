@@ -17,4 +17,3 @@
 # Keep the shared sources byte-identical across both plugins.
 src/WorldUploadHeap/*.cpp text eol=lf
 src/WorldUploadHeap/*.h text eol=lf
-third_party/zstd/** text eol=lf

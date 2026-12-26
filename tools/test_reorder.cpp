@@ -37,7 +37,7 @@ void ExportFrame(const std::filesystem::path& folder){
   for(int n=0;n<list->CmdBuffer.Size;n++){if(n)output<<',';auto& c=list->CmdBuffer[n];output<<'['<<c.ElemCount<<','<<c.IdxOffset<<','<<c.VtxOffset<<','<<c.ClipRect.x<<','<<c.ClipRect.y<<','<<c.ClipRect.z<<','<<c.ClipRect.w<<']';}output<<"]}";
  }output<<"]}";
 }
-#include "../src/EmbeddedFonts.h"
+#include "../src/PanelFonts.h"
 int main(int argc,char** argv){try{
  using namespace worlddiff;using namespace worlddiff::app;namespace ui=worlddiff::overlay;
  unsigned checks=0;auto check=[&](bool good,const char* reason){++checks;if(!good)throw std::runtime_error(reason);};

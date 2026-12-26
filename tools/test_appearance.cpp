@@ -2,7 +2,7 @@
 #include "../src/Panel.cpp"
 #include "../src/NativeInput.cpp"
 #include "save_imgui_frame.inl"
-#include "../src/EmbeddedFonts.h"
+#include "../src/PanelFonts.h"
 #include <iostream>
 #include <stdexcept>
 namespace worlddiff {void RuntimeLog(const char*,...){} }
@@ -15,7 +15,7 @@ int main(int argc,char** argv){try{
  auto dir=simulateMissing ? std::filesystem::temp_directory_path()/L"WorldDiffMissingFonts" : fonts::WindowsFontDirectory();
  auto choice=fonts::LoadPanelFonts(*io.Fonts,io.Fonts->GetGlyphRangesChineseSimplifiedCommon(),dir);
  check(choice!=fonts::Unavailable,"usable panel font");
- if(simulateMissing)check(choice==fonts::Embedded,"missing YaHei uses embedded fonts");
+ if(simulateMissing)check(choice==fonts::Supplement,"missing YaHei uses verified font pack");
  unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
  auto& style=ImGui::GetStyle();style.WindowRounding=12;style.FrameRounding=6;style.FramePadding={9,6};style.ItemSpacing={10,8};style.Colors[ImGuiCol_WindowBg]={.122f,.149f,.188f,1};style.Colors[ImGuiCol_FrameBg]={.145f,.18f,.227f,1};style.Colors[ImGuiCol_CheckMark]={.33f,.72f,.78f,1};
  Model m;m.equip="pl105_0000";m.relativePath="pl\\f_equip\\pl105_0000\\body\\mod\\f_body105_0000";Target target{m.relativePath,0,true};ImRect row,checkbox,field;ImGuiID fieldId=0;char text[192]{};
@@ -32,7 +32,7 @@ int main(int argc,char** argv){try{
  io.AddMousePosEvent(-100,-100);draw(false);draw(false);exportFrame("input_idle");
  // Exercise the actual dedicated native editor while keeping its popup hidden;
  // this fixture never focuses a window or sends input to the user's game.
- HWND testOwner=CreateWindowExW(0,L"STATIC",L"WorldDiff appearance owner",WS_POPUP,100,100,900,500,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);check(testOwner!=nullptr,"create hidden native owner fixture");ui::NativeInputInitialize(testOwner,choice==fonts::YaHei);
+ HWND testOwner=CreateWindowExW(0,L"STATIC",L"WorldDiff appearance owner",WS_POPUP,100,100,900,500,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);check(testOwner!=nullptr,"create hidden native owner fixture");ui::NativeInputInitialize(testOwner,choice);
  for(int i=0;i<200&&!ui::edit;i++){pump();Sleep(5);}check(ui::edit&&ui::host,"real native editor thread initialized");check(!(GetWindowLongPtrW(ui::edit,GWL_EXSTYLE)&WS_EX_CLIENTEDGE)&&!(GetWindowLongPtrW(ui::edit,GWL_STYLE)&WS_BORDER),"native editor has no system rectangular border");
  check(ImmGetContext(ui::edit)!=nullptr,"dedicated IME context remains available");
  ui::shown=true;{std::lock_guard lock(ui::mutex);ui::session.id=fieldId;ui::session.value="圆角中文输入";ui::session.initial="初始名称";ui::session.capacity=sizeof(text);}
@@ -53,7 +53,7 @@ int main(int argc,char** argv){try{
  HDC editDC=GetDC(ui::edit);auto oldFont=SelectObject(editDC,ui::font);
  wchar_t family[LF_FACESIZE]{};GetTextFaceW(editDC,LF_FACESIZE,family);
  WORD glyphs[3]{};DWORD found=GetGlyphIndicesW(editDC,L"猎龍霞",3,glyphs,GGI_MARK_NONEXISTING_GLYPHS);
- check(wcscmp(family,choice==fonts::YaHei?L"Microsoft YaHei UI":fonts::Family)==0,"native editor selected the matching font family");
+ check(wcscmp(family,fonts::Editor(choice))==0,"native editor selected the matching font family");
  check(found==3&&glyphs[0]!=0xffff&&glyphs[1]!=0xffff&&glyphs[2]!=0xffff,"selected native font covers Chinese input");
  SelectObject(editDC,oldFont);ReleaseDC(ui::edit,editDC);
  Get().data.scale=1;draw(false);SendMessageW(ui::host,ui::kUpdate,0,0);exportFrame("input_active");

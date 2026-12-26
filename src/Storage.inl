@@ -29,7 +29,7 @@ void LoadLanguage(){
      ?i18n::Language::English:i18n::Language::Chinese;
 }
 bool SetEnglish(bool enabled){
- if(i18n::Managed())return false;
+ if(i18n::Managed()||i18n::latinOnly)return false;
  auto& s=Get();
  if(s.directory.empty()||!AtomicText(s.directory/L"Language.cfg",enabled?"en\n":"zh\n")){
   s.notice="无法保存语言设置，请检查目录权限";return false;

@@ -140,13 +140,13 @@ void CustomTargets(TransformRule& rule){
     }
    }
    ImGui::TableNextColumn();
-   const char* label=Tr("选择预设");
-   if(group)for(auto& preset:group->presets)if(target.preset==preset.id)label=preset.name.c_str();
+   std::string label=Tr("选择预设");
+   if(group)for(auto& preset:group->presets)if(target.preset==preset.id)label=PresetName(preset);
    ImGui::SetNextItemWidth(-1);
-   if(SidebarCombo("##目标预设",label)){
+   if(SidebarCombo("##目标预设",label.c_str())){
     if(group)for(auto& preset:group->presets){
      ImGui::PushID(static_cast<int>(preset.id));
-     if(ImGui::Selectable(preset.name.c_str(),preset.id==target.preset)){target.preset=preset.id;target.stockBase=false;}
+     if(ImGui::Selectable(PresetName(preset).c_str(),preset.id==target.preset)){target.preset=preset.id;target.stockBase=false;}
      ImGui::PopID();
     }
     ImGui::EndCombo();
@@ -315,7 +315,7 @@ void DrawCustomConditions(bool expanded=false){
   bool bound=false;
   for(auto& t:r->targets)if(t.preset)if(auto* group=Find(t.group)){
    for(auto& preset:group->presets)if(preset.id==t.preset){
-    ImGui::TextWrapped("%s  /  %s",GroupName(*group).c_str(),preset.name.c_str());bound=true;
+    ImGui::TextWrapped("%s  /  %s",GroupName(*group).c_str(),PresetName(preset).c_str());bound=true;
    }
   }
   if(!bound)ImGui::TextColored(muted,Tr("尚未绑定预设"));

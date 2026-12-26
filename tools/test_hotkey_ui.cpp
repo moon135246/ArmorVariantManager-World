@@ -104,7 +104,7 @@ bool KeyTrackedInvisibleButton(const char* label,const ImVec2& size,ImGuiButtonF
 #undef CollapsingHeader
 #undef InputInt
 #include "save_imgui_frame.inl"
-#include "../src/EmbeddedFonts.h"
+#include "../src/PanelFonts.h"
 namespace worlddiff::overlay {void NativeInputClose(){}void SetVisible(bool){}const char* BackendStatus(){return "shortcut UI verifier";}bool TextField(const char* label,const char* hint,char* value,size_t capacity){auto changed=ImGui::InputTextWithHint(label,hint,value,capacity);keyui::items[label]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return changed;}}
 using namespace worlddiff;using namespace worlddiff::app;namespace ui=worlddiff::overlay;
 int main(int argc,char** argv){try{

@@ -4,8 +4,9 @@
 #endif
 #include <windows.h>
 #include <cstddef>
+namespace worlddiff::fonts {enum FontChoice : int;}
 namespace worlddiff::overlay {
-void NativeInputInitialize(HWND game,bool useYaHei);
+void NativeInputInitialize(HWND game,fonts::FontChoice choice);
 void NativeInputBeginFrame();
 void NativeInputEndFrame();
 void NativeInputClose();

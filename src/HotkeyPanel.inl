@@ -121,7 +121,7 @@ void HotkeyPreview(const PresetHotkey& scheme){
    if(g&&g->scope!=scheme.scope)g=nullptr;
    auto preset=[&](uint64_t id,bool current)->std::string{
     if(!g||!id)return Tr("未选预设");
-    for(const auto& p:g->presets)if(p.id==id)return current&&p.rules!=g->working?p.name+Tr("（已修改）"):p.name;
+    for(const auto& p:g->presets)if(p.id==id)return current&&p.rules!=g->working?PresetName(p)+Tr("（已修改）"):PresetName(p);
     return Tr("预设已失效");
    };
    ImGui::TableNextRow();ImGui::TableNextColumn();
@@ -197,11 +197,11 @@ void HotkeyDraftTargets(PresetHotkey& draft){
    ImGui::EndCombo();
   }
   group=Find(target.group);
-  const char* preset=Tr("选择预设");
-  if(group)for(const auto& p:group->presets)if(p.id==target.preset)preset=p.name.c_str();
+  std::string preset=Tr("选择预设");
+  if(group)for(const auto& p:group->presets)if(p.id==target.preset)preset=PresetName(p);
   ImGui::TableNextColumn();ImGui::SetNextItemWidth(-1);
-  if(SidebarCombo("##组合预设",preset)){
-   if(group)for(const auto& p:group->presets)if(ImGui::Selectable(p.name.c_str(),p.id==target.preset))target.preset=p.id;
+  if(SidebarCombo("##组合预设",preset.c_str())){
+   if(group)for(const auto& p:group->presets)if(ImGui::Selectable(PresetName(p).c_str(),p.id==target.preset))target.preset=p.id;
    ImGui::EndCombo();
   }
   ImGui::TableNextColumn();if(Button(Tr("移除")))remove=i;

@@ -3,7 +3,7 @@
 #include "StartupNotice.h"
 #include "PanelStyle.h"
 #include "State.h"
-#include "EmbeddedFonts.h"
+#include "PanelFonts.h"
 #include "Version.h"
 #include "sdk/WorldPluginHub.h"
 #include "sdk/WorldPluginHubLanguage.h"
@@ -56,6 +56,7 @@ struct Page {
  HWND hwnd=nullptr;
  ImGuiContext* gui=nullptr;
  overlay::EmbeddedPage layout;
+ fonts::Fallbacks fallbackFonts;
  ComPtr<ID3D11Device> device;
  ComPtr<ID3D11DeviceContext> context;
  ComPtr<IDXGISwapChain> swap;
@@ -109,7 +110,10 @@ struct Page {
    auto& io=ImGui::GetIO();
    io.UserData=&layout;io.IniFilename=nullptr;
    io.ConfigFlags|=ImGuiConfigFlags_NavEnableKeyboard;
-   if(fonts::LoadPanelFonts(*io.Fonts)==fonts::Unavailable)return false;
+   fallbackFonts={};io.Fonts->UserData=&fallbackFonts;
+   const auto choice=fonts::LoadPanelFonts(*io.Fonts);
+   RuntimeLog("AVM panel font Hub choice=%d faces=%d englishFallback=%d",int(choice),io.Fonts->Fonts.Size,int(i18n::latinOnly.load()));
+   if(choice==fonts::Unavailable)return false;
    overlay::ApplyPanelStyle();
   }
   ImGui::SetCurrentContext(gui);
@@ -234,6 +238,7 @@ struct Page {
   // reaches shared DXGI hooks before the normal submission check.
   if(!software&&(width!=w||height!=h)&&OffscreenModuleLoaded())return MoveOffscreen(w,h);
   if(!PrepareTarget(w,h))return false;
+  if(fallbackFonts.pending.any())fallbackFonts.Apply(*ImGui::GetIO().Fonts);
   // Do not stall navigation behind profile I/O or hold the app lock across Present.
   {
    std::unique_lock lock(app::Get().mutex,std::try_to_lock);

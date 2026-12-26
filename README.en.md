@@ -24,6 +24,8 @@ Tested on Windows x64 with the Steam version of World 15.23.00 (build 421810), S
 
 The standalone preference lives in `WorldDiff/Language.cfg`, separate from the Hub preference. Switching languages keeps your page and edits in place. Group names, preset names and notes stay as you wrote them.
 
+The standard package includes no Chinese fonts. AVM uses local fonts, preferring Microsoft YaHei. If Chinese is unavailable, AVM temporarily uses English and preserves both language preferences. Install the [optional offline Chinese fonts](docs/OPTIONAL_FONTS.md) and restart the game to restore Chinese support.
+
 ### What else do I need?
 
 | Feature | Requirements |

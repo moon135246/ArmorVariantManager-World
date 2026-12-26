@@ -10,7 +10,7 @@ Windows x64；Visual Studio 2022／Build Tools 的“使用 C++ 的桌面开发�
 build.cmd
 ```
 
-生成 `build/WorldDiff.dll` 并复制到 `发布/nativePC/plugins/WorldDiff.dll`。编译不会自动安装到真实游戏。项目已包含实际需要的 ImGui、SafetyHook、Zydis 和 Zstandard 源码，不需要下载第三方二进制或运行重复的 Zydis 目录。
+生成 `build/WorldDiff.dll` 并复制到 `发布/nativePC/plugins/WorldDiff.dll`。编译不会自动安装到真实游戏。项目已包含实际需要的 ImGui、SafetyHook 和 Zydis 源码，不需要下载第三方二进制或运行重复的 Zydis 目录。
 
 1.4.9 独立启动提示更新使用 MSVC 19.43.34810 构建。`build.cmd` 已将编译路径映射为相对路径并启用可复现链接。按 `.gitattributes` 保留着色器文件的 LF 换行，它们会作为原始资源嵌入 DLL。使用相同工具链和源码时，可按 `发布/SHA256.txt` 核对生成文件。
 
@@ -46,11 +46,11 @@ ImGui／原生输入检查需要可交互 Windows 桌面。原生输入检查会
 
 `tools\test-profile-mismatch.cmd` 编译后运行 `build\test_profile_mismatch.exe [preview-directory]`，在临时目录模拟同装备更换材质／模型、旧 WDP 不匹配、真实面板编辑和新预设保存。检查旧文件备份、失败重试、外部修改冲突、模板导入、备份恢复、四套主题及窄窗口；可选目录输出 ImGui 绘制数据，供 `render_imgui_preview.py` 渲染。不访问游戏或个人预设。
 
-界面测试和插件共用 `src/BakeFonts.cmd`。构建时，`PackFonts.exe` 将两份完整的 Noto Sans SC 正文和粗体 OTF 合并成一个带校验的 Zstandard 帧，解压逐字节比对后再由 Windows SDK 资源编译器嵌入 DLL。替换上游字体时应同时检查 `src/FontIds.h` 中的原始长度。编译和运行都不需要额外的压缩库 DLL，安装包不包含打包器或外置字体。
+标准 DLL 和安装 ZIP 不携带中文字体。资源 311/312 与版本信息仍由 Windows SDK 资源编译器嵌入。正常路径优先使用系统微软雅黑的两种字重。缺少该字体时，优先读取可选补充包，再尝试等线、微软正黑体、黑体、宋体等本机字体。用实际图集检查内置汉字，缺少的数学减号从本机西文字体补齐。自定义分组、预设、备注和输入中的缺字会按需尝试合并本机符号、韩文或汉字字形，每个图集每类至多一次。当前 ImGui 使用 16 位字符，无法保证补充平面、彩色表情或所有自定义字符都可用。
 
-仍优先使用系统微软雅黑。只有首次读取内嵌字体时才解压，两套字重共用 16,874,504 字节的缓冲区，直至模块卸载。独立面板、Hub 和原生输入共享字体源，ImGui 上下文和图集各自独立。资源异常时沿用原有的字体不可用处理。
+可选包只需 Python 3 标准库，执行 `python tools/pack-fonts.py <新的绝对路径.zip>`。它使用源码中的完整原始 OTF 和 OFL 许可。安装位置见 [补充包说明](OPTIONAL_FONTS.md)。插件使用 Windows BCrypt 验证两份文件，只对本进程提供字体。没有可用中文字体时临时显示英文，保留本地和平台语言设置。更改字体后请重启游戏。
 
-`-Only fonts` 不创建窗口，检查原始 OTF 字节、并发读取、两种字重、中英文、ImGui 图集、GDI 内存字体和损坏数据。带窗口的原生输入检查会核对实际选中的 GDI 字体。
+`-Only fonts` 只在新临时目录使用字体副本，检查两种字重、缺少粗体、替代字体、纯西文、损坏或缺件、独立图集和 GDI 选字。可选的原生输入测试在测试程序旁解压补充包中的 `WorldDiff/Fonts` 后，运行 `test_appearance.exe --missing-font`，验证实际原生输入框。
 
 DX12 代理对象兼容性可运行 `tools\test-render-compat.cmd`，脚本编译后自动执行。它使用 WARP 和隐藏测试窗口，不读取游戏文件或个人配置。覆盖范围见 [MHWSS 兼容性说明](MHWSS_COMPATIBILITY.md)。
 

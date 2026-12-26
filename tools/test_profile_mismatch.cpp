@@ -24,7 +24,7 @@ bool TrackedCheckbox(const char* label,bool* value){bool hit=Checkbox(label,valu
 #undef InvisibleButton
 #undef Checkbox
 #include "save_imgui_frame.inl"
-#include "../src/EmbeddedFonts.h"
+#include "../src/PanelFonts.h"
 namespace worlddiff::overlay {
 void NativeInputClose(){} void SetVisible(bool){} const char* BackendStatus(){return "mismatch simulation";}
 bool TextField(const char* label,const char* hint,char* value,size_t capacity){return ImGui::InputTextWithHint(label,hint,value,capacity);}
