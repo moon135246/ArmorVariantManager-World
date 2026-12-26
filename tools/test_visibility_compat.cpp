@@ -66,16 +66,27 @@ int main(int argc,char** argv){try{
  // Keeping this separate from the one direct CALL catches missing coverage.
  const unsigned char virtualCode[]={0x53,0x48,0x83,0xec,0x20,0x49,0x8b,0xd9,0x48,0xb8,0,0,0,0,0,0,0,0,0xff,0x10,0x22,0x03,0x48,0x83,0xc4,0x20,0x5b,0xc3};
  std::memcpy(memory+0x200,virtualCode,sizeof(virtualCode));auto slotAddress=reinterpret_cast<uintptr_t>(&dispatch[0]);std::memcpy(memory+0x20a,&slotAddress,8);FlushInstructionCache(GetCurrentProcess(),memory+0x200,sizeof(virtualCode));virtualCaller=reinterpret_cast<QueryFn>(memory+0x200);
+ const bool deferred=argc>1&&!std::strcmp(argv[1],"deferred");
  Fixture f;check(Run(f,0),"unhooked native fixture");
  safetyhook::InlineHook basic,extended;if(!basicLate)basic=AddController(Basic,basicOriginal);
  if(early)extended=AddController(Extended,extendedOriginal);
- check(!visibility::Install(reinterpret_cast<uintptr_t>(memory+8),reinterpret_cast<uintptr_t>(nativeQuery),reinterpret_cast<uintptr_t>(memory+0x100+29),Filter,{}),"missing virtual dispatch coverage is rejected");
- check(visibility::Install(reinterpret_cast<uintptr_t>(memory+8),reinterpret_cast<uintptr_t>(nativeQuery),reinterpret_cast<uintptr_t>(memory+0x100+29),Filter,dispatchSlots),"direct/virtual callers and native-body hooks install");
+ const char* reason=nullptr;
+ check(!visibility::Install(reinterpret_cast<uintptr_t>(memory+8),reinterpret_cast<uintptr_t>(nativeQuery),reinterpret_cast<uintptr_t>(memory+0x100+29),Filter,{},&reason)&&reason&&!std::strcmp(reason,"missing dispatch table"),"missing virtual dispatch coverage is rejected");
+ check(visibility::Install(reinterpret_cast<uintptr_t>(memory+8),reinterpret_cast<uintptr_t>(nativeQuery),reinterpret_cast<uintptr_t>(memory+0x100+29),Filter,dispatchSlots,&reason,deferred)&&!reason,"direct/virtual callers and native-body hooks install");
  check(dispatch[0]==dispatch[1]&&dispatch[0]!=reinterpret_cast<uintptr_t>(nativeQuery),"all dispatch slots redirect without replacing their containing tables");
  MEMORY_BASIC_INFORMATION tableInfo{};VirtualQuery(tableMemory,&tableInfo,sizeof(tableInfo));check(tableInfo.Protect==PAGE_READONLY,"dispatch table page protection is restored after atomic patching");
+ if(deferred){
+  const auto site=reinterpret_cast<uintptr_t>(memory+8);
+  f={};f.hidden=true;useVirtual=true;
+  check(!Run(f,0)&&!handled,"equipment path hides while caller is deferred");
+  useVirtual=false;
+  check(Run(f,0)&&!visibility::CompleteCaller(site+1),"direct path stays native, changed site rejected");
+  check(visibility::CompleteCaller(site)&&!Run(f,0),"delayed activation restores direct coverage");
+  check(!visibility::CompleteCaller(site),"late completion is single shot");
+ }
  if(basicLate)basic=AddController(Basic,basicOriginal);
  if(!early)extended=AddController(Extended,extendedOriginal);
- check(!visibility::Install(reinterpret_cast<uintptr_t>(memory+8),reinterpret_cast<uintptr_t>(nativeQuery),reinterpret_cast<uintptr_t>(memory+0x100+29),Filter,dispatchSlots),"duplicate hook installation rejected");
+ check(!visibility::Install(reinterpret_cast<uintptr_t>(memory+8),reinterpret_cast<uintptr_t>(nativeQuery),reinterpret_cast<uintptr_t>(memory+0x100+29),Filter,dispatchSlots,&reason)&&reason&&!std::strcmp(reason,"invalid request or duplicate"),"duplicate hook installation rejected");
  for(bool virtualRoute:{false,true}){
  useVirtual=virtualRoute;
  for(bool native:{false,true})for(bool hidden:{false,true})for(bool priority:{false,true}){

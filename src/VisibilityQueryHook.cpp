@@ -43,26 +43,43 @@ bool ReplaceSlot(uintptr_t* slot,uintptr_t expected,uintptr_t value){
  return reinterpret_cast<uintptr_t>(previous)==expected;
 }
 }
-bool Install(uintptr_t callSite,uintptr_t queryEntry,uintptr_t nativeBody,ResultFilter resultFilter,std::span<uintptr_t*> dispatchSlots){
- if(callerHook||nativeHook||!callSite||!queryEntry||!nativeBody||!resultFilter||dispatchSlots.empty())return false;
- for(auto* slot:dispatchSlots)if(!slot||reinterpret_cast<uintptr_t>(slot)%alignof(uintptr_t)||*slot!=queryEntry)return false;
+bool Install(uintptr_t callSite,uintptr_t queryEntry,uintptr_t nativeBody,ResultFilter resultFilter,std::span<uintptr_t*> dispatchSlots,const char** failure,bool deferCaller){
+ if(failure)*failure=nullptr;
+ auto fail=[failure](const char* reason){if(failure)*failure=reason;return false;};
+ if(callerHook||nativeHook||!callSite||!queryEntry||!nativeBody||!resultFilter)return fail("invalid request or duplicate");
+ if(dispatchSlots.empty())return fail("missing dispatch table");
+ for(auto* slot:dispatchSlots)if(!slot||reinterpret_cast<uintptr_t>(slot)%alignof(uintptr_t)||*slot!=queryEntry)return fail("changed dispatch entry");
  auto observer=safetyhook::MidHook::create((void*)nativeBody,NativeBody,safetyhook::MidHook::StartDisabled);
- if(!observer)return false;
- auto caller=safetyhook::MidHook::create((void*)callSite,CallQuery,safetyhook::MidHook::StartDisabled);
- if(!caller||caller->original_bytes().size()!=5)return false;
+ if(!observer)return fail("prepare observer");
  auto observerOwner=std::make_unique<safetyhook::MidHook>(std::move(*observer));
- auto callerOwner=std::make_unique<safetyhook::MidHook>(std::move(*caller));
+ std::unique_ptr<safetyhook::MidHook> callerOwner;
+ if(!deferCaller){
+  auto caller=safetyhook::MidHook::create((void*)callSite,CallQuery,safetyhook::MidHook::StartDisabled);
+  if(!caller)return fail("prepare caller");
+  if(caller->original_bytes().size()!=5)return fail("unexpected caller length");
+  callerOwner=std::make_unique<safetyhook::MidHook>(std::move(*caller));
+ }
  std::vector<uintptr_t*> changed;changed.reserve(dispatchSlots.size());
  query=reinterpret_cast<QueryFn>(queryEntry);filter=resultFilter;resume=callSite+5;
- if(!observerOwner->enable())return false;
+ if(!observerOwner->enable())return fail("enable observer");
  auto restore=[&]{for(auto* slot:changed)ReplaceSlot(slot,reinterpret_cast<uintptr_t>(&DispatchQuery),queryEntry);};
  for(auto* slot:dispatchSlots){
-  if(!ReplaceSlot(slot,queryEntry,reinterpret_cast<uintptr_t>(&DispatchQuery))){restore();return false;}
+  if(!ReplaceSlot(slot,queryEntry,reinterpret_cast<uintptr_t>(&DispatchQuery))){restore();return fail("replace dispatch entry");}
   changed.push_back(slot);
  }
- if(!callerOwner->enable()){restore();return false;}
+ if(callerOwner&&!callerOwner->enable()){restore();return fail("enable caller");}
  // The plugin has process lifetime, just like the existing render/input hooks.
  dispatchHooks=std::move(changed);nativeHook=observerOwner.release();callerHook=callerOwner.release();
+ return true;
+}
+bool CompleteCaller(uintptr_t callSite){
+ if(!nativeHook||callerHook||!callSite||callSite+5!=resume||dispatchHooks.empty())return false;
+ for(auto* slot:dispatchHooks)if(*slot!=reinterpret_cast<uintptr_t>(&DispatchQuery))return false;
+ auto caller=safetyhook::MidHook::create((void*)callSite,CallQuery,safetyhook::MidHook::StartDisabled);
+ if(!caller||caller->original_bytes().size()!=5)return false;
+ auto owner=std::make_unique<safetyhook::MidHook>(std::move(*caller));
+ if(!owner->enable())return false;
+ callerHook=owner.release();
  return true;
 }
 }

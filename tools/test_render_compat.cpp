@@ -197,6 +197,45 @@ void CheckMaterial(ID3D12Device* device){
  const void* attached{};UINT size=sizeof(attached);
  Check(SUCCEEDED(root->GetPrivateData(key,&size,&attached))&&attached,"material sibling attached once via queue device");
 }
+// A simplified SPL-style owner reattaches if somebody replaced its WndProc
+// between two renderer initializations. Keep a counter instead of recursing.
+static WNDPROC previousProc{};
+static unsigned deliveries{};
+static LRESULT CALLBACK TestWindowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+ if(msg==WM_APP+9){++deliveries;return 972;}
+ return CallWindowProcW(previousProc,hwnd,msg,wp,lp);
+}
+static void CheckWindowRouting(HWND hwnd){
+ auto attach=[&]{
+  auto current=reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hwnd,GWLP_WNDPROC));
+  if(current!=TestWindowProc){
+   Check(!previousProc,"no reattachment over an intervening AVM handler");
+   previousProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hwnd,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(TestWindowProc)));
+   Check(previousProc!=nullptr,"fixture window owner attached");
+  }
+ };
+ attach();ui::window=hwnd;
+ for(unsigned cycle=0;cycle<12;++cycle){
+  hub::toggleKeys.store({});
+  Check(ui::SyncPanelMessages(hwnd)&&!ui::panelMessages,"startup or pending Hub leaves game input alone");
+  ui::SetVisible(true);
+  Check(ui::SyncPanelMessages(hwnd)&&ui::panelMessages,"standalone input only while open");
+  auto route=ui::panelMessages;
+  Check(ui::SyncPanelMessages(hwnd)&&ui::panelMessages==route,"one route per editor");
+  attach();
+  MSG m{};ui::messageToggleAt=GetTickCount()-1000;
+  Check(PostMessageW(hwnd,WM_KEYDOWN,VK_HOME,0)!=0,"post to isolated editor");
+  Check(PeekMessageW(&m,hwnd,WM_KEYDOWN,WM_KEYDOWN,PM_NOREMOVE)&&ui::Visible(),"peeking has no side effects");
+  Check(PeekMessageW(&m,hwnd,WM_KEYDOWN,WM_KEYDOWN,PM_REMOVE)&&m.message==WM_NULL&&!ui::Visible(),"standalone consumes the menu press exactly once");
+  hub::toggleKeys.store({VK_HOME,VK_F9});
+  Check(ui::SyncPanelMessages(hwnd)&&!ui::panelMessages,"Hub releases standalone input");
+  attach();
+  Check(SendMessageW(hwnd,WM_APP+9,0,0)==972&&deliveries==cycle+1,"one host delivery");
+ }
+ hub::toggleKeys.store({});
+ SetWindowLongPtrW(hwnd,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(previousProc));
+ previousProc=nullptr;ui::window=nullptr;
+}
 int main(){try{
  ComPtr<IDXGIFactory4> factory;Hr(CreateDXGIFactory1(IID_PPV_ARGS(&factory)),"factory");
  ComPtr<IDXGIAdapter> adapter;Hr(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter)),"WARP adapter");
@@ -206,23 +245,24 @@ int main(){try{
  QueueProxy queue(realQueue.Get(),device.Get());
  HWND hwnd=CreateWindowExW(0,L"STATIC",L"WorldDiff isolated render test",WS_POPUP,0,0,320,240,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
  Check(hwnd!=nullptr,"hidden test window");
+ CheckWindowRouting(hwnd);
  ui::messageToggleAt=GetTickCount()-1000;
  hub::toggleKeys.store({VK_F10,VK_F7});
  for(auto vk:{VK_F9,VK_HOME,VK_F10,VK_F7}){
-  ui::WndProc(hwnd,WM_KEYDOWN,vk,0);
+  ui::HandlePanelMessage(hwnd,WM_KEYDOWN,vk,0);
   Check(!ui::Visible(),"Hub suppresses old menu keys without toggling for its own key");
  }
  ui::SetVisible(true);
  Check(!ui::Visible(),"standalone commands cannot open a second panel");
  hub::toggleKeys.store({});
- ui::WndProc(hwnd,WM_KEYDOWN,VK_HOME,0);
+ ui::HandlePanelMessage(hwnd,WM_KEYDOWN,VK_HOME,0);
  Check(ui::Visible(),"Home still opens standalone when Hub is unavailable");
  ui::SetVisible(false);
  app::Get().data.menuKey=VK_F8;
  ui::messageToggleAt=GetTickCount()-1000;
- ui::WndProc(hwnd,WM_KEYDOWN,VK_F9,0);
+ ui::HandlePanelMessage(hwnd,WM_KEYDOWN,VK_F9,0);
  Check(!ui::Visible(),"custom menu key disables F9");
- ui::WndProc(hwnd,WM_KEYDOWN,VK_F8,0);
+ ui::HandlePanelMessage(hwnd,WM_KEYDOWN,VK_F8,0);
  Check(ui::Visible(),"saved custom key opens standalone");
  ui::SetVisible(false);
  DXGI_SWAP_CHAIN_DESC1 desc{};desc.Width=320;desc.Height=240;desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
@@ -243,7 +283,7 @@ int main(){try{
  void* table[9]{};table[8]=(void*)ForwardPresent;
  auto dispatch=[&](bool dx12Call,UINT sync){
   safetyhook::Context ctx{};ctx.rcx=(uintptr_t)&swap;ctx.rax=(uintptr_t)table;ctx.rbx=(uintptr_t)renderer.data();ctx.r12=0;
-  if(dx12Call)ui::Capture12(ctx);else ui::Capture11(ctx);
+  ui::CapturePresent(ctx,dx12Call);
   auto fn=(ui::PresentFn)((void**)ctx.rax)[8];return fn(&swap,sync,DXGI_PRESENT_TEST);
  };
  Check(dispatch(true,2)==0x1003&&forwards==1,"DX12 forwards exactly once and preserves HRESULT");
@@ -251,6 +291,24 @@ int main(){try{
  bool threadOk=false;std::thread worker([&]{threadOk=dispatch(true,5)==0x1006&&forwards==1;});worker.join();
  Check(threadOk&&forwards==2,"dispatch state is thread local");
  Check(queue.deviceRequests==0,"Present TEST creates no backend device resources");
+ {
+  uintptr_t stub=reinterpret_cast<uintptr_t>(table);
+  auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+  safetyhook::Context ctx{};
+  ctx.rcx=reinterpret_cast<uintptr_t>(&stub);ctx.r13=0x100000003ull;ctx.r15=0xff01;
+  ui::Setup12(ctx);
+  Check(ctx.rip==base+present_source::kDx12Call&&ctx.rdx==3&&ctx.r8==512&&
+      ctx.rcx==reinterpret_cast<uintptr_t>(&stub)&&ui::callOriginalPresent==ForwardPresent&&
+      ctx.rax==(uintptr_t)ui::presentDispatchTable,"DX12 setup preserves call, sync, queue source and flags");
+  uintptr_t swaps[19]{};swaps[18]=reinterpret_cast<uintptr_t>(&stub);
+  ctx.rdi=(uintptr_t)swaps;ctx.rax=2;ctx.r14=0x100000007ull;ctx.r8=0;
+  ui::Setup11(ctx);
+  Check(ctx.rip==base+present_source::kDx11Call&&ctx.rdx==7&&!ctx.r8&&
+      ctx.rcx==swaps[18]&&ui::callOriginalPresent==ForwardPresent&&
+      ctx.rax==(uintptr_t)ui::presentDispatchTable,"DX11 setup preserves indexed swap and sync");
+  auto bad=std::to_array(present_source::kDx12Setup);bad[2]^=1;
+  Check(!present_source::Matches(bad.data(),present_source::kDx12Setup),"reject changed argument setup");
+ }
 
  ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={320,240};io.DeltaTime=1.f/60;io.Fonts->AddFontDefault();
  queue.nullDevice=true;Check(!dx12::Init(&swap,&queue),"S_OK with null device rejected");Check(queue.refs==1&&swap.refs==1,"null device cleanup");queue.nullDevice=false;

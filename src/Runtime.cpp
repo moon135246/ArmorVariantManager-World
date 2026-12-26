@@ -147,7 +147,10 @@ std::vector<uintptr_t*> QueryDispatchSlots(uintptr_t module,uintptr_t target){
   const size_t size=section[i].Misc.VirtualSize;
   if(size<sizeof(uintptr_t)||size>nt->OptionalHeader.SizeOfImage||section[i].VirtualAddress>nt->OptionalHeader.SizeOfImage-size)return {};
   std::vector<unsigned char> bytes(size);SIZE_T got=0;uintptr_t start=module+section[i].VirtualAddress;
-  if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(start),bytes.data(),size,&got)||got!=size)return {};
+  if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(start),bytes.data(),size,&got)||got!=size){
+    RuntimeLog("Visibility table read failed: %zu/%zu bytes, error %lu.",got,size,GetLastError());
+    return {};
+   }
   for(size_t at=0;at+sizeof(uintptr_t)<=size;at+=sizeof(uintptr_t)){
    uintptr_t value=0;memcpy(&value,bytes.data()+at,sizeof(value));
    if(value==target)result.push_back(reinterpret_cast<uintptr_t*>(start+at));
@@ -164,36 +167,68 @@ DWORD WINAPI Start(void* arg)try{
  if(GetLastError()==ERROR_ALREADY_EXISTS){Log("Another WorldDiff104 instance is already active; duplicate DLL remains inert.");CloseHandle(mapping);return 0;}
  shared=(SharedState*)MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(SharedState));if(!shared){Log("MapViewOfFile failed");CloseHandle(mapping);return 0;}
  memset(shared,0,sizeof(SharedState));shared->magic=kMagic;shared->version=kVersion;shared->pid=GetCurrentProcessId();shared->rowCapacity=kMaxRows;shared->enabled=1;
- uintptr_t target=(uintptr_t)GetModuleHandleW(nullptr)+0x222FC90;
+ const uintptr_t target=(uintptr_t)GetModuleHandleW(nullptr)+0x222FC90;
+ const uintptr_t caller=(uintptr_t)GetModuleHandleW(nullptr)+0x26DC304;
  constexpr unsigned char tail[]={0x18,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xEC,0x20,0x45,0x0F,0xB7,0x50,0x04};
  unsigned char bytes[sizeof(tail)]{};SIZE_T got=0;
  if(!ReadProcessMemory(GetCurrentProcess(),(void*)(target+14),bytes,sizeof(bytes),&got)||got!=sizeof(bytes)||memcmp(bytes,tail,sizeof(tail))){SetMessage("Unsupported executable: visibility signature mismatch. No hook installed.",1);return 0;}
- const uintptr_t caller=(uintptr_t)GetModuleHandleW(nullptr)+0x26DC304;
  // Verified caller: save r9/r8/rcx to rbx/rbp/rdi, CALL the shared query, then
  // movzx esi,al; test al,al. Never patch an unrecognized executable layout.
  constexpr unsigned char callSignature[]={0x49,0x8B,0xD9,0x49,0x8B,0xE8,0x48,0x8B,0xF9,0xE8,0x7E,0x39,0xB5,0xFF,0x0F,0xB6,0xF0,0x84,0xC0};
- unsigned char callerBytes[sizeof(callSignature)]{};
- if(!ReadProcessMemory(GetCurrentProcess(),(void*)caller,callerBytes,sizeof(callerBytes),&got)||got!=sizeof(callerBytes)||memcmp(callerBytes,callSignature,sizeof(callSignature))){SetMessage("Unsupported executable: visibility caller signature mismatch. No hook installed.",2);return 0;}
+ auto callerMatches=[&]{
+  unsigned char callerBytes[sizeof(callSignature)]{};SIZE_T copied=0;
+  return ReadProcessMemory(GetCurrentProcess(),(void*)caller,callerBytes,sizeof(callerBytes),&copied)&&
+         copied==sizeof(callerBytes)&&!memcmp(callerBytes,callSignature,sizeof(callSignature));
+ };
+ if(!callerMatches()){SetMessage("Unsupported executable: visibility caller signature mismatch. No hook installed.",2);return 0;}
  constexpr unsigned char bodySignature[]={0x49,0x8B,0xE9,0x41,0x8B,0xC2,0x45,0x8B,0xDA};
  unsigned char bodyBytes[sizeof(bodySignature)]{};
  if(!ReadProcessMemory(GetCurrentProcess(),(void*)(target+29),bodyBytes,sizeof(bodyBytes),&got)||got!=sizeof(bodyBytes)||memcmp(bodyBytes,bodySignature,sizeof(bodySignature))){SetMessage("Unsupported executable: native visibility body signature mismatch. No hook installed.",2);return 0;}
  visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);
  auto dispatchSlots=QueryDispatchSlots((uintptr_t)GetModuleHandleW(nullptr),target);
- if(!visibility::Install(caller+9,target,target+29,FilterVisibility,dispatchSlots)){SetMessage("Visibility direct/virtual caller hook installation failed. No visibility overrides are active.",3);return 0;}
- RuntimeLog("Visibility arbitration installed: direct caller plus %zu virtual dispatch references; original vtable identities preserved.",dispatchSlots.size());
+ const char* failure=nullptr;
+ // The short direct CALL needs a nearby trampoline. SPL 0.0.8 can leave
+ // no space in range. Player equipment uses the virtual entries, which
+ // can run independently with the same native observer and priority rules.
+ auto allocator=safetyhook::Allocator::global();
+ const std::vector<uint8_t*> sites{reinterpret_cast<uint8_t*>(caller+9),reinterpret_cast<uint8_t*>(target)};
+ auto haveSpace=[&]{return allocator->allocate_near(sites,4096).has_value();};
+ bool deferred=!haveSpace();
+ if(!visibility::Install(caller+9,target,target+29,FilterVisibility,dispatchSlots,&failure,deferred)){
+  RuntimeLog("Visibility initialization failed at %s (%zu dispatch references).",failure?failure:"unknown",dispatchSlots.size());
+  SetMessage("Visibility direct/virtual caller hook installation failed. No visibility overrides are active.",3);return 0;}
+ if(deferred)RuntimeLog("Visibility: %zu virtual dispatch references ready; no nearby space, deferring direct caller and optional callbacks.",dispatchSlots.size());
+ else RuntimeLog("Visibility arbitration installed: direct caller plus %zu virtual dispatch references; original vtable identities preserved.",dispatchSlots.size());
  wchar_t gameExe[32768];GetModuleFileNameW(nullptr,gameExe,32768);
  app::Initialize(shared,pluginDirectory,std::filesystem::path(gameExe).parent_path());
  SetMessage("WorldDiff " WORLDDIFF_VERSION_TEXT " internal ready. PartsV1 ready.");InterlockedExchange(&shared->ready,1);
  if(!overlay::Install())RuntimeLog("Overlay initialization failed; visibility controls remain available to diagnostics.");
+ auto installRemaining=[&]{
 #ifdef WORLDDIFF_HEIGHT_TRIAL
- height_trial::Install();
+  height_trial::Install();
 #endif
- part_physics::Install(pluginDirectory);
+  part_physics::Install(pluginDirectory);
+ };
+ if(!deferred)installRemaining();
  ULONGLONG lastFailure=0;
+ const auto began=GetTickCount64();
+ auto nextCheck=began+500;
  for(;;){
   try{
+   if(deferred&&GetTickCount64()>=nextCheck){
+    const auto elapsed=GetTickCount64()-began;
+    nextCheck=GetTickCount64()+(elapsed<60000?500:10000);
+    if(haveSpace()){
+     deferred=false; // only resource availability is polled, never retry an installation
+     const bool complete=callerMatches()&&visibility::CompleteCaller(caller+9);
+     RuntimeLog("Visibility: space available after %llu ms, direct caller=%d.",elapsed,int(complete));
+     installRemaining();
+    }
+   }
    part_physics::Tick();
-   visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();app::shape::Poll();hub::WorkerTick();overlay::WorkerTick();
+   visualControllerLoaded.store(GetModuleHandleW(L"visual_controller_v5.dll")||GetModuleHandleW(L"MHWI-VisualControllerExtended.dll"),std::memory_order_relaxed);app::Tick();app::shape::Poll();hub::WorkerTick();
+   overlay::WorkerTick();
+   if(deferred){Sleep(100);continue;}
 #ifdef WORLDDIFF_DISSOLVE_PROBE
   dissolve_probe::Tick(pluginDirectory / L"WorldDiff");
 #endif

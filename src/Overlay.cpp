@@ -43,7 +43,7 @@ namespace {
 std::recursive_mutex renderMutex;
 std::atomic<bool> open{false},deviceLost{false},inputRequested{false},inputInstalled{false};
 thread_local bool ownInput=false;
-std::atomic<HWND> window{};WNDPROC originalWnd=nullptr;IDXGISwapChain* bound=nullptr;
+std::atomic<HWND> window{};IDXGISwapChain* bound=nullptr;
 fonts::FontChoice panelFont=fonts::Unavailable;
 ImGuiContext* gameGui=nullptr; // bound under renderMutex on each game thread
 bool commonReady=false,ready=false,is12=false;
@@ -105,24 +105,67 @@ void InstallInput(){
  if(mask!=last)RuntimeLog("Input capture async=%d keyboard=%d raw=%d direct-state=%d direct-buffer=%d cursor-warp=%d physical=%d clip=%d",a,b,c,d,e,warp,physicalOk,clip);
  last=mask;
 }
-LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
- std::lock_guard lock(renderMutex);
- if(msg==WM_KILLFOCUS||(msg==WM_ACTIVATEAPP&&!w)){std::lock_guard stateLock(app::Get().mutex);app::Get().keysAllowed=false;app::Get().keysPrimed=false;}
- bool menuKey=false,capturing=false;if(msg==WM_KEYDOWN&&!hub::OwnsPanel()){std::lock_guard stateLock(app::Get().mutex);menuKey=app::IsMenuKey((int)w,app::Get().data);capturing=app::Get().captureHotkey!=0;}
- if(msg==WM_KEYDOWN&&menuKey&&!(l&(1LL<<30))&&!Key(VK_CONTROL)){
-  if(capturing)return 0;
-  DWORD now=GetTickCount();if((DWORD)(now-messageToggleAt.load())>250){SetVisible(!open);messageToggleAt=now;}return 0;
+// SPL can reinstall its WndProc on a swap-chain resize. Inserting another
+// WndProc in between can leave both callbacks pointing to one another.
+// Never replace the game's procedure. Only the standalone editor needs
+// queued input, and only while open, on the thread of our own game HWND.
+HHOOK panelMessages=nullptr;
+HWND messageWindow=nullptr;
+bool HandlePanelMessage(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
+ if(hub::OwnsPanel())return false;
+ if(msg==WM_KEYDOWN&&!(l&(1LL<<30))&&!Key(VK_CONTROL)){
+  auto& s=app::Get();std::lock_guard stateLock(s.mutex);
+  if(app::IsMenuKey((int)w,s.data)){
+   if(!s.captureHotkey){
+    DWORD now=GetTickCount();
+    if((DWORD)(now-messageToggleAt.load())>250){SetVisible(!open);messageToggleAt=now;}
+   }
+   return true;
+  }
+  if(w==VK_ESCAPE&&s.captureHotkey){s.captureHotkey=0;s.notice="已取消快捷键录制";return true;}
  }
- if(open&&msg==WM_KEYDOWN&&w==VK_ESCAPE){std::lock_guard stateLock(app::Get().mutex);if(app::Get().captureHotkey){app::Get().captureHotkey=0;app::Get().notice="已取消快捷键录制";return 0;}}
- if(commonReady&&open){
-  ImGui::SetCurrentContext(gameGui);
-  ownInput=true;LRESULT handled=ImGui_ImplWin32_WndProcHandler(hwnd,msg,w,l);ownInput=false;
-  if(msg==WM_KEYDOWN&&w==VK_ESCAPE&&!ImGui::GetIO().WantTextInput){SetVisible(false);return 0;}
-  if(msg==WM_SETCURSOR){SetCursor(nullptr);return TRUE;}
-  if(msg==WM_INPUT)return DefWindowProcW(hwnd,msg,w,l);
-  if(handled||(msg>=WM_MOUSEFIRST&&msg<=WM_MOUSELAST)||(msg>=WM_KEYFIRST&&msg<=WM_KEYLAST))return 0;
+ if(!commonReady||!open)return false;
+ auto* previous=ImGui::GetCurrentContext();ImGui::SetCurrentContext(gameGui);
+ const bool wasOwn=ownInput;ownInput=true;
+ ImGui_ImplWin32_WndProcHandler(hwnd,msg,w,l);
+ ownInput=wasOwn;
+ const bool close=msg==WM_KEYDOWN&&w==VK_ESCAPE&&!ImGui::GetIO().WantTextInput;
+ ImGui::SetCurrentContext(previous);
+ if(close)SetVisible(false);
+ return true;
+}
+LRESULT CALLBACK PanelQueue(int code,WPARAM removed,LPARAM data){
+ if(code==HC_ACTION&&removed==PM_REMOVE&&data&&open&&!hub::OwnsPanel()){
+  auto& m=*reinterpret_cast<MSG*>(data);
+  const auto id=m.message;
+  if(m.hwnd&&m.hwnd==window&&((id>=WM_MOUSEFIRST&&id<=WM_MOUSELAST)||
+      (id>=WM_KEYFIRST&&id<=WM_KEYLAST)||id==WM_MOUSELEAVE)){
+   std::lock_guard lock(renderMutex);
+   if(open&&m.hwnd==messageWindow&&HandlePanelMessage(m.hwnd,id,m.wParam,m.lParam)){
+    // Preserve text entry when the game would ordinarily call TranslateMessage.
+    if(id==WM_KEYDOWN&&open&&m.wParam!=VK_ESCAPE)TranslateMessage(&m);
+    m.message=WM_NULL;m.wParam=0;m.lParam=0;
+   }
+  }
  }
- return originalWnd?CallWindowProcW(originalWnd,hwnd,msg,w,l):DefWindowProcW(hwnd,msg,w,l);
+ return CallNextHookEx(nullptr,code,removed,data);
+}
+// Called under renderMutex. A zero thread ID would mean a global hook.
+bool SyncPanelMessages(HWND requested){
+ if(!open||hub::OwnsPanel())requested=nullptr;
+ if(messageWindow==requested)return true;
+ if(panelMessages){
+  if(!UnhookWindowsHookEx(panelMessages))return false;
+  panelMessages=nullptr;messageWindow=nullptr;
+ }
+ if(!requested)return true;
+ DWORD pid=0;
+ const DWORD thread=GetWindowThreadProcessId(requested,&pid);
+ if(!thread||pid!=GetCurrentProcessId())return false;
+ panelMessages=SetWindowsHookExW(WH_GETMESSAGE,PanelQueue,nullptr,thread);
+ if(!panelMessages)return false;
+ messageWindow=requested;
+ return true;
 }
 void CreateRtv(IDXGISwapChain* swap){if(rtv){rtv->Release();rtv=nullptr;}ID3D11Texture2D* back=nullptr;if(SUCCEEDED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))&&back){device11->CreateRenderTargetView(back,nullptr,&rtv);back->Release();}}
 bool Common(HWND hwnd){
@@ -137,6 +180,7 @@ bool Common(HWND hwnd){
  if(!ImGui_ImplWin32_Init(hwnd)){ImGui::DestroyContext();gameGui=nullptr;return false;}commonReady=true;return true;
 }
 bool Teardown(){
+ SyncPanelMessages(nullptr);
  if(is12){if(ready&&!dx12::Shutdown())return false;}else{if(ready)ImGui_ImplDX11_Shutdown();if(rtv){rtv->Release();rtv=nullptr;}if(context11){context11->Release();context11=nullptr;}if(device11){device11->Release();device11=nullptr;}}
  if(commonReady){ImGui_ImplWin32_Shutdown();ImGui::DestroyContext();gameGui=nullptr;commonReady=false;}ready=false;bound=nullptr;return true;
 }
@@ -147,7 +191,7 @@ bool Initialize(IDXGISwapChain* swap,ID3D12CommandQueue* queue,bool dx12Call){
  if(!InstallResizeHook(swap))return false;
  window=desc.OutputWindow;if(!Common(window))return false;
  if(is12){if(!dx12::Init(swap,queue))return false;}else{if(FAILED(swap->GetDevice(IID_PPV_ARGS(&device11)))||!device11)return false;device11->GetImmediateContext(&context11);if(!context11||!ImGui_ImplDX11_Init(device11,context11))return false;CreateRtv(swap);}
- if(!originalWnd)originalWnd=(WNDPROC)SetWindowLongPtrW(window,GWLP_WNDPROC,(LONG_PTR)WndProc);
+ RuntimeLog("WorldDiff: game WndProc unchanged; Hub registered=%d",int(hub::OwnsPanel()));
  ready=true;bound=swap;RuntimeLog("In-game UI ready: %s hwnd=%p",is12?"DX12":"DX11",window.load());
  return true;
 }
@@ -208,11 +252,19 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
     }
     static bool panicPrevious=false;
     bool panic=Key(VK_CONTROL)&&Key(VK_F9)&&(GetForegroundWindow()==window||NativeInputOwnWindow(GetForegroundWindow()));if(panic&&!panicPrevious){std::lock_guard stateLock(app::Get().mutex);app::RestoreAll();}panicPrevious=panic;
+    if(!SyncPanelMessages(window.load())&&open){
+     RuntimeLog("WorldDiff: cannot route standalone panel input; closing panel.");
+     SetVisible(false);
+    }
     const bool draw=!embedded&&open;
     if(!embedded){
      if(draw)NativeInputInitialize(window,panelFont==fonts::YaHei);
      ownInput=true;if(is12)dx12::NewFrame();else ImGui_ImplDX11_NewFrame();ImGui_ImplWin32_NewFrame();ownInput=false;
-     ImGui::GetIO().MouseDrawCursor=draw;ImGui::NewFrame();
+     auto& io=ImGui::GetIO();
+     const bool focused=GetForegroundWindow()==window;
+     static bool hadFocus=true;
+     if(focused!=hadFocus){io.AddFocusEvent(focused);hadFocus=focused;}
+     io.MouseDrawCursor=draw;ImGui::NewFrame();
     }
     if(std::unique_lock stateLock(app::Get().mutex,std::try_to_lock);stateLock){auto& state=app::Get();std::array<bool,256> keys{};
      if(state.data.hotkeysEnabled||state.captureHotkey)for(int i=1;i<256;i++)keys[i]=Key(i);
@@ -269,8 +321,22 @@ void CapturePresent(safetyhook::Context& ctx,bool dx12Call){
  callGameQueue=dx12Call?present_source::QueueForCall(ctx.rbx,ctx.r12,swap):nullptr;
  ctx.rax=(uintptr_t)presentDispatchTable;
 }
-void Capture12(safetyhook::Context& ctx){CapturePresent(ctx,true);}
-void Capture11(safetyhook::Context& ctx){CapturePresent(ctx,false);}
+// Replay exactly the validated setup, then use the game's own indirect
+// call. Both short and long hook layouts resume at the same instruction.
+void Setup12(safetyhook::Context& ctx){
+ ctx.rdx=static_cast<UINT>(ctx.r13);
+ ctx.r8=(ctx.r15&0xffu)<<9;
+ ctx.rax=*reinterpret_cast<uintptr_t*>(ctx.rcx);
+ CapturePresent(ctx,true);
+ ctx.rip=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))+present_source::kDx12Call;
+}
+void Setup11(safetyhook::Context& ctx){
+ ctx.rdx=static_cast<UINT>(ctx.r14);
+ ctx.rcx=*reinterpret_cast<uintptr_t*>(ctx.rdi+ctx.rax*9*sizeof(uintptr_t));
+ ctx.rax=*reinterpret_cast<uintptr_t*>(ctx.rcx);
+ CapturePresent(ctx,false);
+ ctx.rip=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))+present_source::kDx11Call;
+}
 
 }
 #ifdef WORLDDIFF_SILVER_FLOW
@@ -291,15 +357,21 @@ bool Install(){
  const uintptr_t base=(uintptr_t)GetModuleHandleW(nullptr);
  void* dx12Call=(void*)(base+present_source::kDx12Call);
  void* dx11Call=(void*)(base+present_source::kDx11Call);
- if(!present_source::Matches(dx12Call,present_source::kDx12Signature)||
+ auto* setup12=static_cast<unsigned char*>(dx12Call)-sizeof(present_source::kDx12Setup);
+ auto* setup11=static_cast<unsigned char*>(dx11Call)-sizeof(present_source::kDx11Setup);
+ if(!present_source::Matches(setup12,present_source::kDx12Setup)||
+    !present_source::Matches(setup11,present_source::kDx11Setup)||
+    !present_source::Matches(dx12Call,present_source::kDx12Signature)||
     !present_source::Matches(dx11Call,present_source::kDx11Signature)){
   RuntimeLog("Overlay: game Present signature mismatch; no graphics hook installed.");return false;
  }
- auto h12=safetyhook::MidHook::create(dx12Call,Capture12,safetyhook::MidHook::StartDisabled);
- auto h11=safetyhook::MidHook::create(dx11Call,Capture11,safetyhook::MidHook::StartDisabled);
- if(!h12||!h11){RuntimeLog("Overlay: game Present hook creation failed.");return false;}
+ auto h12=safetyhook::MidHook::create(setup12,Setup12,safetyhook::MidHook::StartDisabled);
+ auto h11=safetyhook::MidHook::create(setup11,Setup11,safetyhook::MidHook::StartDisabled);
+ if(!h12||!h11||h12->original_bytes().size()>sizeof(present_source::kDx12Setup)||
+     h11->original_bytes().size()>sizeof(present_source::kDx11Setup)){RuntimeLog("Overlay: game Present hook creation failed.");return false;}
  if(!h12->enable()||!h11->enable())return false;
+ const size_t n12=h12->original_bytes().size(),n11=h11->original_bytes().size();
  new safetyhook::MidHook(std::move(*h12));new safetyhook::MidHook(std::move(*h11));
- RuntimeLog("Overlay: game Present hooks ready (DX12/DX11); no probe device; queue from game renderer.");return true;
+ RuntimeLog("Overlay: game Present hooks ready (DX12/DX11); setup %zu/%zu bytes, original CALL retained.",n12,n11);return true;
 }
 }

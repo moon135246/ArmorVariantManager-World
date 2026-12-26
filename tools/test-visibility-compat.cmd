@@ -16,4 +16,6 @@ if errorlevel 1 exit /b 1
 build\test_visibility_compat.exe late
 if errorlevel 1 exit /b 1
 build\test_visibility_compat.exe basic-late
+if errorlevel 1 exit /b 1
+build\test_visibility_compat.exe deferred
 exit /b %errorlevel%

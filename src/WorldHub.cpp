@@ -37,7 +37,13 @@ bool OffscreenNeeded(){
  wchar_t path[32768]{};
  const auto n=GetModuleFileNameW(nullptr,path,static_cast<DWORD>(std::size(path)));
  if(!n||n>=std::size(path))return false;
- const auto config=std::filesystem::path(path).parent_path()/L"OptiScaler.ini";
+ const auto root=std::filesystem::path(path).parent_path();
+ // SPL preloads through a game-local winmm. The Windows system DLL alone
+ // is not SPL. Older SPL renderers can also see child swap-chain calls.
+ if(GetModuleHandleW((root/L"winmm.dll").c_str())&&
+    GetFileAttributesW((root/L"nativePC/plugins/CSharp/Loader/SharpPluginLoader.runtimeconfig.json").c_str())!=INVALID_FILE_ATTRIBUTES)
+  return true;
+ const auto config=root/L"OptiScaler.ini";
  const auto attr=GetFileAttributesW(config.c_str());
  return attr!=INVALID_FILE_ATTRIBUTES&&!(attr&FILE_ATTRIBUTE_DIRECTORY);
 }

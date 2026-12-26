@@ -47,6 +47,24 @@ static bool CheckNativeDrawIdentity() {
  if (!read() || hit.mesh != 1 || hit.draw.BaseVertexLocation != -2 || hit.draw.StartIndexLocation != 6 ||
      hit.draw.IndexCountPerInstance != 6 || hit.draw.InstanceCount != 1 || hit.draw.StartInstanceLocation ||
      hit.colors != 6 || hit.depthView != 0x200 || reinterpret_cast<uintptr_t>(hit.commands) != list) return false;
+ // Resource retirement must reject a partial header or missing index
+ // without altering the last complete hit, then accept a fresh binding.
+ field(resource, 0x108, uintptr_t{});
+ if (read() || MatchingIndexObject(p) || hit.colors!=6) return false;
+ field(resource, 0x108, indexObject);
+ field(resource, 0xd0, 3u);
+ if (read()) return false;
+ field(resource, 0xd0, 2u);
+ field(resource, 0xc8, uintptr_t{});
+ if (read()) return false;
+ field(resource, 0xc8, rows);
+ auto& live=policies.models[0];
+ for(auto invalid:{uintptr_t{1},UINTPTR_MAX-size_t(8)}){
+  live.resource=invalid;field(model,0x2a0,invalid);
+  if (MatchingIndexObject(live) || read() || hit.mesh!=1) return false;
+ }
+ live.resource=p.resource;field(model,0x2a0,resource);
+ if (!read() || hit.colors!=6) return false;
  field(targets, 0x48, uint8_t{0});
  if (!read() || hit.colors != 0) return false;
  field(constants, 160, uintptr_t{0x12345});

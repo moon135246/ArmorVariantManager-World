@@ -10,6 +10,14 @@ namespace worlddiff::present_source {
 // offsets into DXGI or a third-party DLL. A mismatch leaves the overlay inert.
 inline constexpr uintptr_t kDx12Call = 0x23AA1EA;
 inline constexpr uintptr_t kDx11Call = 0x23AA337;
+// The complete argument setup ends immediately before the indirect CALL.
+// It contains no branch or call. Even a full 14-byte x64 hook fits without
+// touching the return address of a Present already in progress.
+inline constexpr unsigned char kDx12Setup[] = {
+    0x41,0x8B,0xD5, 0x45,0x0F,0xB6,0xC7, 0x41,0xC1,0xE0,0x09, 0x48,0x8B,0x01};
+inline constexpr unsigned char kDx11Setup[] = {
+    0x41,0x8B,0xD6, 0x48,0x8D,0x04,0xC0, 0x48,0x8B,0x0C,0xC7, 0x48,0x8B,0x01};
+static_assert(sizeof(kDx12Setup)==14 && sizeof(kDx11Setup)==14);
 inline constexpr unsigned char kDx12Signature[] = {
     0xFF,0x50,0x40,0xC6,0x83,0xD9,0x10,0,0,1,0x85,0xC0,0x75,0x1A,
     0x41,0xFF,0xC4,0x44,0x8D,0x78,1};

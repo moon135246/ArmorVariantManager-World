@@ -21,6 +21,25 @@ template<typename T> inline T SceneField(uintptr_t address, size_t offset) {
     return value;
 }
 
+// The owner can still point at a retiring resource. Read the renderer's
+// mesh identity and index pointer from the same checked copy. Never use
+// a partial copy or dereference a missing index object.
+inline uintptr_t MatchingIndexObject(const ModelPolicy& model) {
+    struct Header {
+        uintptr_t meshes;
+        uint32_t count;
+        unsigned char reserved[0x34];
+        uintptr_t index;
+    } h{};
+    static_assert(offsetof(Header, index) == 0x108 - 0xc8);
+    constexpr uintptr_t offset = 0xc8;
+    if (!model.resource || model.resource > UINTPTR_MAX - offset - sizeof h) return 0;
+    SIZE_T bytes = 0;
+    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(model.resource + offset),
+                           &h, sizeof h, &bytes) || bytes != sizeof h) return 0;
+    return h.meshes == model.meshes && h.count == model.materials.size() ? h.index : 0;
+}
+
 // Resolve CBModel from the actual material's VS mapping. The engine constant
 // ID is shared, while the shader register can vary by material.
 inline bool ReadSceneDraw(uintptr_t list, uintptr_t backend, uintptr_t worker, uintptr_t packet,
@@ -31,8 +50,11 @@ inline bool ReadSceneDraw(uintptr_t list, uintptr_t backend, uintptr_t worker, u
             SceneField<uintptr_t>(backend, 0x158) != packet ||
             (SceneField<unsigned char>(packet, 0) & 31) != 1) return false;
         const auto material = SceneField<uintptr_t>(packet, 0x20);
+        if (!material) return false;
         const auto shaderSet = SceneField<uintptr_t>(material, 8);
+        if (!shaderSet) return false;
         const auto vs = SceneField<uintptr_t>(shaderSet, 0);
+        if (!vs) return false;
         const auto map = SceneField<uintptr_t>(vs, 0);
         const auto count = SceneField<uint16_t>(vs, 8);
         const auto start = SceneField<uint16_t>(vs, 10);
@@ -51,12 +73,10 @@ inline bool ReadSceneDraw(uintptr_t list, uintptr_t backend, uintptr_t worker, u
         if (!p || !p->CanAnimate() || p->local != (p->actor == policies.localEntity) ||
             (p->local && !p->attached && localModelContexts[p->part].load(std::memory_order_relaxed) != owner) ||
             !p->resource || !p->meshes ||
-            SceneField<uintptr_t>(owner, 0x2a0) != p->resource ||
-            SceneField<uintptr_t>(p->resource, 0xc8) != p->meshes ||
-            SceneField<uint32_t>(p->resource, 0xd0) != p->materials.size()) return false;
-
+            SceneField<uintptr_t>(owner, 0x2a0) != p->resource) return false;
+        const auto indexObject = MatchingIndexObject(*p);
+        if (!indexObject) return false;
         const auto view = SceneField<D3D12_INDEX_BUFFER_VIEW>(backend, 0x88);
-        const auto indexObject = SceneField<uintptr_t>(p->resource, 0x108);
         const auto buffer = SceneField<uintptr_t>(indexObject, 0x60);
         if (!buffer || !view.BufferLocation || view.Format != DXGI_FORMAT_R16_UINT ||
             view.BufferLocation != SceneField<UINT64>(buffer, 0x40) ||
@@ -75,6 +95,7 @@ inline bool ReadSceneDraw(uintptr_t list, uintptr_t backend, uintptr_t worker, u
         }
         if (matched == UINT_MAX) return false;
         const auto targets = SceneField<uintptr_t>(packet, 0x10);
+        if (!targets) return false;
         SceneDraw hit{};
         hit.commands = reinterpret_cast<ID3D12GraphicsCommandList*>(list);
         hit.pipeline = SceneField<ID3D12PipelineState*>(backend, 0x108);
