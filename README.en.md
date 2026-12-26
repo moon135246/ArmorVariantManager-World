@@ -69,7 +69,7 @@ Selecting a shortcut on the left previews it. Compare each group's current and t
 - **Ctrl+F9** pauses AVM control and restores the game's visibility. The standalone startup tip disappears after about nine seconds. Turn it off in **Settings → Show startup tip**. When Hub is loaded, the Hub controls startup tips.
 - Change either Hub hotkey in the Hub settings, or remove the second one. AVM updates its settings and footer while keeping your standalone key, window size and startup preference. Only the unmodified Hub keys are reserved. **Ctrl+Home** and **Shift+F9** work with the defaults. Conflicting shortcuts pause until the conflict clears.
 - **Settings → Theme** offers **Basic**, **Classic White** (the default), **Classic Black** and **Glass**. Upgrades preserve your theme.
-- **Settings → Mesh dissolve** controls transitions on DX12. The default is **Amber crystal** with a full transition of 0.9 seconds.
+- **Settings → Mesh dissolve** controls transitions on DX12 and, in MHWI-Beta, DX11. The default is **Amber crystal** with a full transition of 0.9 seconds.
 - **Height fix** at the bottom of **Parts & materials** adjusts how high the hunter stands. Mixed outfits use the height from the legs. Turning the fix off keeps the value. **Reset** enables the fix at 0 cm. Both settings travel with the armor file and exported templates.
 - **Settings → Compatibility → Prioritize AVM over transformation plugins** is on by default. AVM controls visibility for matched armor. Turn it off to let `visual_controller_v5.dll` or MHWI-VisualControllerExtended 1.4.0 decide visibility for the meshes they control. AVM still handles the rest. See [compatibility details](docs/VISUAL_CONTROLLER_COMPATIBILITY.md).
 
@@ -83,7 +83,7 @@ Selecting a shortcut on the left previews it. Compare each group's current and t
 
 **Why didn't my shortcut fire?** Check that shortcuts are enabled, conditions are off, the shortcut itself is enabled, and the armor matches. Hotkeys pause while the panel is open, during text entry or outfit changes, when the game loses focus, on the save selection screen and while AVM is paused.
 
-**Will this change another player's files?** All effects are local. Hunters wearing matching pieces use your local presets, with conditions evaluated for each hunter. NPCs registered by a compatible World Makeover build follow base presets. Both support DX12 mesh dissolves. The panel always edits your own hunter.
+**Will this change another player's files?** All effects are local. Hunters wearing matching pieces use your local presets, with conditions evaluated for each hunter. NPCs registered by a compatible World Makeover build follow base presets. Both support DX12 mesh dissolves. MHWI-Beta also supports triangle-based DX11 dissolves. Colored edges require matching MOD3 geometry and a compatible material. The panel always edits your own hunter.
 
 **The loader says `[custom-name-color] 创建Hook失败`.** This message comes from the name color plugin. For an AVM startup issue, include the current session from `nativePC/plugins/WorldDiff104.log` and the exception code, faulting module and offset from the Windows Application event log.
 

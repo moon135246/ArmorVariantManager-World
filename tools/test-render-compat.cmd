@@ -14,7 +14,7 @@ cl /nologo /TC /O2 /MT /W3 /c /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithi
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++latest /DWORLDDIFF_SILVER_FLOW /Isrc /DIMGUI_USER_CONFIG=\"ImGuiConfig.h\" /utf-8 /O2 /MT /W4 /WX /EHsc /D WIN32_LEAN_AND_MEAN /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook /Ithird_party\imgui ^
 tools\test_render_compat.cpp src\State.cpp src\Profiles.cpp src\ModelCatalog.cpp src\NativeInput.cpp src\Transform.cpp src\TransformSlots.cpp src\PlayerState.cpp src\Multiplayer.cpp src\Dx12Backend.cpp src\SceneRenderer.cpp ^
-src\SilverPipeline.cpp src\SilverGeometry.cpp src\SilverBindings.cpp ^
+src\SilverPipeline.cpp src\SilverGeometry.cpp src\SilverBindings.cpp src\Dx11Dissolve.cpp ^
 third_party\safetyhook\safetyhook.cpp ^
 third_party\imgui\imgui.cpp third_party\imgui\imgui_draw.cpp third_party\imgui\imgui_tables.cpp third_party\imgui\imgui_widgets.cpp ^
 third_party\imgui\imgui_impl_dx11.cpp third_party\imgui\imgui_impl_dx12.cpp third_party\imgui\imgui_impl_win32.cpp ^

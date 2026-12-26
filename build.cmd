@@ -38,6 +38,7 @@ if /i "%~1"=="dissolve-beta" (
   set "OUT=build\dissolve-beta"
   set "PROBE_FLAG=/DWORLDDIFF_DISSOLVE_PROBE"
 )
+if defined EFFECT_LIB set "PROBE_SOURCE=%PROBE_SOURCE% src\Dx11Dissolve.cpp"
 if not exist "%OUT%" mkdir "%OUT%"
 rc /nologo /fo %OUT%\Fonts.res src\Fonts.rc
 if errorlevel 1 exit /b 1

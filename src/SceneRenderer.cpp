@@ -4,6 +4,7 @@
 #include "Overlay.h"
 #ifdef WORLDDIFF_SILVER_FLOW
 #include "SilverFlow.h"
+#include "Dx11Dissolve.h"
 #endif
 #include "safetyhook.hpp"
 #ifdef WORLDDIFF_DISSOLVE_PROBE
@@ -162,7 +163,10 @@ bool RecordCoverage(const dissolve::SceneDraw& h,const ModelPolicy& live,const F
     return true;
 }
 }
-void NextFrame(bool dx12) {
+void NextFrame(bool dx12,[[maybe_unused]] ID3D11Device* device11) {
+#ifdef WORLDDIFF_SILVER_FLOW
+    if(!dx12)dx11_dissolve::NextFrame(device11);
+#endif
     const auto policies=renderPolicies.load(std::memory_order_acquire);
     const auto tick=GetTickCount();
     if (!dx12 || !policies || !policies->enabled || !policies->dissolveEnabled || !policies->Fresh(tick)) {
@@ -184,7 +188,14 @@ void NextFrame(bool dx12) {
     currentFrame.store(std::move(next),std::memory_order_release);
 }
 bool Admit(const ModelPolicy& owner,unsigned row,bool shown,bool resolved,bool controllerWins) {
-    if (!rendererInstalled.load(std::memory_order_acquire) || !owner.observations || row>=owner.hidden.size())return resolved;
+    if (!rendererInstalled.load(std::memory_order_acquire)){
+#ifdef WORLDDIFF_SILVER_FLOW
+        return dx11_dissolve::Admit(owner,row,shown,resolved,controllerWins);
+#else
+        return resolved;
+#endif
+    }
+    if (!owner.observations || row>=owner.hidden.size())return resolved;
     auto& observed=owner.observations[row];
     const auto now=GetTickCount();
     if(controllerWins) { observed.controllerTick.store(now,std::memory_order_relaxed);return resolved; }
@@ -376,6 +387,7 @@ void Tick([[maybe_unused]] const std::filesystem::path& folder) {
     ReportTargets();
     ReportSubmissions();
 #ifdef WORLDDIFF_SILVER_FLOW
+    dx11_dissolve::Tick(folder);
     silver::PrepareModels(folder.parent_path().parent_path());
 #endif
     bool wanted=bool(currentFrame.load(std::memory_order_acquire));

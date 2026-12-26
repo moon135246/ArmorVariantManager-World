@@ -22,6 +22,7 @@ struct PartLease {
 enum class DrawRoute : unsigned { None, Model, UV, SilverBand, Sorted, Native, Count };
 struct MeshObservation {
  std::atomic<bool> seen{};
+ std::atomic<uintptr_t> dx11Index{};
 #ifdef WORLDDIFF_SILVER_FLOW
  std::atomic<unsigned> silverStages{};
  std::atomic<unsigned> amberStages{};

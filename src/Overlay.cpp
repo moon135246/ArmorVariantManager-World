@@ -181,6 +181,7 @@ bool Common(HWND hwnd){
 }
 bool Teardown(){
  SyncPanelMessages(nullptr);
+ if(!is12)worlddiff::scene_renderer::NextFrame(false);
  if(is12){if(ready&&!dx12::Shutdown())return false;}else{if(ready)ImGui_ImplDX11_Shutdown();if(rtv){rtv->Release();rtv=nullptr;}if(context11){context11->Release();context11=nullptr;}if(device11){device11->Release();device11=nullptr;}}
  if(commonReady){ImGui_ImplWin32_Shutdown();ImGui::DestroyContext();gameGui=nullptr;commonReady=false;}ready=false;bound=nullptr;return true;
 }
@@ -216,7 +217,7 @@ HRESULT WINAPI Present(IDXGISwapChain* swap,UINT sync,UINT flags){
 #ifdef WORLDDIFF_HANDOFF_TRIAL
     if(is12)worlddiff::scene_handoff::NextFrame();
 #endif
-    worlddiff::scene_renderer::NextFrame(is12);
+    worlddiff::scene_renderer::NextFrame(is12,device11);
     const bool embedded=hub::OwnsPanel();
     // Keep a coherent snapshot if the worker holds the state lock for a frame.
     static bool noticeReady=false,noticeEnabled=false;

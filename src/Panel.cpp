@@ -617,7 +617,7 @@ void SettingsPanel(){
  ImGui::Separator();SectionTitle(Tr("网格溶解"));
  ImGui::BeginDisabled(!s.storageReady);
  if(SidebarCheckbox(Tr("启用网格溶解"),&s.data.dissolveEnabled) && !SaveSettings())s.data.dissolveEnabled=!s.data.dissolveEnabled;
- Tip(Tr("DX12 下，本机猎人、匹配的队友和外观管理器接入的 NPC 会分别播放网格显隐动画。"));
+ Tip(Tr("DX11 和 DX12 下，本机猎人、匹配的队友和外观管理器接入的 NPC 可分别播放网格显隐动画。DX11 按三角形过渡，材质不兼容时省略彩色边缘。"));
  ImGui::BeginDisabled(!s.data.dissolveEnabled);
  ImGui::SetNextItemWidth(std::min(S(210),ImGui::GetContentRegionAvail().x*.55f));
  if(SidebarCombo(Tr("溶解风格"),Tr(dissolve::StyleNames[static_cast<int>(s.data.dissolveStyle)]))){

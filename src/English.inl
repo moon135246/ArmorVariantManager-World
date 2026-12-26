@@ -46,7 +46,7 @@
  {"2档 · 黄刃／二灯","2 · Yellow / 2 extracts"},
  {"3档 · 红刃／三灯","3 · Red / 3 extracts"},
  {"?##陷地说明","?##陷地说明"},
- {"DX12 下，本机猎人、匹配的队友和外观管理器接入的 NPC 会分别播放网格显隐动画。","In DX12, each hunter, matched teammate and NPC linked by World Makeover has separate visibility transitions."},
+ {"DX11 和 DX12 下，本机猎人、匹配的队友和外观管理器接入的 NPC 可分别播放网格显隐动画。DX11 按三角形过渡，材质不兼容时省略彩色边缘。","DX11 and DX12 support separate transitions for your hunter, matched teammates and World Makeover NPCs. DX11 dissolves triangles and omits the colored edge on unsupported materials."},
  {"DX12 临时上传缓冲","DX12 upload buffer"},
  {"DirectX 12 · 游戏命令队列","DirectX 12 · Game queue"},
  {"ID %d 同组只采用第一条命中的规则。数字越小越优先。","ID %d uses the first match in the group. Lower numbers take priority."},
