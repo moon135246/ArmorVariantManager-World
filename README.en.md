@@ -51,7 +51,7 @@ For example, a *Jacket* group can have *Open* and *Closed* presets. Each can sho
 
 By default, **Free adjustment** links relative keys with the same name on the same set. The main slider adjusts all linked meshes. Expand the entry to override individual meshes. Older presets retain their per-mesh values. Both the main list and the member picker show **Uncategorized** keys. Only **Face** and **Expression** start hidden. Filters change the list view only.
 
-Files with shape key members use WDP 151 and need a version of AVM that supports shared groups. Older WDP files and existing SKS bindings still work. If you return to 2.0.2, restore your old presets. See [Shape key integration](发布/nativePC/plugins/WorldDiff/形态键联动.md) (Chinese).
+Files with shape key members use WDP 151 and need a version of AVM that supports shared groups. Older WDP files and existing SKS bindings still work. If you return to 2.0.2, restore your old presets. See [Shape key integration](发布/nativePC/plugins/WorldDiff/ShapeKeys.en.md).
 
 ### Switch several groups with one shortcut
 
@@ -102,7 +102,7 @@ In **Conditions**, select a condition on the left and assign a group and preset 
 - **Single** uses the condition type selected on the left for the current armor.
 - **Parallel** runs the checked types together. Lower numbers take priority. **View** lets you edit a type without changing its priority or enabling it.
 
-For a custom rule, open **Conditions → Custom rules → New rule**. Build an expression from the menus or enter `drawn && hp <= 50`. This matches a hunter with a drawn weapon and no more than 50% health. Choose a group and target preset, then click **Save rule**. **Latch** keeps the result until reset. See [custom conditions](发布/nativePC/plugins/WorldDiff/自定义变身.md) (Chinese).
+For a custom rule, open **Conditions → Custom rules → New rule**. Build an expression from the menus or enter `drawn && hp <= 50`. This matches a hunter with a drawn weapon and no more than 50% health. Choose a group and target preset, then click **Save rule**. **Latch** keeps the result until reset. See [custom conditions](发布/nativePC/plugins/WorldDiff/CustomConditions.en.md).
 
 AVM checks the equipped local MOD3 models when you open the panel. It recognizes basic sheathe/draw IDs 30–31 and Spirit Gauge/Insect Glaive extract IDs 32–35. You can also select advanced rules by ID. AVM reads `nativePC/plugins/MHWI-VisualControllerExtended.ini` without modifying it. When the file is absent, it offers the built-in 1.4.0 rules.
 
