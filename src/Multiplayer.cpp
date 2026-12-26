@@ -36,11 +36,11 @@ uint64_t DrawSignature(const Model& model,uint64_t stamp){
   for(int i=at;i<end;++i)stamp=(stamp^mesh.raw[i])*1099511628211ull;
  return stamp;
 }
-ActorModel RuntimeModel(uintptr_t resource,const std::string& path,DWORD now,const PartLease* lease=nullptr){
+ActorModel RuntimeModel(uintptr_t resource,const std::string& path,DWORD now,const PartLease* lease=nullptr,bool recheck=false){
  auto& cache=models[{resource,path}];ModelTables tables;
  if(!ReadModelTables(resource,tables)){cache={};return {};}
  const auto& value=cache.value;
- if(!value.model||(lease&&static_cast<LONG>(lease->created-cache.checked)>0)||value.meshes!=tables.meshes||value.names!=tables.names||
+ if(!value.model||(recheck&&cache.checked!=now)||(lease&&static_cast<LONG>(lease->created-cache.checked)>0)||value.meshes!=tables.meshes||value.names!=tables.names||
     value.model->materials.size()!=tables.materials||value.model->meshes.size()!=tables.count||now-cache.checked>=1000){
   Model model;cache.checked=now;
   if(!ReadRuntimeModel(resource,path,model,&tables)){cache.value={};return {};}
@@ -82,21 +82,21 @@ static void UpdateDissolves(RenderPolicies& next,const RenderPolicies* previous)
   }
  }
 }
-std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::vector<ActorFrame>& frames,const OutfitSnapshot& local,const Document& document,const TransformRuntime& localTransform,const std::set<std::string>& allowedScopes,uint64_t generation,DWORD now,bool trackDissolve,shape::Scene* shapes){
+std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::vector<ActorFrame>& frames,const OutfitSnapshot& local,const Document& document,const TransformRuntime& localTransform,const std::set<std::string>& allowedScopes,uint64_t generation,DWORD now,bool trackDissolve,shape::Scene* shapes,const RenderPolicies* npcOnly){
  if(shapes)shapes->clear();
  auto result=std::make_shared<RenderPolicies>();result->tick=now;result->dissolveEnabled=trackDissolve&&document.dissolveEnabled;result->dissolveMs=static_cast<unsigned>(std::clamp(document.dissolveMs,50,10000));result->localEntity=local.entity;result->enabled=document.enabled;result->worldDiffPriority=document.worldDiffPriority;peers=matched=0;
  result->dissolveStyle=document.dissolveStyle;
  if(epoch!=generation){actors.clear();previousDissolvePolicies.reset();epoch=generation;}
  if(!result->dissolveEnabled || !document.enabled)previousDissolvePolicies.reset();
  const ActorFrame* localFrame=nullptr;for(auto& frame:frames)if(frame.instance.local&&frame.instance.outfit.entity==local.entity){localFrame=&frame;break;}
- if(!local.ready||!localFrame){actors.clear();previousDissolvePolicies.reset();return result;}
+ if(!npcOnly&&(!local.ready||!localFrame)){actors.clear();previousDissolvePolicies.reset();return result;}
  result->acceptParts=document.enabled&&!local.savePreview;
  const TransformRuntime noTransform{};
  std::set<Key> alive;std::set<uintptr_t> contexts;std::map<uintptr_t,size_t> owners;
  for(auto& frame:frames)if(frame.instance.outfit.ready)for(auto ctx:frame.instance.outfit.contexts)if(ctx)owners[ctx]++;
  for(auto& frame:frames){
   auto& instance=frame.instance;auto& outfit=instance.outfit;bool isLocal=instance.local&&outfit.entity==local.entity;
-  if(!outfit.ready||(!isLocal&&(local.savePreview||instance.local||outfit.entity==local.entity)))continue;
+  if((npcOnly&&!frame.npc)||!outfit.ready||(!isLocal&&(local.savePreview||instance.local||outfit.entity==local.entity)))continue;
   if(!isLocal&&!frame.npc&&(!instance.record||frame.player.entity!=outfit.entity))continue;
   if(!isLocal&&!frame.npc)peers++;
   Key key{outfit.entity,instance.record,instance.token,instance.container};ActorRuntime* actor=nullptr;
@@ -112,9 +112,9 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
    // Decide by part. One unworn or incompatible piece cannot disqualify
    // the compatible pieces from the same equipment series.
    const bool shared=allowedScopes.contains(scope)&&((isLocal&&!attached)||
-     std::any_of(localFrame->models.begin(),localFrame->models.end(),[&](const auto& m){
+     (localFrame&&std::any_of(localFrame->models.begin(),localFrame->models.end(),[&](const auto& m){
       return m.model&&m.model->relativePath==model.relativePath&&(m.model==source.model||Stamp(m)==Stamp(source));
-     })||frame.verifiedParts.contains({model.relativePath,Stamp(source)}));
+     }))||frame.verifiedParts.contains({model.relativePath,Stamp(source)}));
    if(isLocal&&shared)return {&document,&localTransform};
    // NPCs follow the working preset. They never sample hunter memory,
    // inherit a hunter's HP/action latch or acquire an editor selection.
@@ -240,7 +240,12 @@ std::shared_ptr<const RenderPolicies> PlayerPolicyController::Build(const std::v
  }
  std::erase_if(actors,[&](auto& item){return !alive.count(item.first);});
  std::sort(result->models.begin(),result->models.end(),[](auto& a,auto& b){return a.context<b.context;});
- if(result->dissolveEnabled && result->enabled) {
+ if(npcOnly){
+  result->holdingNpcs=result->recheckedNpcs=!result->models.empty();
+  result->acceptParts=result->holdingNpcs;
+  result->holdStarted=npcOnly->holdStarted;
+  result->dissolveEnabled=document.dissolveEnabled;
+ }else if(result->dissolveEnabled && result->enabled) {
   UpdateDissolves(*result,previousDissolvePolicies.get());
   previousDissolvePolicies=result;
  }
@@ -295,10 +300,25 @@ void MatchPart(ActorFrame& frame,const ActorModel& source,bool attached,DWORD no
  if(!attached||(!working.empty()&&cache.value->revision==working))frame.profiles[{path,stamp}]=cache.value;
  else if(shape::requested)frame.shapeProfiles[{path,stamp}]=cache.value;
 }
-void AddAttachments(std::vector<ActorFrame>& frames,DWORD now,std::set<ResourceKey>& usedModels,std::set<std::string>& usedProfiles){
+bool RecentNpcSubmission(const PartLease& lease,DWORD now,DWORD started){
+ const auto seen=lease.seen.load(std::memory_order_acquire);
+ // The producer may have refreshed after the worker sampled its own clock.
+ return lease.active.load(std::memory_order_acquire)&&static_cast<LONG>(seen-started)>0&&
+        static_cast<LONG>(now-seen)<static_cast<LONG>(RenderPolicies::npcRefreshMs);
+}
+void AddAttachments(std::vector<ActorFrame>& frames,DWORD now,std::set<ResourceKey>& usedModels,std::set<std::string>& usedProfiles,
+                    const RenderPolicies* prior=nullptr){
  const auto pending=parts::Snapshot(now);
  for(const auto& [ctx,input]:pending){
   const auto& item=input->item;
+  const auto* previous=prior?prior->Find(ctx):nullptr;
+  if(prior){
+   // Only the exact original NPC mount can bridge a local change. A new
+   // serial or omitted context invalidates the old lease even at the same address.
+   if(item.kind!=1||!previous||!previous->npc||!previous->attached||
+      previous->registration!=input->lease||!RecentNpcSubmission(*input->lease,now,prior->holdStarted)||
+      !PolicyOwnerMatches(*previous,prior->localEntity))continue;
+  }
   uintptr_t ctrl{};
   if(!AttachmentOwner(item.kind,item.actor,ctx,item.resource,item.part,ctrl)||ctrl!=input->lease->controller)continue;
   auto owner=std::find_if(frames.begin(),frames.end(),[&](auto& frame){return frame.instance.outfit.entity==item.actor;});
@@ -310,11 +330,34 @@ void AddAttachments(std::vector<ActorFrame>& frames,DWORD now,std::set<ResourceK
   }
   if((item.kind==1)!=owner->npc||(item.kind==2)!=owner->instance.local)continue;
   usedModels.emplace(item.resource,item.path);
-  auto source=RuntimeModel(item.resource,item.path,now,input->lease.get());
+  auto source=RuntimeModel(item.resource,item.path,now,input->lease.get(),prior!=nullptr);
   if(!source.model||Stamp(source)!=item.signature||source.model->meshes.size()!=item.count)continue;
+  if(prior){
+   if(source.geometry!=previous->geometrySignature||source.meshes!=previous->meshes||
+      source.names!=previous->names||!PolicyOwnerMatches(*previous,prior->localEntity))continue;
+   // The last accepted local model is only a reference for WDP matching.
+   // Never issue a hunter policy from that model while it is being replaced.
+   for(const auto& local:Get().acceptedModels)
+    if(local.model&&local.model->relativePath==item.path&&local.stamp==item.signature)
+     owner->verifiedParts.emplace(item.path,item.signature);
+  }
   MatchPart(*owner,source,true,now,usedProfiles);
   owner->attachments.push_back({std::move(source),input});
  }
+}
+// A stable pending snapshot proves local equipment is being rebuilt. Do not
+// turn a missing actor, blocked save, preview, or prolonged stall into a renewal.
+bool RecheckNpcs(const State& s,const RenderPolicies* prior,DWORD now){
+ const auto& next=s.pendingOutfit;
+ return s.outfitChanging&&s.storageReady&&s.data.enabled&&!s.conflict&&!s.retrySave&&
+        !s.outfit.savePreview&&next.ready&&!next.savePreview&&next.entity&&next.entity==s.outfit.entity&&
+        (!s.outfit.ready||next.contexts!=s.outfit.contexts||next.resources!=s.outfit.resources||next.paths!=s.outfit.paths)&&
+        now-s.outfitSince<RenderPolicies::npcHoldMs&&prior&&prior->enabled&&prior->acceptParts&&
+        prior->holdingNpcs&&prior->localEntity==next.entity&&prior->Fresh(now)&&
+        now-prior->holdStarted>=RenderPolicies::npcRefreshMs&&
+        std::any_of(prior->models.begin(),prior->models.end(),[&](const auto& p){
+         return p.npc&&p.registration&&RecentNpcSubmission(*p.registration,now,prior->holdStarted);
+        });
 }
 // The local outfit debounce is not a scene change. Retain only the last
 // verified NPC endpoints for a bounded window, never hunter state, old
@@ -323,6 +366,7 @@ std::shared_ptr<const RenderPolicies> HoldNpcs(const State& s,DWORD now){
  if(!s.outfitChanging||!s.storageReady||!s.data.enabled||s.outfit.savePreview||s.pendingOutfit.savePreview)return {};
  const auto prior=renderPolicies.load(std::memory_order_acquire);
  if(!prior||!prior->Fresh(now)||!prior->acceptParts||!prior->enabled||!prior->localEntity||
+    (prior->holdingNpcs&&now-prior->holdStarted>=RenderPolicies::npcHoldMs)||
     prior->localEntity!=s.outfit.entity||(s.pendingOutfit.entity&&s.pendingOutfit.entity!=prior->localEntity))return {};
  auto held=std::make_shared<RenderPolicies>();
  held->tick=now;held->localEntity=prior->localEntity;held->worldDiffPriority=s.data.worldDiffPriority;
@@ -356,7 +400,7 @@ void HoldShapePlans(shape::Scene& prior,const RenderPolicies& held){
 }
 void ResetPlayerPolicies(){
  shape::scene.clear();
- renderPolicies.store({},std::memory_order_release);parts::Clear();
+ parts::Publish({});
  controller={};models.clear();profiles.clear();verified.clear();
 }
 void UpdatePlayerPolicies(){
@@ -390,19 +434,25 @@ void UpdatePlayerPolicies(){
    frames.push_back(std::move(frame));
   }
  }
- if(outfit.ready&&!outfit.savePreview&&s.data.enabled)AddAttachments(frames,now,usedModels,usedProfiles);
+ auto last=s.outfitChanging?renderPolicies.load(std::memory_order_acquire):nullptr;
+ const bool recheck=RecheckNpcs(s,last.get(),now);
+ if(recheck)AddAttachments(frames,now,usedModels,usedProfiles,last.get());
+ else if(outfit.ready&&!outfit.savePreview&&s.data.enabled)AddAttachments(frames,now,usedModels,usedProfiles);
  std::set<std::string> allowed;for(auto& scope:s.loadedScopes)if(!s.blockedScopes.count(scope))allowed.insert(scope);
  const bool trackDissolve=s.data.dissolveEnabled;
- auto snapshot=controller.Build(frames,outfit,s.data,s.transform,allowed,s.transformEpoch,now,trackDissolve,shape::requested?&shape::scene:nullptr);
- if(!snapshot->acceptParts){
+ auto snapshot=controller.Build(frames,outfit,s.data,s.transform,allowed,s.transformEpoch,now,
+                                trackDissolve&&!recheck,shape::requested&&!recheck?&shape::scene:nullptr,recheck?last.get():nullptr);
+ if(recheck){
+  // Existing shape commands keep their original absolute deadline.
+  if(now-last->holdStarted<RenderPolicies::npcHoldMs)HoldShapePlans(prior,*snapshot);
+ }else if(!snapshot->acceptParts){
   if(auto held=HoldNpcs(s,now)){
    HoldShapePlans(prior,*held);
    snapshot=std::move(held);
   }
-  else parts::Clear();
  }
  s.peerCount=controller.peers;s.matchedPeers=controller.matched;
- renderPolicies.store(std::move(snapshot),std::memory_order_release);
+ parts::Publish(std::move(snapshot));
  std::erase_if(verified,[&](const auto& entry){return !s.loadedScopes.contains(Equip(entry.first.first));});
  std::erase_if(models,[&](auto& value){return !usedModels.count(value.first);});std::erase_if(profiles,[&](auto& value){return !usedProfiles.count(value.first);});
 }

@@ -20,6 +20,18 @@ static void Clear(){
  std::lock_guard lock(gate);
  RetireAll();
 }
+// Retire the intake in the same critical section as the worker publishes
+// an unavailable frame. A racing heartbeat must not clear a newer session
+// or put a just-retired attachment back into the next scene.
+static void Publish(std::shared_ptr<const RenderPolicies> frame){
+ // Let the previous snapshot release its models outside the submission lock.
+ std::shared_ptr<const RenderPolicies> old;
+ {
+  std::lock_guard lock(gate);
+  if(!frame||!frame->acceptParts)RetireAll();
+  old=renderPolicies.exchange(std::move(frame),std::memory_order_acq_rel);
+ }
+}
 static Batch Snapshot(DWORD now){
  std::lock_guard lock(gate);
  std::erase_if(incoming,[&](const auto& it){
@@ -49,10 +61,10 @@ static bool ReadHeader(const void* source,WorldDiffPartV1& item){
  return true;
 }
 static uint32_t Submit(const WorldDiffPartV1* items,uint32_t count,uint32_t stride){
+ std::lock_guard lock(gate);
  auto frame=renderPolicies.load(std::memory_order_acquire);
  const bool ready=Ready(frame,GetTickCount());
- if(!ready||!count){Clear();return ready?1u:0u;}
- std::lock_guard lock(gate);
+ if(!ready||!count){RetireAll();return ready?1u:0u;}
  // On a rejected full batch the caller immediately returns to its fallback.
  // Do not leave the previous mask active alongside it.
  auto reject=[]()->uint32_t{RetireAll();return 0;};

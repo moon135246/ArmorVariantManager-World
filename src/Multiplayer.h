@@ -36,7 +36,7 @@ class PlayerPolicyController {
 public:
  size_t peers=0,matched=0;
  size_t RuntimeCount()const{return actors.size();}
- std::shared_ptr<const RenderPolicies> Build(const std::vector<ActorFrame>&,const OutfitSnapshot& local,const Document&,const TransformRuntime&,const std::set<std::string>& allowedScopes,uint64_t generation,DWORD now,bool trackDissolve=false,shape::Scene* shapes=nullptr);
+ std::shared_ptr<const RenderPolicies> Build(const std::vector<ActorFrame>&,const OutfitSnapshot& local,const Document&,const TransformRuntime&,const std::set<std::string>& allowedScopes,uint64_t generation,DWORD now,bool trackDissolve=false,shape::Scene* shapes=nullptr,const RenderPolicies* npcOnly=nullptr);
 };
 void UpdatePlayerPolicies();
 void ResetPlayerPolicies();

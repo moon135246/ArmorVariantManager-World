@@ -71,7 +71,14 @@ struct RenderPolicies {
  bool holdingNpcs=false;
  DWORD holdStarted=0;
  static constexpr DWORD npcHoldMs=750;
- bool Fresh(DWORD now)const{return now-tick<1500&&(!holdingNpcs||now-holdStarted<npcHoldMs);}
+ // A newly evaluated NPC-only frame may bridge a local equipment rebuild.
+ // A copied mask or a producer heartbeat alone never moves the hold deadline.
+ bool recheckedNpcs=false;
+ static constexpr DWORD npcRefreshMs=300;
+ bool Fresh(DWORD now)const{
+  return now-tick<1500&&(!holdingNpcs||now-holdStarted<npcHoldMs||
+                         (recheckedNpcs&&now-tick<npcRefreshMs));
+ }
  const ModelPolicy* Find(uintptr_t ctx)const{
   auto it=std::lower_bound(models.begin(),models.end(),ctx,[](auto& p,uintptr_t value){return p.context<value;});
   return it!=models.end()&&it->context==ctx?&*it:nullptr;

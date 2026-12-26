@@ -57,8 +57,14 @@ void ReportTargets(){
         }
     }
     static std::array<unsigned,6> previous{};
-    static bool holding=false;
+    static bool holding=false,rechecked=false;
     const bool held=frame&&frame->holdingNpcs;
+    const bool live=held&&frame->recheckedNpcs;
+    if(live!=rechecked){
+        RuntimeLog("PartsV1 NPC recheck=%u npc=%u holdMs=%lu",unsigned(live),population[0],
+                   held?frame->tick-frame->holdStarted:0ul);
+        rechecked=live;
+    }
     if(population!=previous||held!=holding){
         RuntimeLog("PartsV1 policies npc=%u local=%u peer=%u registered=%u/%u/%u hold=%u",
                    population[0],population[1],population[2],population[3],population[4],population[5],unsigned(held));

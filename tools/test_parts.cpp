@@ -165,6 +165,140 @@ int main()try{
  Set(scene.lobby,0x48+9*0x740,uintptr_t{440});Check(Pending(theirs)&&Pending(native),"stale roster token rejected");
  Check(send()&&TickParts()->Find(peer.Id())->transitions.empty(),"peer token reset");
  Check(std::count_if(shape::scene.begin(),shape::scene.end(),[](auto& plan){return plan.npc;})==2,"both NPC plans registered");
+ // WMP PartsV1 has no separate "loading" signal. Reproduce the two measured
+ // local rebuild intervals with the unchanged ABI and controllable snapshot ages.
+ auto normal=[&]{
+  s.outfitChanging=false;s.pendingOutfit={};s.outfitSince=0;
+  TickParts();Check(send()&&TickParts()->models.size()==7,"restart full registration");
+ };
+ auto ageHold=[&](DWORD age){
+  auto frame=std::make_shared<RenderPolicies>(*renderPolicies.load());
+  frame->holdStarted=GetTickCount()-age;renderPolicies.store(frame);
+ };
+ auto pendingOther=[&]{
+  s.outfitChanging=true;s.pendingOutfit=s.outfit;s.outfitSince=GetTickCount();
+  s.pendingOutfit.paths[1]=other.path;s.pendingOutfit.resources[1]=other.Address();
+  Check(TickParts()->holdingNpcs,"local rebuild starts on a verified frame");
+  ageHold(580);Check(send(),"unchanged PartsV1 producer renews before deadline");
+ };
+ for(auto delay:{813u,828u}){
+  pendingOther();auto live=TickParts();
+  Check(live->recheckedNpcs&&live->models.size()==2&&live->holdingNpcs&&live->acceptParts,"rebuild only ongoing NPC attachments");
+  const auto original=live->Find(Ptr(a))->registration;
+  Check(!live->Find(me.Id())&&!live->Find(peer.Id())&&!live->Find(mine.context)&&Pending(theirs),"no hunters on recheck");
+  Check(!live->Find(Ptr(a))->observations&&live->Find(Ptr(a))->transitions.empty(),"no old animation");
+  ageHold(delay);Check(send()&&Query(batch[0],last)&&Query(two,last),"old ABI heartbeat after 750 ms");
+  Choose(body,true);auto next=TickParts();
+  Check(next->recheckedNpcs&&next->Find(Ptr(a))->registration==original&&Query(batch[0],first)&&Query(two,first),"re-evaluate current masks, do not freeze old results");
+  Check(shape::scene.empty(),"fresh mask cannot extend old shape commands");
+  Check(next->Fresh(next->tick+299)&&!next->Fresh(next->tick+300),"freshly checked frame is short lived");
+  Choose(body,false);normal();
+  Check(renderPolicies.load()->Find(Ptr(a))->registration==original&&Query(two,last),"no lease gap on local commit");
+ }
+ // A first arrival, or an omitted target resubmitted before the next
+ // worker tick, cannot reuse an entry from the initial hold.
+ auto onlyB=[&]{return WorldDiffSubmitPartsV1(&two,1,sizeof(Part))==1;};
+ Check(onlyB()&&!TickParts()->Find(Ptr(a)),"only B present before swap");
+ pendingOther();
+ Check(Pending(batch[0])&&Query(two,last)&&TickParts()->models.size()==1,"first late arrival not admitted");
+ ageHold(750);
+ Check(send()&&Pending(batch[0])&&Query(two,last)&&TickParts()->models.size()==1,"no new target at 750 ms");
+ normal();
+ pendingOther();
+ Check(onlyB()&&Pending(batch[0])&&send(),"drop and return between worker updates");
+ auto retained=TickParts();
+ Check(retained->recheckedNpcs&&retained->models.size()==1&&Pending(batch[0])&&Query(two,last),"retired lease cannot be revived");
+ ageHold(781);
+ Check(send()&&TickParts()->models.size()==1&&Pending(batch[0])&&Query(two,last),"only uninterrupted mount renewed");
+ normal();
+ pendingOther();TickParts();ageHold(831);
+ auto oldA=batch[0];++batch[0].serial;
+ Check(send()&&Pending(oldA)&&Pending(batch[0]),"serial change revokes immediately during bridge");
+ auto isolated=TickParts();
+ Check(isolated->models.size()==1&&!isolated->Find(Ptr(a))&&Query(two,last),"other live actor survives serial change");
+ normal();
+ pendingOther();TickParts();ageHold(830);
+ auto forgotten=renderPolicies.load()->Find(Ptr(a))->registration;
+ std::const_pointer_cast<PartLease>(forgotten)->seen=GetTickCount()-350;
+ Check(TickParts()->models.size()==1&&Pending(batch[0])&&Query(two,last),"late heartbeat cannot borrow freshness from another actor");
+ normal();
+ pendingOther();TickParts();ageHold(831);
+ Check(WorldDiffSubmitPartsV1(nullptr,0,0)&&Pending(two)&&!TickParts()->acceptParts,"explicit disconnect terminates bridge");
+ normal();
+ pendingOther();TickParts();ageHold(832);
+ s.pendingOutfit.savePreview=true;
+ Check(!TickParts()->acceptParts&&Pending(two),"preview cannot inherit NPCs");
+ normal();
+ pendingOther();TickParts();ageHold(833);
+ Set(scene.manager,0x50,peer.Id());
+ Check(!TickParts()->acceptParts&&Pending(two),"scene identity change cuts a live bridge");
+ Set(scene.manager,0x50,me.Id());normal();
+ pendingOther();TickParts();ageHold(834);
+ s.outfitSince=GetTickCount()-800;
+ Check(!TickParts()->acceptParts&&Pending(two),"stalled local candidate expires despite live WMP");
+ normal();
+ pendingOther();TickParts();ageHold(835);
+ auto originalCount=body.resource[0xd0];body.resource[0xd0]=1;
+ Check(!TickParts()->acceptParts&&Pending(two),"hot reload invalidates the prior layout");
+ body.resource[0xd0]=originalCount;normal();
+ pendingOther();TickParts();ageHold(836);
+ auto stalled=std::make_shared<RenderPolicies>(*renderPolicies.load());
+ stalled->tick=GetTickCount()-310;renderPolicies.store(stalled);
+ Check(Pending(two)&&!send()&&!TickParts()->acceptParts,"worker stall cannot be masked by producer");
+ normal();
+ // Six NPCs, 15+3 WDP parts, just as in the DX12 shared-outfit session.
+ // Keep the original ABI and use one full batch for every refresh.
+ {
+  std::array<Actor,6> actors;
+  std::array<Bytes,18> mounts;
+  std::array<Part,18> items{};
+  Asset head("pl105_0000","helm"),waist("pl105_0000","wst"),leg("pl105_0000","leg");
+  const std::array<Asset*,5> assets{&head,&body,&arm,&waist,&leg};
+  for(unsigned i=0;i<items.size();++i){
+   auto& who=actors[i<15?i/5:i-12];auto& mount=mounts[i];mount.resize(0x600);
+   unsigned slot=i<15?i%5:0;
+   auto& asset=i<15?*assets[slot]:helm;
+   Set(mount,0x548,who.Id());Set(mount,0x2a0,asset.Address());
+   items[i]=Make(who,mount,asset,1,slot,last);items[i].serial=100+i;
+  }
+  auto full=[&]{return WorldDiffSubmitPartsV1(items.data(),18,sizeof(Part))==1;};
+  auto all=[&]{
+   for(auto& item:items)if(!Query(item,last))return false;
+   return true;
+  };
+  Check(full(),"accept 18");TickParts();Check(all(),"all 18 initially queryable");
+  s.outfitChanging=true;s.pendingOutfit=s.outfit;s.outfitSince=GetTickCount();
+  s.pendingOutfit.paths[1]=other.path;s.pendingOutfit.resources[1]=other.Address();
+  Check(TickParts()->models.size()==18,"18 held before debounce");
+  for(auto age:{375u,469u,563u,656u,750u,781u,797u,813u,828u,844u,938u}){
+   ageHold(age);Check(full()&&all(),"18 queryable at incoming heartbeat");
+   auto live=TickParts();
+   Check(live->recheckedNpcs&&live->models.size()==18&&all(),"18 independently re-evaluated");
+  }
+  s.outfitChanging=false;s.pendingOutfit={};
+  auto complete=TickParts();
+  Check(!complete->holdingNpcs&&all(),"18 remain on first rebuilt local frame");
+  Check(full(),"refresh full after local resume");
+  Check(WorldDiffSubmitPartsV1(nullptr,0,0)==1,"clear synthetic roster");
+ }
+ normal();
+ pendingOther();
+ // With no heartbeat after hold start, the original hold must not renew.
+ auto absent=renderPolicies.load();
+ for(const auto& p:absent->models)std::const_pointer_cast<PartLease>(p.registration)->seen=absent->holdStarted-1;
+ auto copied=TickParts();
+ Check(copied->holdingNpcs&&!copied->recheckedNpcs&&Query(two,last),"old grace preserved while waiting");
+ ageHold(754);
+ Check(!TickParts()->acceptParts&&Pending(two),"no extension without renewed mount");
+ normal();
+ pendingOther();TickParts();ageHold(830);
+ s.retrySave=true;
+ Check(!TickParts()->acceptParts&&Pending(two),"failed local save cannot retain expired targets");
+ s.retrySave=false;normal();
+ pendingOther();TickParts();ageHold(830);
+ s.data.enabled=false;
+ Check(!TickParts()->acceptParts&&Pending(two),"pause cuts a rechecked frame");
+ s.data.enabled=true;normal();
  s.outfitChanging=true;s.pendingOutfit=s.outfit;
  auto held=TickParts();
  Check(shape::scene.size()==2,"no hunter shape plans during hold");
