@@ -107,6 +107,7 @@ struct Facts {
     Bytes ram{},free{},commit{},sharedFree{},localFree{}; // MiB
     UINT vendor{};
     bool uma{},software{},known{};
+    bool enumerated{};
 };
 struct Choice { int recommended=stock,ceiling=stock,target=stock; Phase phase=Phase::unknown; };
 Choice choose(const Facts& m,int mode){
@@ -134,6 +135,29 @@ Choice choose(const Facts& m,int mode){
     else if(mode<=c.ceiling)c.target=mode;
     return c;
 }
+bool matchesAdapter(LUID expected,LUID actual){
+    return (expected.HighPart || expected.LowPart) &&
+        expected.HighPart==actual.HighPart && expected.LowPart==actual.LowPart;
+}
+// A proxy can expose DXGI 1.1 but not implement EnumAdapterByLuid. Never
+// substitute adapter zero, a vendor match, or the display's default GPU.
+bool budgetAdapter(IDXGIFactory1* factory,IDXGIFactory4* newer,LUID id,ComPtr<IDXGIAdapter3>& adapter,
+                   DXGI_ADAPTER_DESC1& desc,bool& enumerated){
+    if(!factory || (!id.HighPart && !id.LowPart))return false;
+    if(newer && SUCCEEDED(newer->EnumAdapterByLuid(id,IID_PPV_ARGS(&adapter))) && adapter &&
+       SUCCEEDED(adapter->GetDesc1(&desc)) && matchesAdapter(id,desc.AdapterLuid))return true;
+    adapter.Reset();
+    for(UINT i=0;i<64;++i){
+        ComPtr<IDXGIAdapter1> item;
+        if(FAILED(factory->EnumAdapters1(i,&item)) || !item)return false;
+        DXGI_ADAPTER_DESC1 found{};
+        if(FAILED(item->GetDesc1(&found)) || !matchesAdapter(id,found.AdapterLuid))continue;
+        enumerated=true;
+        return SUCCEEDED(item.As(&adapter)) && adapter && SUCCEEDED(adapter->GetDesc1(&desc)) &&
+               matchesAdapter(id,desc.AdapterLuid);
+    }
+    return false;
+}
 Facts hardware(ID3D12Device* d){
     Facts m;
     D3D12_FEATURE_DATA_ARCHITECTURE arch{};
@@ -150,12 +174,18 @@ Facts hardware(ID3D12Device* d){
     auto proc=GetProcAddress(dxgi,"CreateDXGIFactory1");
     decltype(&CreateDXGIFactory1) factoryFn{};
     memcpy(&factoryFn,&proc,sizeof proc);
-    ComPtr<IDXGIFactory4> factory;
+    ComPtr<IDXGIFactory4> newer;
+    ComPtr<IDXGIFactory1> fallback;
     ComPtr<IDXGIAdapter3> adapter;
     DXGI_ADAPTER_DESC1 desc{};
-    if(!factoryFn || FAILED(factoryFn(IID_PPV_ARGS(&factory))) || !factory ||
-       FAILED(factory->EnumAdapterByLuid(d->GetAdapterLuid(),IID_PPV_ARGS(&adapter))) || !adapter ||
-       FAILED(adapter->GetDesc1(&desc)))return m;
+    if(!factoryFn)return m;
+    auto hr=factoryFn(IID_PPV_ARGS(&newer));
+    if(hr==E_NOINTERFACE){
+        newer.Reset();
+        hr=factoryFn(IID_PPV_ARGS(&fallback));
+    }
+    if(FAILED(hr) || !budgetAdapter(newer?newer.Get():fallback.Get(),newer.Get(),
+           d->GetAdapterLuid(),adapter,desc,m.enumerated))return m;
     m.vendor=desc.VendorId;
     m.software=(desc.Flags&(DXGI_ADAPTER_FLAG_SOFTWARE|DXGI_ADAPTER_FLAG_REMOTE))!=0;
     auto available=[&](DXGI_MEMORY_SEGMENT_GROUP group,Bytes& amount){
@@ -265,8 +295,34 @@ struct Arena {
         return int(desc.Width/MiB);
     }
 };
+// Ask both children for the same interface. Some forwarding layers support
+// GetDevice(ID3D12Device) only. Canonical identity is still mandatory, even
+// when both devices report the same adapter. Keep allocating on the game's
+// device, never through an unwrapped child device.
+enum class Ownership { unknown, direct, typed, mismatch };
+template<class Child>
+Ownership owners(Child* old,Child* next,LUID rendererId){
+    if(!old || !next || old==next)return Ownership::mismatch;
+    ComPtr<IUnknown> from,to;
+    const auto left=old->GetDevice(IID_PPV_ARGS(&from));
+    const auto right=next->GetDevice(IID_PPV_ARGS(&to));
+    if(SUCCEEDED(left) && SUCCEEDED(right))
+        return from && from.Get()==to.Get()?Ownership::direct:Ownership::mismatch;
+    if((FAILED(left) && left!=E_NOINTERFACE) || (FAILED(right) && right!=E_NOINTERFACE) ||
+       (SUCCEEDED(left) && !from) || (SUCCEEDED(right) && !to))return Ownership::mismatch;
+    ComPtr<ID3D12Device> a,b;
+    ComPtr<IUnknown> x,y;
+    if(FAILED(old->GetDevice(IID_PPV_ARGS(&a))) || !a ||
+       FAILED(next->GetDevice(IID_PPV_ARGS(&b))) || !b ||
+       FAILED(a.As(&x)) || !x || FAILED(b.As(&y)) || x.Get()!=y.Get() ||
+       (from && from.Get()!=x.Get()) || (to && to.Get()!=y.Get()) ||
+       !matchesAdapter(rendererId,a->GetAdapterLuid()) ||
+       !matchesAdapter(rendererId,b->GetAdapterLuid()))return Ownership::mismatch;
+    return Ownership::typed;
+}
 struct Candidate {
     ComPtr<ID3D12Resource> resource;
+    Ownership ownership=Ownership::unknown;
     void* map{};
     ~Candidate(){if(map && resource)resource->Unmap(0,nullptr);}
     HRESULT prepare(const Arena& a,int size,const char*& step){
@@ -281,13 +337,12 @@ struct Candidate {
         auto actual=resource->GetDesc();
         D3D12_HEAP_PROPERTIES props{};
         D3D12_HEAP_FLAGS flags{};
-        ComPtr<IUnknown> from,to;
         if(actual.Width!=desc.Width || actual.Dimension!=desc.Dimension || actual.Layout!=desc.Layout || actual.Flags!=desc.Flags ||
            FAILED(resource->GetHeapProperties(&props,&flags)) || props.Type!=a.props.Type || flags!=a.flags ||
            props.CreationNodeMask!=a.props.CreationNodeMask || props.VisibleNodeMask!=a.props.VisibleNodeMask)return E_FAIL;
         step="device-identity";
-        if(FAILED(a.old->GetDevice(IID_PPV_ARGS(&from))) || !from ||
-           FAILED(resource->GetDevice(IID_PPV_ARGS(&to))) || from.Get()!=to.Get())return E_FAIL;
+        ownership=owners(a.old.Get(),resource.Get(),a.device->GetAdapterLuid());
+        if(ownership==Ownership::mismatch)return E_FAIL;
         step="map";
         void* address{};
         hr=resource->Map(0,nullptr,&address);
@@ -345,6 +400,7 @@ const wchar_t* reason(Phase p,bool en){
 }
 struct Attempt {
     const char* step="preflight";
+    Ownership ownership=Ownership::unknown;
     Facts m{};
     HRESULT result{};
     Bytes sequence{};
@@ -398,6 +454,7 @@ Phase run(Session& s,const fs::path& folderPath,const fs::path& root,Attempt& a)
     // A process interruption leaves a marker. No repeated crash loop on next launch.
     Candidate candidate;
     a.result=candidate.prepare(arena,choice.target,a.step);
+    a.ownership=candidate.ownership;
     Phase end=Phase::failed;
     if(SUCCEEDED(a.result)){
         a.step="idle";
@@ -434,10 +491,12 @@ void report(Session& s,const char* role,const Attempt& a) noexcept{
         fprintf(f,"pid=%lu plugin=%s owner=%.31ls mode=%d target=%ld actual=%ld recommended=%ld "
             "status=%ls hr=%08lx vendor=%04x UMA=%d software=%d budgetKnown=%d "
             "ram=%llu free=%llu commitFree=%llu nonLocalFree=%llu localFree=%llu "
-            "nextFence=%llu attempts=%d elapsedMs=%lu step=%s\n",s.pid,role,s.owner,s.initial,
+            "nextFence=%llu attempts=%d elapsedMs=%lu step=%s adapterFallback=%d resourceOwner=%s\n",s.pid,role,s.owner,s.initial,
             s.target,s.actual,s.recommended,reason(Phase(s.phase),true),a.result,m.vendor,
             int(m.uma),int(m.software),int(m.known),m.ram,m.free,m.commit,m.sharedFree,
-            m.localFree,a.sequence,a.passes,GetTickCount()-a.started,a.step);
+            m.localFree,a.sequence,a.passes,GetTickCount()-a.started,a.step,int(m.enumerated),
+            a.ownership==Ownership::direct?"direct":a.ownership==Ownership::typed?"typed":
+            a.ownership==Ownership::mismatch?"mismatch":"unchecked");
         fclose(f);
     } catch(...){}
 }

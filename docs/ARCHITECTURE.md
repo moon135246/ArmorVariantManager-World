@@ -25,6 +25,8 @@
 
 `Runtime.cpp` 在工作线程确认 AVM 实例唯一后、初始化显隐和预设之前调用 `worldheap::start("WorldDiff")`。两款插件分别编译同一份 `src/WorldUploadHeap/`，由模块协调本进程的执行者。无需 Hub 或另一款管理器。该入口独立于首次 Present、溶解启动等待和 PartsV1 心跳。
 
+部分图形代理不支持按 LUID 直接查询适配器。公共模块可用 DXGI 1.1 枚举并逐项核对游戏设备的完整 LUID，日志以 `adapterFallback` 标记。只有资源的 `GetDevice(IUnknown)` 返回 `E_NOINTERFACE` 才尝试查询两个资源的 `ID3D12Device`，仍须核对 COM 身份和渲染器 LUID。日志 `resourceOwner` 区分 direct、typed、mismatch 和 unchecked。不能确认资源归属时保持原缓冲。
+
 独立面板和 Hub 的设置页都通过 `worldheap::dx12Active()` 检查游戏当前的渲染器。只有确认使用 DX12，`Panel.cpp` 才显示分隔线和 `UploadHeapPanel.inl` 中的共享设置。DX11 或尚未确认时清除待确认操作，保留已保存的档位。判断不依赖配置文件、已加载的图形 DLL 或 Hub 自身的绘制后端。
 
 修改只影响下次启动。已选模式、启动目标、硬件推荐和核实容量分别显示。实际值为零时标为未核实。设置由共用模块管理，暂停显隐、读取 WDP 或恢复 AVM 配置不会更改它。银色溶解仍有自己的几何资源预算。

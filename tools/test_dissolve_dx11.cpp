@@ -145,6 +145,111 @@ struct Warp {
     }
 };
 
+// Advance only the worker's retry clock. Real packet ownership, MOD3 parsing,
+// immutable DX11 uploads and per-instance observations are used throughout.
+void RetryGeometry(Warp& gpu,Grid grid,const fs::path& root,const RenderPolicies& original,
+                   uintptr_t hunter,uintptr_t npc){
+    using Cause=GeometryRetry::Cause;
+    const auto file=root/L"pl/f_equip/pl105_0000/body/mod/f_body105_0000.mod3";
+    const ULONGLONG start=0xfffffff0ull; // span a 32-bit tick rollover
+    auto models=original;
+    auto prepare=[&](ULONGLONG ms){
+        auto policy=std::make_shared<RenderPolicies>(models);
+        policy->tick=GetTickCount();renderPolicies.store(policy);
+        NextFrame(gpu.dev.Get());Prepare(*current.load(),root,start+ms);
+        return published.load();
+    };
+    auto shared=[&](const auto& snapshot){
+        const auto& a=snapshot->parts.at(hunter);
+        const auto& b=snapshot->parts.at(npc);
+        return a.asset&&a.asset==b.asset&&a.id!=b.id&&a.id==models.Find(hunter)->observations&&
+               b.id==models.Find(npc)->observations&&a.asset->style==models.dissolveStyle&&
+               a.retry.cause==Cause::None&&b.retry.cause==Cause::None;
+    };
+    Check(!fs::exists(file),"late fixture starts absent");
+    auto first=prepare(0);
+    Check(first->parts.size()==2&&!first->parts.at(npc).asset&&!first->parts.at(hunter).asset&&
+          first->parts.at(hunter).retry.cause==Cause::Missing,"missing file uses native range for both actors");
+    grid.Save(file);
+    for(unsigned i=0;i<20;i++)Check(prepare(i)==first,"tight loop leaves failed snapshot alone");
+    Check(prepare(499)==first,"no early stat or upload");
+    auto ready=prepare(500);
+    Check(shared(ready),"late file restored without changing observations or style");
+    Check(current.load()->assets==first,"no half-frame switch between depth and color");
+    for(unsigned i=6;i<=20;i++)Check(prepare(i*100)==ready,"ready asset reused");
+    Check(current.load()->assets==ready,"successful publication visible on next frame");
+    std::cout<<"Late file hunter+NPC: absent=0/2 tight=0/2 500ms=2/2 20x100ms=2/2\n";
+
+    // The same revision may be temporarily unreadable, e.g. an unfinished copy.
+    auto truncate=[&]{std::ofstream(file,std::ios::binary)<<"MOD";};
+    truncate();const auto revision=fs::last_write_time(file);
+    models.dissolveStyle=Style::Amber;
+    auto bad=prepare(2100);
+    Check(bad->parts.at(npc).retry.cause==Cause::Read,"short file fails safely");
+    grid.Save(file);fs::last_write_time(file,revision);
+    Check(prepare(2599)==bad&&shared(prepare(2600)),"unchanged revision gets bounded read retries");
+
+    // Exhaust the retries. A metadata check alone cannot read fresh contents
+    // with a deliberately unchanged timestamp after the retry window.
+    truncate();const auto corrupt=fs::last_write_time(file);
+    models.dissolveStyle=Style::Ink;
+    unsigned tries=0;
+    for(ULONGLONG ms:{3000ull,3500ull,5500ull,13500ull}){
+        auto attempt=prepare(ms);++tries;
+        Check(attempt->parts.at(hunter).retry.failures==tries&&attempt->parts.at(npc).retry.failures==tries,
+              "one miss per distinct geometry across hunter and NPC");
+        Check(prepare(attempt->parts.at(hunter).retry.due-start-1)==attempt,"backoff holds until deadline");
+    }
+    grid.Save(file);fs::last_write_time(file,corrupt);
+    auto idle=prepare(43500);
+    Check(!idle->parts.at(hunter).asset&&idle->parts.at(npc).retry.failures==4,"unchanged broken revision only probed");
+    fs::last_write_time(file,corrupt+std::chrono::seconds(4));
+    Check(prepare(73499)==idle&&shared(prepare(73500)),"new revision wakes dormant geometry");
+
+    // Two different failed models cannot both spend the worker's read slot.
+    models=original;
+    for(auto& p:models.models){
+        p.path=p.local?"pl\\a":"pl\\b";
+        p.observations=std::make_shared<MeshObservation[]>(1);
+    }
+    auto missing=prepare(74000);
+    grid.Save(root/L"pl/a.mod3");grid.Save(root/L"pl/b.mod3");
+    auto partial=prepare(74500);
+    Check(partial->parts.at(hunter).asset&&!partial->parts.at(npc).asset&&
+          partial->parts.at(npc).retry.due==missing->parts.at(npc).retry.due,"hunter first, other retry retained");
+    Check(bool(prepare(74600)->parts.at(npc).asset),"second path retries on next worker tick");
+    models=original;
+    for(auto& p:models.models)p.path="pl\\absent";
+    auto absent=prepare(75000);
+    for(unsigned i=1;i<=1000;i++)Check(prepare(75000+i/3)==absent,"no worker spin on missing path");
+    prepare(75500);prepare(77500);auto dormant=prepare(85500);
+    Check(dormant->parts.at(hunter).retry.due==start+115500&&prepare(115499)==dormant,"permanent miss goes dormant");
+    grid.Save(root/L"pl/absent.mod3");
+    Check(shared(prepare(115500)),"very late file discovered by metadata probe");
+    for(auto& p:models.models){
+        p.path="pl\\new";p.observations=std::make_shared<MeshObservation[]>(1);
+    }
+    auto failed=prepare(116000);
+    Check(failed->parts.at(hunter).retry.cause==Cause::Missing,"fresh identity recorded negative result");
+    grid.Save(root/L"pl/new.mod3");
+    for(auto& p:models.models)p.observations=std::make_shared<MeshObservation[]>(1);
+    Check(shared(prepare(116001))&&!failed->parts.at(hunter).asset,"new identity not held by old cooldown");
+    models.models.clear();
+    Check(prepare(116002)->parts.empty(),"no stale retry after removal");
+
+    GeometryRetry state;
+    state.Failed(Cause::Budget,start,revision,128);
+    Check(!state.Due(start+499,256)&&!state.Due(start+500,128)&&state.Due(start+500,256),
+          "budget retry needs additional room and minimum delay");
+    Check(!state.CanRead(revision,128)&&state.CanRead(revision,256)&&
+          state.CanRead(revision+std::chrono::seconds(1),64),"same budget rejection waits for new capacity or revision");
+    state={};
+    for(unsigned i=0;i<4;i++)state.Failed(i%2?Cause::Upload:Cause::Read,start+i,revision,128);
+    Check(!state.CanRead(revision,256),"alternating read and upload failures still have a hard ceiling");
+    std::cout<<"DX11 retry: same-revision cap=4, dormant probe=30000ms, revision/budget/identity checks passed\n";
+    published.store({});current.store({});renderPolicies.store({});
+}
+
 void Shared(Warp& gpu,const Grid& grid,const fs::path& root){
     const auto base=uintptr_t(GetModuleHandleW(nullptr));
     auto* page=VirtualAlloc(reinterpret_cast<void*>(base+0x5000000),0x20000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
@@ -177,6 +282,7 @@ void Shared(Warp& gpu,const Grid& grid,const fs::path& root){
     }
     std::sort(policies->models.begin(),policies->models.end(),[](const auto& a,const auto& b){return a.context<b.context;});
     localModelContexts[1]=Ptr(local);
+    RetryGeometry(gpu,grid,root/L"arrives_late",*policies,Ptr(local),Ptr(mount));
     policies->tick=GetTickCount();renderPolicies.store(policies);
     NextFrame(gpu.dev.Get());Prepare(*current.load(),root);
     auto mapped=published.load();

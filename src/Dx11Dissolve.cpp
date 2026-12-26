@@ -6,14 +6,48 @@
 #include "GamePresentSource.h"
 #include "safetyhook.hpp"
 #include <map>
+#include <string_view>
 
 namespace worlddiff::dx11_dissolve {
 namespace {
 using dissolve::SceneField;
+// Negative entries live only with the observed part. Never poll a ready
+// asset, and never reread an unchanged, persistently bad MOD3 indefinitely.
+struct GeometryRetry {
+    enum class Cause { None, Missing, Read, Upload, Budget };
+    Cause cause{};
+    unsigned failures{};
+    ULONGLONG due{};
+    std::filesystem::file_time_type revision{};
+    size_t available{};
+    static constexpr unsigned limit=4;
+    static constexpr ULONGLONG probeMs=30000;
+    bool Due(ULONGLONG now,size_t room)const{
+        // A retired upload can free space long before the next revision check.
+        if(cause==Cause::Budget&&room>available)return now>=due-probeMs+500;
+        return now>=due;
+    }
+    bool CanRead(std::filesystem::file_time_type rev,size_t room)const{
+        if(rev!=revision||cause==Cause::Missing)return true;
+        if(cause==Cause::Budget)return room>available;
+        return failures<limit;
+    }
+    void Failed(Cause why,ULONGLONG now,std::filesystem::file_time_type rev,size_t room){
+        constexpr unsigned delays[limit]={500,2000,8000,probeMs};
+        // A new revision gets a fresh set of attempts, even if it appeared
+        // after a long absence. Alternating read/upload errors share a limit.
+        const bool presenceChanged=(cause==Cause::Missing)!=(why==Cause::Missing);
+        if(revision!=rev||cause==Cause::Budget||presenceChanged)failures=0;
+        cause=why;revision=rev;available=room;
+        failures=std::min(failures+1,limit);
+        due=now+(why==Cause::Budget?probeMs:delays[failures-1]);
+    }
+};
 struct Part {
     std::shared_ptr<MeshObservation[]> id;
     std::shared_ptr<const Asset> asset;
     Style style{};
+    GeometryRetry retry{};
 };
 struct Prepared {
     ComPtr<ID3D11Device> device;
@@ -249,7 +283,7 @@ void Disable(){
 
 // Worker-owned cache, bounded to the currently observed set. Share a single
 // upload for identical NPC/hunter meshes; bind it only to the exact identity.
-void Prepare(const Frame& frame,const std::filesystem::path& root){
+void Prepare(const Frame& frame,const std::filesystem::path& root,ULONGLONG now=GetTickCount64()){
     const auto& device=frame.device;
     auto old=published.load();
     if(old&&old->device.Get()!=device.Get())old.reset();
@@ -270,39 +304,80 @@ void Prepare(const Frame& frame,const std::filesystem::path& root){
     std::erase_if(cache,[](auto& e){return e.second.expired();});
     constexpr size_t cap=96ull*1024*1024;
     size_t used=0;for(auto& [_,ref]:cache)if(auto asset=ref.lock())used+=asset->bytes;
-    bool loaded=false;
+    const auto room=used<cap?cap-used:0;
+    bool loaded=false,retried=false;
+    // Coalesce the result of this tick's probe, including missing files.
+    // Each instance keeps its own observation and draw-time owner checks.
+    using Probe=std::tuple<std::string_view,uint64_t,Style>;
+    std::map<Probe,const Part*> checked;
+    using Cause=GeometryRetry::Cause;
     for(bool local:{true,false})for(auto& p:frame.policies->models){
         if(p.local!=local||!p.CanAnimate()||!p.observations)continue;
         Style style=frame.policies->dissolveStyle;
         if(!p.transitions.empty())style=p.transitions.front().style;
+        Part part{p.observations,{},style};
         if(old){
             auto it=old->parts.find(p.context);
             if(it!=old->parts.end()&&it->second.id==p.observations&&it->second.style==style){
-                next->parts.emplace(p.context,it->second);continue;
+                if(it->second.asset){next->parts.emplace(p.context,it->second);continue;}
+                part.retry=it->second.retry;
             }
         }
+        const Probe probe{p.path,p.geometrySignature,style};
+        if(auto it=checked.find(probe);it!=checked.end()){
+            part.asset=it->second->asset;
+            part.retry=it->second->retry;
+            next->parts.emplace(p.context,std::move(part));continue;
+        }
+        auto& retry=part.retry;
+        const bool again=retry.cause!=Cause::None;
+        if(again){
+            if(retried||loaded||!retry.Due(now,room)){
+                next->parts.emplace(p.context,std::move(part));continue;
+            }
+            retried=true;
+        }
         changed=true;
-        Part part{p.observations,{},style};
         const auto rel=std::filesystem::path(std::u8string(p.path.begin(),p.path.end()));
         if(rel.empty()||rel.has_root_path()||*rel.begin()!=L"pl"||
            std::find(rel.begin(),rel.end(),L"..")!=rel.end())continue;
         auto file=(root/rel).replace_extension(L".mod3");
         std::error_code ec;const auto rev=std::filesystem::last_write_time(file,ec);
-        if(!ec){
+        const unsigned prior=retry.failures;
+        if(ec){
+            retry.Failed(Cause::Missing,now,{},room);
+        }else{
             const Key key{p.path,p.geometrySignature,style,rev};
             if(auto it=cache.find(key);it!=cache.end())part.asset=it->second.lock();
             if(!part.asset){
-                if(loaded)continue; // retry next worker tick
-                loaded=true;bool tooBig=false;
-                auto geo=dissolve::geometry::Read(file,p,used<cap?cap-used:0,tooBig,style);
-                if(geo)part.asset=Upload(*device.Get(),*geo,style,next->programs&&used<cap?cap-used:0);
-                if(part.asset)cache[key]=part.asset;
-                RuntimeLog("DX11 dissolve: geometry=%s style=%u part=%u bytes=%zu path=%s",
-                           part.asset?"mod3":(tooBig?"budget":"native"),unsigned(style),p.part,
-                           part.asset?part.asset->bytes:0,p.path.c_str());
+                if(!retry.CanRead(rev,room)){
+                    retry.due=now+GeometryRetry::probeMs;
+                }else if(!room){
+                    retry.Failed(Cause::Budget,now,rev,room);
+                }else{
+                    if(loaded)continue; // one full file per worker tick
+                    loaded=true;bool tooBig=false;
+                    auto geo=dissolve::geometry::Read(file,p,room,tooBig,style);
+                    if(geo)part.asset=Upload(*device.Get(),*geo,style,next->programs?room:0);
+                    if(part.asset&&part.asset->bytes>room){part.asset.reset();tooBig=true;}
+                    if(part.asset)cache[key]=part.asset;
+                    else retry.Failed(tooBig?Cause::Budget:(geo?Cause::Upload:Cause::Read),now,rev,room);
+                    RuntimeLog("DX11 dissolve: geometry=%s style=%u part=%u bytes=%zu path=%s",
+                               part.asset?"mod3":(tooBig?"budget":"native"),unsigned(style),p.part,
+                               part.asset?part.asset->bytes:0,p.path.c_str());
+                }
             }
         }
-        next->parts.emplace(p.context,std::move(part));
+        if(part.asset&&again){
+            RuntimeLog("DX11 dissolve: recovered after=%u style=%u part=%u path=%s",prior,unsigned(style),p.part,p.path.c_str());
+            retry={};
+        }else if(!part.asset&&(!prior||(prior<GeometryRetry::limit&&retry.failures==GeometryRetry::limit))){
+            RuntimeLog("DX11 dissolve: retry=%s misses=%u delayMs=%llu path=%s",
+                       retry.cause==Cause::Missing?"missing":retry.cause==Cause::Budget?"budget":
+                       retry.cause==Cause::Upload?"upload":"read",retry.failures,retry.due-now,p.path.c_str());
+        }
+        auto it=next->parts.emplace(p.context,std::move(part)).first;
+        checked.emplace(probe,&it->second);
     }
     if(changed||next->parts.size()!=old->parts.size())published.store(std::move(next));
 }
