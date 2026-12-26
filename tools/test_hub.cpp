@@ -532,6 +532,28 @@ int wmain(int argc,wchar_t** argv)try{
  Check(SetHotkeyBinding(hotkey,VK_F8,0)&&state.data.menuKey==VK_F8,"standalone key still stored");
  directed(VK_F9,1);
  Check(!state.data.enabled&&group.selected==0&&saved->key==VK_F8,"Ctrl+F9 restores game state with presets intact");
+ // A reset overlay can be loaded before page creation or while it is hidden.
+ // Use a local resource-only image, never a third-party plugin.
+ {
+  Check(page.swap&&!page.software,"normal Hub renderer before Better-IN-Q");
+  auto* previous=page.gui;
+  ShowWindow(wnd,SW_HIDE);
+  const auto marker=root/L"BetterINQ.dll";
+  fs::copy_file(fs::absolute(argv[0]).parent_path()/L"WorldDiffTestMarker.bin",marker);
+  auto module=LoadLibraryExW(marker.c_str(),nullptr,DONT_RESOLVE_DLL_REFERENCES);
+  Check(module&&GetModuleHandleW(L"BetterINQ.dll")==module,"inert reset overlay marker loaded");
+  SetWindowPos(wnd,nullptr,0,0,1097,705,SWP_NOACTIVATE|SWP_NOZORDER|SWP_SHOWWINDOW);
+  SendMessageW(wnd,WM_TIMER,hub::Refresh,0);
+  Check(page.software&&!page.swap&&!hub::pageSwap.load()&&page.gui==previous,"migrate before a hidden page resizes");
+  settle();
+  Check(page.width==1097&&page.height==705&&page.surface&&page.readback,"resized WARP target");
+  DestroyWindow(wnd);wnd=create();settle();
+  Check(page.software&&!page.swap&&page.gui==previous&&!hub::pageSwap.load(),"no child chain on first frame with Better-IN-Q");
+  Check(FreeLibrary(module)&&!GetModuleHandleW(L"BetterINQ.dll"),"release reset marker");
+  settle();Check(page.software&&!page.swap,"keep WARP for lifetime of page");
+  DestroyWindow(wnd);wnd=create();settle();
+  Check(page.swap&&!page.software&&page.gui==previous,"restore normal renderer on remount without reset overlay");
+ }
  DestroyWindow(wnd);
  names.on_change(host.handle,WPH_LANG_EN,nullptr,entry.context);
  page.stopping=true;poll();

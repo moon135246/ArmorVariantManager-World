@@ -25,10 +25,11 @@ constexpr wchar_t PageClass[]=L"WorldDiff.Hub.Page.v1";
 constexpr UINT_PTR Refresh=1;
 HINSTANCE Module(){return reinterpret_cast<HINSTANCE>(&__ImageBase);}
 
-// Upscalers can observe Present outside the main window. Keep the Hub
-// child out of that path, including after a late module load.
+// Upscalers and Better-IN-Q observe DXGI calls outside the main window.
+// Keep our Hub child out of that path, including after a late module load.
 bool OffscreenModuleLoaded(){
- return GetModuleHandleW(L"mhw_dlss.dll")||GetModuleHandleW(L"MHWSS.dll")||
+ return GetModuleHandleW(L"BetterINQ.dll")||GetModuleHandleW(L"mhw_dlss.dll")||
+        GetModuleHandleW(L"MHWSS.dll")||
         GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll");
 }
 bool OffscreenNeeded(){
@@ -161,6 +162,15 @@ struct Page {
   software=false;width=height=0;
  }
 
+ // Preserve the HWND, Win32 input and ImGui context. Drop just the transition
+ // frame and stay offscreen until detach, even if the module later goes away.
+ bool MoveOffscreen(UINT w,UINT h){
+  ReleaseRenderer();
+  if(!InitRenderer(w,h,true)||!StartBackend())return false;
+  if(hwnd)SetTimer(hwnd,Refresh,33,nullptr);
+  return true;
+ }
+
  bool Display(){
   if(software){
    HDC dc=GetDC(hwnd);
@@ -169,17 +179,8 @@ struct Page {
    ReleaseDC(hwnd,dc);
    return ok;
   }
-  // A loader can start the upscaler after this page was opened. Check at
-  // submission, even on the first frame after a hidden page becomes visible.
-  // Drop this single frame and keep the HWND, Win32 input and ImGui context.
-  // Stay offscreen until detach. Never fall back to the old child Present.
-  if(OffscreenModuleLoaded()){
-   const UINT w=width,h=height;
-   ReleaseRenderer();
-   if(!InitRenderer(w,h,true)||!StartBackend())return false;
-   if(hwnd)SetTimer(hwnd,Refresh,33,nullptr);
-   return true;
-  }
+  // A plugin can load during drawing, including on the first frame.
+  if(OffscreenModuleLoaded())return MoveOffscreen(width,height);
   auto result=swap->Present(0,DXGI_PRESENT_DO_NOT_WAIT);
   return SUCCEEDED(result)||result==DXGI_ERROR_WAS_STILL_DRAWING;
  }
@@ -220,8 +221,11 @@ struct Page {
    SetTimer(hwnd,Refresh,software?33:16,nullptr);
    ImGui::GetIO().AddFocusEvent(GetFocus()==hwnd);
   }
-  if(!PrepareTarget(w,h))return false;
   layout.dpi=std::max(1.f,GetDpiForWindow(hwnd)/96.f);
+  // A hidden page can be resized while an overlay loads. ResizeBuffers
+  // reaches shared DXGI hooks before the normal submission check.
+  if(!software&&(width!=w||height!=h)&&OffscreenModuleLoaded())return MoveOffscreen(w,h);
+  if(!PrepareTarget(w,h))return false;
   // Do not stall navigation behind profile I/O or hold the app lock across Present.
   {
    std::unique_lock lock(app::Get().mutex,std::try_to_lock);
