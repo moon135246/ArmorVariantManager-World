@@ -10,7 +10,7 @@ Windows x64；Visual Studio 2022／Build Tools 的“使用 C++ 的桌面开发�
 build.cmd
 ```
 
-生成 `build/WorldDiff.dll` 并复制到 `发布/nativePC/plugins/WorldDiff.dll`。编译不会自动安装到真实游戏。项目已包含实际需要的 ImGui、SafetyHook 和 Zydis 源码，不需要下载第三方二进制或运行重复的 Zydis 目录。
+生成 `build/WorldDiff.dll` 并复制到 `发布/nativePC/plugins/WorldDiff.dll`。编译不会自动安装到真实游戏。项目已包含实际需要的 ImGui、SafetyHook、Zydis 和 Zstandard 源码，不需要下载第三方二进制或运行重复的 Zydis 目录。
 
 1.4.9 独立启动提示更新使用 MSVC 19.43.34810 构建。`build.cmd` 已将编译路径映射为相对路径并启用可复现链接。按 `.gitattributes` 保留着色器文件的 LF 换行，它们会作为原始资源嵌入 DLL。使用相同工具链和源码时，可按 `发布/SHA256.txt` 核对生成文件。
 
@@ -20,7 +20,7 @@ build.cmd
 
     .\tools\test-offline.ps1 -OutputRoot (Join-Path $env:TEMP ('WorldDiff-' + [guid]::NewGuid()))
 
-脚本会复制源码、依赖和测试到独立目录，按顺序编译并执行 20 组离线测试。每组日志和汇总保存在 log 下，任何一组失败都会返回失败状态。加上 `-IncludeDesktop` 还会运行原生输入与 Hub 子窗口两组测试，共 22 组。用 `-Only shapes,parts,multiplayer` 可指定分组。测试不安装 DLL，不读取个人预设。需要历史资料或游戏资源的测试仍需另行提供夹具。
+脚本会复制源码、依赖和测试到独立目录，按顺序编译并执行 22 组离线测试。每组日志和汇总保存在 log 下，任何一组失败都会返回失败状态。加上 `-IncludeDesktop` 还会运行原生输入与 Hub 子窗口两组测试，共 24 组。用 `-Only shapes,parts,multiplayer` 可指定分组。测试不安装 DLL，不读取个人预设。需要历史资料或游戏资源的测试仍需另行提供夹具。
 
 单独验证猎人装备物理可用 `-Only physics`。测试会在独立构建目录生成一个无版本信息、只导出空函数的测试 DLL，模拟外置模块的先后加载。请勿将测试目录复制到游戏。可另行给 `build/test_physics.exe` 传入一个或多个含 `MHWI-PartPhysics.dll` 的目录，仅检查外置文件存在性，传入的文件不会被加载。
 
@@ -46,7 +46,11 @@ ImGui／原生输入检查需要可交互 Windows 桌面。原生输入检查会
 
 `tools\test-profile-mismatch.cmd` 编译后运行 `build\test_profile_mismatch.exe [preview-directory]`，在临时目录模拟同装备更换材质／模型、旧 WDP 不匹配、真实面板编辑和新预设保存。检查旧文件备份、失败重试、外部修改冲突、模板导入、备份恢复、四套主题及窄窗口；可选目录输出 ImGui 绘制数据，供 `render_imgui_preview.py` 渲染。不访问游戏或个人预设。
 
-界面测试和插件通过 Windows SDK 的资源编译器嵌入同一份 Noto Sans SC 正文与粗体，原生输入检查会核对实际选中的 GDI 字体。
+界面测试和插件共用 `src/BakeFonts.cmd`。构建时，`PackFonts.exe` 将两份完整的 Noto Sans SC 正文和粗体 OTF 合并成一个带校验的 Zstandard 帧，解压逐字节比对后再由 Windows SDK 资源编译器嵌入 DLL。替换上游字体时应同时检查 `src/FontIds.h` 中的原始长度。编译和运行都不需要额外的压缩库 DLL，安装包不包含打包器或外置字体。
+
+仍优先使用系统微软雅黑。只有首次读取内嵌字体时才解压，两套字重共用 16,874,504 字节的缓冲区，直至模块卸载。独立面板、Hub 和原生输入共享字体源，ImGui 上下文和图集各自独立。资源异常时沿用原有的字体不可用处理。
+
+`-Only fonts` 不创建窗口，检查原始 OTF 字节、并发读取、两种字重、中英文、ImGui 图集、GDI 内存字体和损坏数据。带窗口的原生输入检查会核对实际选中的 GDI 字体。
 
 DX12 代理对象兼容性可运行 `tools\test-render-compat.cmd`，脚本编译后自动执行。它使用 WARP 和隐藏测试窗口，不读取游戏文件或个人配置。覆盖范围见 [MHWSS 兼容性说明](MHWSS_COMPATIBILITY.md)。
 

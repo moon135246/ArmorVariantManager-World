@@ -25,7 +25,6 @@ BEGIN
     END
 END
 
-WORLDDIFF_FONT_REGULAR RCDATA "third_party/noto/NotoSansSC-Regular.otf"
-WORLDDIFF_FONT_BOLD    RCDATA "third_party/noto/NotoSansSC-Bold.otf"
+WORLDDIFF_FONT_PAIR RCDATA "NotoSansSC.zst"
 311 RCDATA "src/shaders/DissolveCoverage.hlsl"
 312 RCDATA "src/shaders/AmberCrystal.hlsl"

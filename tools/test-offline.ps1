@@ -11,7 +11,7 @@ if ($OutputRoot -notmatch '^(?:[a-zA-Z]:[\\/]|\\\\[^\\]+\\[^\\]+\\)') {
 $base = [IO.Path]::GetFullPath($OutputRoot)
 if (Test-Path -LiteralPath $base) { throw "Output directory already exists: $base" }
 $source = Split-Path -Parent $PSScriptRoot
-$tests = @('storage','shapes','hotkey-ui','multiplayer','parts','profile-mismatch','render-compat',
+$tests = @('fonts','storage','shapes','hotkey-ui','multiplayer','parts','profile-mismatch','render-compat',
            'state','transforms','advanced','scene','hotkeys','variant-profiles','mesh-display',
            'updates','physics','visibility-compat','layout','reorder','dissolve-dx11','dissolve-probe')
 if ($IncludeDesktop) { $tests += 'appearance','hub' }
