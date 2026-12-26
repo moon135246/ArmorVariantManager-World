@@ -25,10 +25,11 @@ constexpr wchar_t PageClass[]=L"WorldDiff.Hub.Page.v1";
 constexpr UINT_PTR Refresh=1;
 HINSTANCE Module(){return reinterpret_cast<HINSTANCE>(&__ImageBase);}
 
-// Upscalers and Better-IN-Q observe DXGI calls outside the main window.
+// Some overlays, including LuaEngineUI, observe DXGI calls from other windows.
 // Keep our Hub child out of that path, including after a late module load.
 bool OffscreenModuleLoaded(){
- return GetModuleHandleW(L"BetterINQ.dll")||GetModuleHandleW(L"mhw_dlss.dll")||
+ return GetModuleHandleW(L"LuaEngineUI.dll")||GetModuleHandleW(L"BetterINQ.dll")||
+        GetModuleHandleW(L"mhw_dlss.dll")||
         GetModuleHandleW(L"MHWSS.dll")||
         GetModuleHandleW(L"MHW-DLSS4.dll")||GetModuleHandleW(L"OptiScaler.dll");
 }
