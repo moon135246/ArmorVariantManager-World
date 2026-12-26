@@ -1,5 +1,20 @@
 # MHWSS compatibility investigation
 
+## WorldDiff 2.1.2
+
+The Hub page also uses offscreen rendering with MHW DLSS (mhw_dlss.dll),
+Better-IN-Q, LuaEngineUI and supported SharpPluginLoader installations.
+This avoids presenting a second swap chain when opening the page.
+Standalone AVM retains its own language setting. On a compatible Hub,
+the platform controls the language of the embedded page.
+
+MHW DLSS 0.40.0 and MHW-DLSS4 are separate plugins. With MHW DLSS 0.40.0,
+AVM defers the DX12 dissolve hook while the renderer checks the draw path.
+Two RX 9070 runs resumed dissolves after about 120 seconds. The control
+run without that plugin needed no delay. These tests cover coexistence
+and fallback behavior on AMD. Native DLSS, Reflex and frame generation on
+RTX hardware remain unverified.
+
 ## WorldDiff 2.1.1
 
 The embedded Hub page uses WARP and a memory DC when MHWSS, MHW-DLSS4 or
