@@ -83,7 +83,7 @@ Selecting a shortcut on the left previews it. Compare each group's current and t
 
 **Why didn't my shortcut fire?** Check that shortcuts are enabled, conditions are off, the shortcut itself is enabled, and the armor matches. Hotkeys pause while the panel is open, during text entry or outfit changes, when the game loses focus, on the save selection screen and while AVM is paused.
 
-**Will this change another player's files?** All effects are local. Hunters wearing matching pieces use your local presets, with conditions evaluated for each hunter. NPCs registered by a compatible World Makeover build follow base presets. Both support DX12 mesh dissolves. MHWI-Beta also supports triangle-based DX11 dissolves. Colored edges require matching MOD3 geometry and a compatible material. The panel always edits your own hunter.
+**Will this change another player's files?** All effects are local. Hunters wearing matching pieces use your local presets, with conditions evaluated for each hunter. NPCs registered by a compatible World Makeover build follow base presets. Both support DX12 mesh dissolves. MHWI-Beta also supports [DX11 mesh dissolves](docs/DISSOLVE.md). With matching MOD3 geometry and compatible materials, the effect clips inside triangles and adds a colored edge. Other materials retain coarser transitions. The panel always edits your own hunter.
 
 **The loader says `[custom-name-color] 创建Hook失败`.** This message comes from the name color plugin. For an AVM startup issue, include the current session from `nativePC/plugins/WorldDiff104.log` and the exception code, faulting module and offset from the Windows Application event log.
 

@@ -14,7 +14,11 @@
 #endif
 #define DECLARE_FIELD(type, field, semantic) type field : semantic;
 #ifdef SILVER_GAME_FIELD
+#ifdef WORLDDIFF_DX11_PACKED
+struct MeshCorner { float silver; uint crystal; };
+#else
 struct MeshCorner { float2 silver; uint crystal; };
+#endif
 StructuredBuffer<MeshCorner> trianglePositions : DISSOLVE_POSITIONS_REGISTER;
 #else
 StructuredBuffer<float3> trianglePositions : DISSOLVE_POSITIONS_REGISTER;

@@ -1,5 +1,5 @@
 #include "Dx11Dissolve.h"
-#include "Dx11Coverage.h"
+#include "Dx11Surface.h"
 #include "Dx12SceneDraw.h"
 #include "PolicyIdentity.h"
 #include "Overlay.h"
@@ -18,6 +18,7 @@ struct Part {
 struct Prepared {
     ComPtr<ID3D11Device> device;
     std::shared_ptr<const Edges> edges;
+    std::shared_ptr<const MaterialPrograms> programs;
     std::map<uintptr_t,Part> parts;
 };
 struct Frame {
@@ -26,13 +27,17 @@ struct Frame {
     std::shared_ptr<const Prepared> assets;
     DWORD tick{};
     std::vector<uintptr_t> indices;
+    std::vector<const MeshObservation*> paired;
 };
 std::atomic<std::shared_ptr<const Frame>> current;
 std::atomic<std::shared_ptr<const Prepared>> published;
 std::atomic<uint64_t> mask{};
 std::atomic<bool> installed{};
 uint64_t Bit(uintptr_t index){return uint64_t{1}<<((index>>5)&63);}
-struct Counters {std::atomic<unsigned> spatial{},edge{},native{},depth{},targets{};};
+struct Counters {
+    std::atomic<unsigned> spatial{},edge{},native{},depth{},targets{};
+    std::atomic<unsigned> clip{},clipDepth{},band{},unknown{},pending{},busy{};
+};
 Counters reports[3][3];
 std::atomic<unsigned> verified{},rejected{};
 void Report(){
@@ -50,6 +55,11 @@ void Report(){
         if(geo||lit||fallback||z)
             RuntimeLog("PartsV1 DX11 color kind=%s style=%s mod3=%u edge=%u nativeFallback=%u depth=%u rtMask=%x",
                        actors[k],styles[s],geo,lit,fallback,z,passes);
+        const auto shade=c.clip.exchange(0),depth=c.clipDepth.exchange(0),band=c.band.exchange(0);
+        const auto link=c.unknown.exchange(0),wait=c.pending.exchange(0),skip=c.busy.exchange(0);
+        if(shade||depth||link||wait||skip)
+            RuntimeLog("PartsV1 DX11 fine kind=%s style=%s color=%u depth=%u band=%u unknown=%u waiting=%u unavailable=%u",
+                       actors[k],styles[s],shade,depth,band,link,wait,skip);
     }
 }
 
@@ -91,6 +101,38 @@ bool ReadPacket(const safetyhook::Context& cpu,uintptr_t ib,const RenderPolicies
     }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 
+
+// Read only the bounded label and wrapper of this packet. Match the actual
+// COM object before trusting the engine's name, including on proxy devices.
+inline Surface Linked(uintptr_t packet,uintptr_t currentVS){
+    __try{
+        auto mat=SceneField<uintptr_t>(packet,0x20);
+        auto set=mat?SceneField<uintptr_t>(mat,8):0;
+        auto vs=set?SceneField<uintptr_t>(set,0):0;
+        if(!vs||!currentVS||SceneField<uintptr_t>(vs,0)!=vs+0x98||
+           SceneField<uint16_t>(vs,10)||SceneField<uint16_t>(vs,8)>64)return {};
+        auto wrapper=SceneField<uintptr_t>(vs,0x50),label=SceneField<uintptr_t>(vs,0x90);
+        if(!wrapper||SceneField<uintptr_t>(wrapper,0x10)!=currentVS||!label)return {};
+        char name[192];
+        for(unsigned i=0;i<sizeof name;i++){
+            const char c=SceneField<char>(label,i);
+            if(!c)return Signature({name,i});
+            if(c<'0'||c>'z')return {};
+            name[i]=c;
+        }
+    }__except(EXCEPTION_EXECUTE_HANDLER){}
+    return {};
+}
+inline Surface Observe(const Draw& d,uintptr_t packet,const Pass& pass,MeshObservation& observed){
+    if(!pass.hasDepth||(pass.colors&&!pass.edge))return {};
+    ComPtr<ID3D11VertexShader> vs;
+    d.ctx->VSGetShader(&vs,nullptr,nullptr);
+    const auto s=Linked(packet,reinterpret_cast<uintptr_t>(vs.Get()));
+    if(s==Surface::Unknown||Lit(s)!=pass.edge)return {};
+    observed.dx11Passes.fetch_or(pass.edge?2u:1u,std::memory_order_relaxed);
+    return s;
+}
+
 uintptr_t resume{};
 safetyhook::MidHook hook;
 bool Recent(DWORD now,DWORD at){return at&&now-at<250;}
@@ -110,7 +152,10 @@ void AtDraw(safetyhook::Context& cpu){
     auto& observed=sampled->observations[d.mesh];
     const auto* move=sampled->TransitionFor(d.mesh);
     if(!move&&!sampled->hidden[d.mesh]&&!Recent(now,observed.admittedTick.load(std::memory_order_relaxed))&&
-       observed.dx11Index.load(std::memory_order_relaxed)==ib)return;
+       observed.dx11Index.load(std::memory_order_relaxed)==ib){
+        const auto sampledPasses=observed.dx11Passes.load(std::memory_order_relaxed);
+        if((sampledPasses&3)==3||sampledPasses>=48)return;
+    }
     auto live=renderPolicies.load(std::memory_order_acquire);
     if(!live||!live->Fresh(now)||!live->enabled||!live->dissolveEnabled)return;
     const auto* p=live->Find(sampled->context);
@@ -120,8 +165,16 @@ void AtDraw(safetyhook::Context& cpu){
         if(observed.dx11Index.exchange(UINTPTR_MAX)!=UINTPTR_MAX)++rejected;
         return;
     }
-    if(observed.dx11Index.exchange(ib)!=ib)++verified;
-    if(!move&&!p->TransitionFor(d.mesh)&&!Recent(now,observed.admittedTick.load(std::memory_order_relaxed)))return;
+    if(observed.dx11Index.exchange(ib)!=ib){observed.dx11Passes.store(0);++verified;}
+    if(!move&&!p->TransitionFor(d.mesh)&&!Recent(now,observed.admittedTick.load(std::memory_order_relaxed))){
+        // Bound initial probing for shadow-only or unrecognized rows. A
+        // transition always checks the currently bound shader again.
+        if(!sampled->hidden[d.mesh]){
+            observed.dx11Passes.fetch_add(4,std::memory_order_relaxed);
+            Observe(d,cpu.rbx,Classify(*d.ctx),observed);
+        }
+        return;
+    }
     const float hidden=move?move->At(frame->tick):float(sampled->hidden[d.mesh]);
     const auto style=move?move->style:frame->policies->dissolveStyle;
     const auto* assets=frame->assets.get();
@@ -130,7 +183,22 @@ void AtDraw(safetyhook::Context& cpu){
         auto it=assets->parts.find(sampled->context);
         if(it!=assets->parts.end()&&it->second.id==sampled->observations)asset=it->second.asset.get();
     }
-    const auto result=Cover(d,asset,assets?assets->edges.get():nullptr,hidden,style,move&&move->keepSuffix);
+    Result result{};
+    if(move&&hidden>0&&hidden<1&&unsigned(style)<3){
+        auto& c=reports[p->Kind()-1][unsigned(style)];
+        const auto pass=Classify(*d.ctx);
+        const auto surface=Observe(d,cpu.rbx,pass,observed);
+        if(surface==Surface::Unknown)++c.unknown;
+        else if(std::find(frame->paired.begin(),frame->paired.end(),&observed)==frame->paired.end())++c.pending;
+        else{
+            if(asset&&assets->edges&&assets->programs)
+                result=Clip(d,*asset,*assets->edges,*assets->programs,surface,pass,hidden,style);
+            if(!result.took)++c.busy;
+            else if(!pass.colors)++c.clipDepth;
+            else{++c.clip;if(result.edge)++c.band;}
+        }
+    }
+    if(!result.took)result=Cover(d,asset,assets?assets->edges.get():nullptr,hidden,style,move&&move->keepSuffix);
     if(!result.took)return;
     cpu.rip=resume;
     if(!move||!result.indices||unsigned(style)>=3)return;
@@ -187,11 +255,14 @@ void Prepare(const Frame& frame,const std::filesystem::path& root){
     if(old&&old->device.Get()!=device.Get())old.reset();
     auto next=std::make_shared<Prepared>();next->device=device;
     bool changed=!old;
-    if(old)next->edges=old->edges;
+    if(old){next->edges=old->edges;next->programs=old->programs;}
     else{
         auto edge=std::make_shared<Edges>();
         if(edge->Init(*device.Get()))next->edges=std::move(edge);
         RuntimeLog("DX11 dissolve: edge programs=%u",unsigned(bool(next->edges)));
+        auto programs=std::make_shared<MaterialPrograms>();
+        if(next->edges&&programs->Init(*device.Get()))next->programs=std::move(programs);
+        RuntimeLog("DX11 dissolve: fine programs=%u",unsigned(bool(next->programs)));
     }
     using Key=std::tuple<std::string,uint64_t,Style,std::filesystem::file_time_type>;
     static std::map<Key,std::weak_ptr<const Asset>> cache;
@@ -224,7 +295,7 @@ void Prepare(const Frame& frame,const std::filesystem::path& root){
                 if(loaded)continue; // retry next worker tick
                 loaded=true;bool tooBig=false;
                 auto geo=dissolve::geometry::Read(file,p,used<cap?cap-used:0,tooBig,style);
-                if(geo)part.asset=Upload(*device.Get(),*geo,style);
+                if(geo)part.asset=Upload(*device.Get(),*geo,style,next->programs&&used<cap?cap-used:0);
                 if(part.asset)cache[key]=part.asset;
                 RuntimeLog("DX11 dissolve: geometry=%s style=%u part=%u bytes=%zu path=%s",
                            part.asset?"mod3":(tooBig?"budget":"native"),unsigned(style),p.part,
@@ -255,7 +326,14 @@ void NextFrame(ID3D11Device* device){
     uint64_t bits=0;
     for(const auto& model:p->models)if(model.CanAnimate()&&model.observations){
         UINT bytes{};const auto ib=Index(model,bytes);
-        if(ib){frame->indices.push_back(ib);bits|=Bit(ib);}
+        if(!ib)continue;
+        frame->indices.push_back(ib);bits|=Bit(ib);
+        // Choose at the frame boundary so depth and color cannot diverge
+        // just because the second half of the pair was observed this frame.
+        for(const auto& move:model.transitions)if(move.mesh<model.hidden.size()){
+            const auto& o=model.observations[move.mesh];
+            if(o.dx11Index.load()==ib&&(o.dx11Passes.load()&3)==3)frame->paired.push_back(&o);
+        }
     }
     std::sort(frame->indices.begin(),frame->indices.end());
     current.store(std::move(frame),std::memory_order_release);

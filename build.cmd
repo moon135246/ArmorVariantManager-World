@@ -40,11 +40,15 @@ if /i "%~1"=="dissolve-beta" (
 )
 if defined EFFECT_LIB set "PROBE_SOURCE=%PROBE_SOURCE% src\Dx11Dissolve.cpp"
 if not exist "%OUT%" mkdir "%OUT%"
+if defined EFFECT_LIB (
+  call src\shaders\BakeDx11.cmd "%OUT%"
+  if errorlevel 1 exit /b 1
+)
 rc /nologo /fo %OUT%\Fonts.res src\Fonts.rc
 if errorlevel 1 exit /b 1
 cl /nologo /TC /O2 /MT /W3 /c /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook third_party\safetyhook\Zydis.c /Fo:%OUT%\Zydis.obj
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++latest /experimental:deterministic "/pathmap:%CD%=." %PROBE_FLAG% %STYLE_FLAG% /Isrc /DIMGUI_USER_CONFIG=\"ImGuiConfig.h\" /utf-8 /O2 /MT /W4 /EHsc /LD /D WIN32_LEAN_AND_MEAN /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook /Ithird_party\imgui ^
+cl /nologo /std:c++latest /experimental:deterministic "/pathmap:%CD%=." %PROBE_FLAG% %STYLE_FLAG% /I"%OUT%" /Isrc /DIMGUI_USER_CONFIG=\"ImGuiConfig.h\" /utf-8 /O2 /MT /W4 /EHsc /LD /D WIN32_LEAN_AND_MEAN /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook /Ithird_party\imgui ^
 %PROBE_SOURCE% src\SceneRenderer.cpp src\Runtime.cpp src\WorldUploadHeap\WorldUploadHeap.cpp src\PartPhysics.cpp src\VisibilityQueryHook.cpp src\State.cpp src\Profiles.cpp src\ModelCatalog.cpp src\Overlay.cpp src\WorldHub.cpp src\NativeInput.cpp src\Panel.cpp src\Transform.cpp src\TransformSlots.cpp src\PlayerState.cpp src\Multiplayer.cpp src\ShapeLink.cpp src\Dx12Backend.cpp ^
 third_party\safetyhook\safetyhook.cpp ^
 third_party\imgui\imgui.cpp third_party\imgui\imgui_draw.cpp third_party\imgui\imgui_tables.cpp third_party\imgui\imgui_widgets.cpp ^

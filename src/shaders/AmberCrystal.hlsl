@@ -6,7 +6,11 @@
 #define DISSOLVE_SETTINGS_REGISTER register(b0)
 #define DISSOLVE_POSITIONS_REGISTER register(t0)
 #endif
+#ifdef WORLDDIFF_DX11_PACKED
+struct MeshCorner { float silver; uint crystal; };
+#else
 struct MeshCorner { float2 silver; uint crystal; };
+#endif
 StructuredBuffer<MeshCorner> corners : DISSOLVE_POSITIONS_REGISTER;
 cbuffer PatchSettings : DISSOLVE_SETTINGS_REGISTER {
     float visible;

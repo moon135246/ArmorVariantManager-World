@@ -23,6 +23,7 @@ enum class DrawRoute : unsigned { None, Model, UV, SilverBand, Sorted, Native, C
 struct MeshObservation {
  std::atomic<bool> seen{};
  std::atomic<uintptr_t> dx11Index{};
+ std::atomic<unsigned> dx11Passes{}; // paired VS layouts for this verified model row
 #ifdef WORLDDIFF_SILVER_FLOW
  std::atomic<unsigned> silverStages{};
  std::atomic<unsigned> amberStages{};

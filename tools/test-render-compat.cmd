@@ -8,11 +8,13 @@ if not defined VSPATH exit /b 1
 call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" >nul
 if errorlevel 1 exit /b 1
 if not exist build mkdir build
+call src\shaders\BakeDx11.cmd build
+if errorlevel 1 exit /b 1
 rc /nologo /fo build\Fonts.res src\Fonts.rc
 if errorlevel 1 exit /b 1
 cl /nologo /TC /O2 /MT /W3 /c /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook third_party\safetyhook\Zydis.c /Fo:build\Zydis.obj
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++latest /DWORLDDIFF_SILVER_FLOW /Isrc /DIMGUI_USER_CONFIG=\"ImGuiConfig.h\" /utf-8 /O2 /MT /W4 /WX /EHsc /D WIN32_LEAN_AND_MEAN /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook /Ithird_party\imgui ^
+cl /nologo /std:c++latest /DWORLDDIFF_SILVER_FLOW /Ibuild /Isrc /DIMGUI_USER_CONFIG=\"ImGuiConfig.h\" /utf-8 /O2 /MT /W4 /WX /EHsc /D WIN32_LEAN_AND_MEAN /D ZYDIS_STATIC_BUILD /D ZYCORE_STATIC_BUILD /Ithird_party\safetyhook /Ithird_party\imgui ^
 tools\test_render_compat.cpp src\State.cpp src\Profiles.cpp src\ModelCatalog.cpp src\NativeInput.cpp src\Transform.cpp src\TransformSlots.cpp src\PlayerState.cpp src\Multiplayer.cpp src\Dx12Backend.cpp src\SceneRenderer.cpp ^
 src\SilverPipeline.cpp src\SilverGeometry.cpp src\SilverBindings.cpp src\Dx11Dissolve.cpp ^
 third_party\safetyhook\safetyhook.cpp ^

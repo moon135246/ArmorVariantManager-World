@@ -4,17 +4,34 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <span>
 
 namespace worlddiff::dx11_dissolve {
 using Microsoft::WRL::ComPtr;
 using dissolve::Style;
+// Keep MOD3 parsing and DX12 on their original Position layout. The worker
+// has already used ripple to sort the fallback IB. Neither DX11 effect reads it.
+struct PackedCorner {float height;uint32_t crystal;};
+static_assert(sizeof(PackedCorner)==8&&offsetof(PackedCorner,crystal)==4);
+inline void PackCorners(std::span<dissolve::geometry::Position> input){
+    static_assert(sizeof(dissolve::geometry::Position)==12);
+    // Consume the original scratch buffer in ascending order. Copy the
+    // entire current record before overwriting it; no second large vector.
+    auto bytes=std::as_writable_bytes(input);
+    for(size_t i=0;i<input.size();++i){
+        const PackedCorner out{input[i].height,input[i].crystal};
+        std::memcpy(bytes.data()+i*sizeof(out),&out,sizeof(out));
+    }
+}
 struct Asset {
     ComPtr<ID3D11Buffer> index;
     std::vector<dissolve::geometry::Row> rows;
+    std::vector<ComPtr<ID3D11ShaderResourceView>> corners;
     size_t bytes{};
     Style style{};
 };
-inline std::shared_ptr<Asset> Upload(ID3D11Device& device,dissolve::geometry::Geometry& cpu,Style style) {
+inline std::shared_ptr<Asset> Upload(ID3D11Device& device,dissolve::geometry::Geometry& cpu,Style style,
+                                     size_t budget=SIZE_MAX) {
     if(cpu.sortedIndices.empty()||cpu.sortedIndices.size()>UINT_MAX/sizeof(uint16_t))return {};
     auto result=std::make_shared<Asset>();
     D3D11_BUFFER_DESC desc{};
@@ -25,6 +42,28 @@ inline std::shared_ptr<Asset> Upload(ID3D11Device& device,dissolve::geometry::Ge
     result->rows=std::move(cpu.rows);result->style=style;
     result->bytes=desc.ByteWidth+result->rows.size()*sizeof(dissolve::geometry::Row);
     for(const auto& row:result->rows)result->bytes+=row.thresholds.size()*sizeof(float);
+    // A row view starts at native corner zero, so SV_PrimitiveID still
+    // addresses the original triangle after a nonzero StartIndexLocation.
+    const size_t size=cpu.positions.size()*sizeof(PackedCorner);
+    if(!size||size>UINT_MAX||size+result->bytes>budget||result->rows.size()>1024)return result;
+    auto scratch=std::move(cpu.positions);
+    PackCorners(scratch);
+    desc.ByteWidth=UINT(size);desc.StructureByteStride=sizeof(PackedCorner);
+    desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;desc.MiscFlags=D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    data.pSysMem=scratch.data();
+    ComPtr<ID3D11Buffer> buffer;
+    if(FAILED(device.CreateBuffer(&desc,&data,&buffer))||!buffer)return result;
+    result->corners.resize(result->rows.size());
+    for(size_t i=0;i<result->rows.size();++i){
+        const auto& row=result->rows[i];
+        if(!row.count||uint64_t(row.positionOffset)+row.count>scratch.size())continue;
+        D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+        view.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
+        view.Buffer.FirstElement=row.positionOffset;view.Buffer.NumElements=row.count;
+        if(FAILED(device.CreateShaderResourceView(buffer.Get(),&view,&result->corners[i])))
+            result->corners[i].Reset();
+    }
+    result->bytes+=size;
     return result;
 }
 
@@ -69,7 +108,7 @@ float4 InkCore():SV_Target {return float4(.045,.51,.41,.89);}
 
 struct Pass {
     UINT colors{};
-    bool edge{};
+    bool edge{},hasDepth{};
 };
 inline Pass Classify(ID3D11DeviceContext& ctx) {
     ID3D11RenderTargetView* targets[8]{};
@@ -92,11 +131,11 @@ inline Pass Classify(ID3D11DeviceContext& ctx) {
         case DXGI_FORMAT_R11G11B10_FLOAT:break;
         default:ok=false;
     }
-    return {colors,ok};
+    return {colors,ok,bool(depth)};
 }
 
 inline bool Paint(ID3D11DeviceContext& ctx,const Edges& edge,unsigned style,INT base,
-                  UINT begin,UINT core,UINT end){
+                  UINT begin,UINT core,UINT end,ID3D11PixelShader* band=nullptr){
     if(end<=begin||style>=3||!edge.program[style][0]||!edge.program[style][1]||!edge.rgb||!edge.equal)return false;
     ComPtr<ID3D11DepthStencilState> depth;
     UINT ref=0;ctx.OMGetDepthStencilState(&depth,&ref);
@@ -117,8 +156,11 @@ inline bool Paint(ID3D11DeviceContext& ctx,const Edges& edge,unsigned style,INT 
     if(n||!ps)return false;
     ctx.OMSetDepthStencilState(edge.equal.Get(),ref);
     ctx.OMSetBlendState(edge.rgb.Get(),factor,mask);
-    if(core>begin){ctx.PSSetShader(edge.program[style][0].Get(),nullptr,0);ctx.DrawIndexed(core-begin,begin,base);}
-    if(end>core){ctx.PSSetShader(edge.program[style][1].Get(),nullptr,0);ctx.DrawIndexed(end-core,core,base);}
+    if(band){ctx.PSSetShader(band,nullptr,0);ctx.DrawIndexed(end-begin,begin,base);}
+    else{
+        if(core>begin){ctx.PSSetShader(edge.program[style][0].Get(),nullptr,0);ctx.DrawIndexed(core-begin,begin,base);}
+        if(end>core){ctx.PSSetShader(edge.program[style][1].Get(),nullptr,0);ctx.DrawIndexed(end-core,core,base);}
+    }
     ctx.PSSetShader(ps.Get(),nullptr,0);
     ctx.OMSetBlendState(blend.Get(),factor,mask);
     ctx.OMSetDepthStencilState(depth.Get(),ref);

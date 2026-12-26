@@ -1,7 +1,10 @@
-// Offscreen only. WARP, a private synthetic player scene and generated geometry.
+// Offscreen only. WARP by default, --adapter <name fragment> for a local GPU.
+// Both paths use a private synthetic player scene and generated geometry.
 // No swap chain, foreground window, game files or third-party DLLs.
 #include "../src/Dx11Dissolve.cpp"
+#include "../src/shaders/Dx11Fields.h"
 #include <cstdio>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 
@@ -15,6 +18,7 @@ using namespace worlddiff;
 using namespace worlddiff::dx11_dissolve;
 namespace fs=std::filesystem;
 unsigned checks{};
+ComPtr<IDXGIAdapter1> hardware;
 void Check(bool test,const char* why){++checks;if(!test)throw std::runtime_error(why);}
 void Hr(HRESULT hr){Check(SUCCEEDED(hr),"WARP call");}
 using Bytes=std::vector<uint8_t>;
@@ -55,8 +59,8 @@ struct Warp {
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> ib,vb;
-    ComPtr<ID3D11Texture2D> images[3],read,depth,zread;
-    ComPtr<ID3D11RenderTargetView> rt[3];
+    ComPtr<ID3D11Texture2D> images[6],read,depth,zread;
+    ComPtr<ID3D11RenderTargetView> rt[6];
     ComPtr<ID3D11DepthStencilView> z;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11RasterizerState> raster;
@@ -70,7 +74,8 @@ struct Warp {
         Hr(hr);return blob;
     }
     Warp(const Grid& grid){
-        Hr(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx));
+        Hr(D3D11CreateDevice(hardware.Get(),hardware?D3D_DRIVER_TYPE_UNKNOWN:D3D_DRIVER_TYPE_WARP,
+                             nullptr,0,nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx));
         auto shader=Compile("float4 main(float3 p:POSITION):SV_Position{return float4(p,1);}","main","vs_5_0");
         Hr(dev->CreateVertexShader(shader->GetBufferPointer(),shader->GetBufferSize(),nullptr,&vs));
         D3D11_INPUT_ELEMENT_DESC attr{"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0};
@@ -80,7 +85,7 @@ struct Warp {
         Hr(dev->CreatePixelShader(shader->GetBufferPointer(),shader->GetBufferSize(),nullptr,&ps));
         D3D11_TEXTURE2D_DESC image{};image.Width=image.Height=128;image.MipLevels=image.ArraySize=image.SampleDesc.Count=1;
         image.Format=DXGI_FORMAT_R8G8B8A8_UNORM;image.BindFlags=D3D11_BIND_RENDER_TARGET;
-        for(UINT i=0;i<3;i++){
+        for(UINT i=0;i<6;i++){
             Hr(dev->CreateTexture2D(&image,nullptr,&images[i]));
             Hr(dev->CreateRenderTargetView(images[i].Get(),nullptr,&rt[i]));
         }
@@ -115,7 +120,7 @@ struct Warp {
     }
     void Reset(UINT colors=3,float clear=1.f){
         const float blank[4]{};
-        ID3D11RenderTargetView* targets[]{rt[0].Get(),rt[1].Get(),rt[2].Get()};
+        ID3D11RenderTargetView* targets[]{rt[0].Get(),rt[1].Get(),rt[2].Get(),rt[3].Get(),rt[4].Get(),rt[5].Get()};
         for(auto* target:targets)ctx->ClearRenderTargetView(target,blank);
         ctx->ClearDepthStencilView(z.Get(),D3D11_CLEAR_DEPTH,clear,0);
         ctx->OMSetRenderTargets(colors,targets,z.Get());
@@ -193,6 +198,50 @@ void Shared(Warp& gpu,const Grid& grid,const fs::path& root){
     Check(!pass(Ptr(npc)),"unknown context");
     Put(entries,0,1u<<12);Check(!pass(Ptr(local)),"wrong shader constant");Put(entries,0,51u<<12);
     Put(packet,0x44,3u);Check(!pass(Ptr(local)),"non-exact range");Put(packet,0x44,0u);
+    // Drive the actual packet path on the same IB with different actors.
+    // One actor's pair cannot opt another actor into the fine path.
+    const std::string prefix="PL_Mt_",suffix="_MeshVertexShader_MeshSkin4Weight_MeshVertexInstancing_MeshInstancingDisable_MaterialPixelShader";
+    const auto dz=prefix+"Depth"+suffix+"Depth_RenderDepthAlphaDitherAlphaTest";
+    const auto lit=prefix+"AlphaTest"+suffix+"General_RenderTransparent";
+    auto makeVS=[&](Surface s){
+        auto code=Fields(s)+R"(
+#define MEMBER(type,name,semantic) type name:semantic;
+struct Out { MATERIAL_VERTEX_FIELDS(MEMBER) };
+Out main(float3 p:POSITION){Out o=(Out)0;o.clipPosition=float4(p,1);return o;}
+)";
+        auto blob=Warp::Compile(code.c_str(),"main","vs_5_0");
+        ComPtr<ID3D11VertexShader> result;
+        Hr(gpu.dev->CreateVertexShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,&result));return result;
+    };
+    auto zvs=makeVS(Surface::DepthTint),cvs=makeVS(Surface::ColorTint);
+    Bytes wrapper(24),binding(0xb0);
+    Put(set,0,Ptr(binding));Put(binding,0,Ptr(binding)+0x98);Put(binding,8,uint16_t(1));
+    Put(binding,0x98,51u<<12);Put(binding,0x50,Ptr(wrapper));
+    auto linked=[&](uintptr_t owner,bool color,bool swap=false){
+        Put(cb,160,owner);
+        auto* active=color?cvs.Get():zvs.Get();
+        Put(binding,0x90,uintptr_t((color?lit:dz).c_str()));Put(wrapper,0x10,uintptr_t(swap?gpu.vs.Get():active));
+        gpu.Reset(color?6:0);gpu.ctx->VSSetShader(active,nullptr,0);
+        cpu.rip=0;AtDraw(cpu);Check(cpu.rip==resume,"routed packet");gpu.Restored();
+    };
+    auto& a=reports[1][0];auto& b=reports[0][0];
+    auto refresh=[&]{
+        now=GetTickCount();live->tick=now;lease->seen=now;
+        NextFrame(gpu.dev.Get());
+    };
+    refresh();
+    linked(Ptr(local),false);linked(Ptr(local),true);linked(Ptr(mount),false);
+    Check(!a.clip&&!a.clipDepth&&!b.clip&&!b.clipDepth,"no change half way through frame");
+    refresh();
+    linked(Ptr(local),false);linked(Ptr(local),true);linked(Ptr(mount),true);
+    Check(a.clipDepth==1&&a.clip==1&&a.band==1&&!b.clip,"hunter pair only");
+    refresh();
+    linked(Ptr(mount),false);linked(Ptr(mount),true);
+    Check(b.clipDepth==1&&b.clip==1&&b.band==1,"NPC pair on following frame");
+    const auto rejectedBefore=b.unknown.load();
+    linked(Ptr(mount),true,true);
+    Check(b.clip==1&&b.unknown==rejectedBefore+1,"live wrapper mismatch returns to sorted mesh");
+    gpu.ctx->VSSetShader(gpu.vs.Get(),nullptr,0);Put(set,0,Ptr(vs));
     Check(!Admit(me,0,true,false,true)&&!pass(Ptr(local)),"controller priority");
     lease->active=false;Check(!pass(Ptr(mount)),"revoked lease");
     NextFrame(nullptr);Check(!pass(Ptr(local))&&current.load()==nullptr,"device reset");
@@ -258,6 +307,197 @@ void Replay(Warp& gpu,const Grid& grid,const fs::path& path){
     }
     Check(mids[0]!=mids[1]&&mids[0]!=mids[2]&&mids[1]!=mids[2],"distinct styles");
 }
+void Fine(){
+    Grid tri;tri.vertices={{-1,-1,.4f},{1,-1,.4f},{0,1,.4f}};
+    tri.indices={2,1,0,0,1,2}; // second primitive, one very large triangle
+    Warp gpu(tri);
+    const auto now=std::chrono::steady_clock::now();
+    MaterialPrograms fine;Check(fine.Init(*gpu.dev.Get()),"precompiled program initialization");
+    std::cout<<"programs ready in "<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-now).count()<<" ms\n";
+    gpu.d.first=3;gpu.d.count=3;
+    Edges edge;Check(edge.Init(*gpu.dev.Get()),"blend/depth states");
+    ComPtr<ID3D11VertexShader> shaders[7];
+    ComPtr<ID3D11PixelShader> materials[7];
+    for(auto s:{Surface::Depth,Surface::DepthTint,Surface::Color,Surface::ColorTint,Surface::ColorGI,Surface::ColorGITint}){
+        auto hlsl=Fields(s)+R"(
+#define MEMBER(type,name,semantic) type name:semantic;
+struct Out { MATERIAL_VERTEX_FIELDS(MEMBER) };
+Out main(float3 p:POSITION){
+    Out o=(Out)0;
+    o.clipPosition=float4(p,1);
+    o.uv=float4(.5+p.x*.5,.5+p.y*.5,0,1);
+    o.param=uint4(0xffffffffu,0x7fc01234u,0x80000001u,0x10203041u);
+    return o;
+})";
+        auto vs=Warp::Compile(hlsl.c_str(),"main","vs_5_0");
+        Hr(gpu.dev->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,&shaders[unsigned(s)]));
+        auto material=hlsl+R"(
+void shading(Out i,out float4 a:SV_Target0,out float4 b:SV_Target1,out float4 c:SV_Target2){
+    clip(i.uv.x-.25);
+    if(any(i.param!=uint4(0xffffffffu,0x7fc01234u,0x80000001u,0x10203041u)))discard;
+    a=float4(.25,.25,.25,.4);b=float4(0,1,0,1);c=float4(1,0,0,1);
+})";
+        auto ps=Warp::Compile(material.c_str(),"shading","ps_5_0");
+        Hr(gpu.dev->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,&materials[unsigned(s)]));
+    }
+    dissolve::geometry::Geometry geo;
+    geo.positions.resize(4);
+    geo.positions.push_back({-1,0,512u<<20});
+    geo.positions.push_back({-1,0,(512u<<20)|1023u});
+    geo.positions.push_back({1,0,(512u<<20)|(1023u<<10)|512u});
+    geo.rows.push_back({3,3,0,4,-1,.5f,{.5f},0});geo.sortedIndices={0,1,2};
+    // Check real SRV stride, first corner, bit preservation, exact budget
+    // and the one-byte-short case. Ripple is deliberately nonzero.
+    for(size_t i=0;i<geo.positions.size();++i)geo.positions[i].ripple=float(i)+.125f;
+    geo.positions.front().crystal=0xffffffffu;
+    geo.positions[2].crystal=0x7fc02345u;
+    const auto original=geo.positions;
+    auto shortRow=geo;
+    const size_t baseBytes=3*sizeof(uint16_t)+sizeof(dissolve::geometry::Row)+sizeof(float);
+    const size_t fullBytes=baseBytes+8*original.size();
+    auto sorted=Upload(*gpu.dev.Get(),shortRow,Style::Silver,fullBytes-1);
+    Check(sorted&&sorted->index&&sorted->bytes==baseBytes&&sorted->corners.empty(),"budget keeps sorted fallback");
+    auto asset=Upload(*gpu.dev.Get(),geo,Style::Silver,fullBytes);
+    Check(asset&&asset->bytes==fullBytes&&asset->corners.size()==1&&asset->corners[0],"exact compact budget");
+    D3D11_SHADER_RESOURCE_VIEW_DESC view{};asset->corners[0]->GetDesc(&view);
+    Check(view.Buffer.FirstElement==4&&view.Buffer.NumElements==3,"row offsets stay in corners");
+    ComPtr<ID3D11Resource> resource;asset->corners[0]->GetResource(&resource);
+    ComPtr<ID3D11Buffer> packed;Hr(resource.As(&packed));
+    D3D11_BUFFER_DESC desc{};packed->GetDesc(&desc);
+    Check(desc.StructureByteStride==8&&desc.ByteWidth==8*original.size(),"DX11 compact stride");
+    D3D11_BUFFER_DESC copy{};copy.ByteWidth=desc.ByteWidth;copy.Usage=D3D11_USAGE_STAGING;
+    copy.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Buffer> staging;Hr(gpu.dev->CreateBuffer(&copy,nullptr,&staging));
+    gpu.ctx->CopyResource(staging.Get(),packed.Get());
+    D3D11_MAPPED_SUBRESOURCE read{};Hr(gpu.ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&read));
+    for(size_t i=0;i<original.size();++i){
+        PackedCorner actual{};
+        memcpy(&actual,static_cast<const uint8_t*>(read.pData)+8*i,sizeof actual);
+        Check(!memcmp(&actual.height,&original[i].height,sizeof(float))&&actual.crystal==original[i].crystal,
+              "corner readback preserves position and packed bits");
+    }
+    gpu.ctx->Unmap(staging.Get(),0);
+    std::cout<<"compact corners "<<desc.ByteWidth<<" bytes, stride "<<desc.StructureByteStride
+             <<", sorted fallback "<<sorted->bytes<<", total "<<asset->bytes<<"\n";
+    auto* ctx=gpu.ctx.Get();
+    auto render=[&](Surface s,float progress,float clear=1.f){
+        gpu.Reset(Lit(s)?3:0,clear);
+        gpu.ps=materials[unsigned(s)];ctx->PSSetShader(gpu.ps.Get(),nullptr,0);
+        gpu.vs=shaders[unsigned(s)];ctx->VSSetShader(gpu.vs.Get(),nullptr,0);
+        const auto r=Clip(gpu.d,*asset,edge,fine,s,Classify(*ctx),1-progress,asset->style);
+        Check(r.took&&r.edge==Lit(s)&&r.indices==3,"single primitive clip");
+        gpu.Restored();
+        ComPtr<ID3D11VertexShader> vs;ctx->VSGetShader(&vs,nullptr,nullptr);
+        Check(vs==gpu.vs&&Vacant(*ctx,true,true)&&Vacant(*ctx,false,true),"VS and all new slots restored");
+        return gpu.Pixels(3);
+    };
+    for(auto style:{Style::Silver,Style::Amber,Style::Ink}){
+        asset->style=style;
+        for(auto color:{Surface::Color,Surface::ColorTint,Surface::ColorGI,Surface::ColorGITint}){
+            const auto depth=Tint(color)?Surface::DepthTint:Surface::Depth;
+            int last=0;
+            for(float phase:{.35f,.5f,.65f}){
+                auto z=render(depth,phase);
+                Check(z==render(color,phase),"depth and color clip agree");
+                auto rgba=gpu.Pixels(0),normal=gpu.Pixels(1),other=gpu.Pixels(2);
+                int visible=0,painted=0;
+                for(size_t i=0;i<rgba.size();++i){
+                    if(!rgba[i]){
+                        if(z[i]!=0x3f800000||normal[i]||other[i])throw std::runtime_error("stray depth or MRT");
+                        continue;
+                    }
+                    if(i%128<32||(rgba[i]>>24)!=102||normal[i]!=0xff00ff00||other[i]!=0xff0000ff)
+                        throw std::runtime_error("alpha discard or MRT corruption");
+                    ++visible;
+                    if(rgba[i]!=0x66404040)++painted;
+                }
+                std::cout<<"single triangle style="<<unsigned(style)<<" signature="<<unsigned(color)<<" phase="<<phase
+                         <<" visible="<<visible<<" edge="<<painted<<"\n";
+                Check(visible>last&&visible<7168&&painted>0&&painted<visible,"subtriangle progression and band");
+                last=visible;
+                // Exercise actual depth pre-pass followed by an EQUAL material
+                // pass on the same DSV. No intermediate clear or depth writes.
+                render(depth,phase);
+                ID3D11RenderTargetView* targets[]{gpu.rt[0].Get(),gpu.rt[1].Get(),gpu.rt[2].Get()};
+                ctx->OMSetRenderTargets(3,targets,gpu.z.Get());
+                ctx->OMSetDepthStencilState(edge.equal.Get(),13);
+                gpu.ps=materials[unsigned(color)];ctx->PSSetShader(gpu.ps.Get(),nullptr,0);
+                gpu.vs=shaders[unsigned(color)];ctx->VSSetShader(gpu.vs.Get(),nullptr,0);
+                auto paired=Clip(gpu.d,*asset,edge,fine,color,Classify(*ctx),1-phase,style);
+                auto identical=[&](const char* label){
+                    const auto sameColor=gpu.Pixels(0),sameDepth=gpu.Pixels(3);
+                    unsigned delta=0,changed=0;
+                    for(size_t k=0;k<sameColor.size();++k){
+                        if(sameColor[k]==rgba[k])continue;
+                        if((sameColor[k]>>24)!=(rgba[k]>>24))return false;
+                        ++changed;
+                        for(unsigned c=0;c<24;c+=8)
+                            delta=std::max(delta,unsigned(std::abs(int((sameColor[k]>>c)&255)-int((rgba[k]>>c)&255))));
+                    }
+                    if(changed)std::cout<<label<<" RGB differences="<<changed<<" max="<<delta<<"\n";
+                    return delta<=1&&sameDepth==z&&gpu.Pixels(1)==normal&&gpu.Pixels(2)==other;
+                };
+                Check(paired.took&&paired.edge&&identical("paired"),"EQUAL across passes");
+                ctx->OMSetDepthStencilState(gpu.depthState.Get(),13);
+                gpu.Restored();
+                auto occluded=render(color,phase,.1f);
+                auto pixels=gpu.Pixels(0);
+                Check(std::none_of(pixels.begin(),pixels.end(),[](auto v){return v!=0;}),"foreground occlusion");
+                Check(render(color,phase)==z&&identical("return"),"reverse coverage and material");
+            }
+        }
+    }
+
+    // Replace the game's wrapper with synthetic metadata. Same slots with
+    // a different label, a proxy swapping the VS or an incomplete packet
+    // must not be mistaken for the supported signature.
+    const std::string colorName="FakeSphere_Mt_AlphaTest_MeshVertexShader_MeshSkin4Weight_MeshVertexInstancing_MeshInstancingDisable_MaterialPixelShaderGeneral_RenderTransparent";
+    const std::string depthName="FakeSphere_Mt_Depth_MeshVertexShader_MeshSkin4Weight_MeshVertexInstancing_MeshInstancingDisable_MaterialPixelShaderDepth_RenderDepthAlphaDitherAlphaTest";
+    Bytes packet(0x30),mat(16),set(16),vs(0xb0),wrapper(0x20);
+    Put(packet,0x20,Ptr(mat));Put(mat,8,Ptr(set));Put(set,0,Ptr(vs));Put(vs,0,Ptr(vs)+0x98);
+    Put(vs,8,uint16_t(4));Put(vs,0x50,Ptr(wrapper));Put(vs,0x90,uintptr_t(colorName.c_str()));
+    Put(wrapper,0x10,uintptr_t(gpu.vs.Get()));
+    MeshObservation observed{};
+    gpu.Reset();
+    Check(Observe(gpu.d,Ptr(packet),Classify(*ctx),observed)==Surface::ColorGI&&observed.dx11Passes==2,
+          "link color after active VS match");
+    Put(vs,0x90,uintptr_t(depthName.c_str()));
+    Check(Observe(gpu.d,Ptr(packet),Classify(*ctx),observed)==Surface::Unknown,"pass mismatch");
+    gpu.Reset(0);
+    Check(Observe(gpu.d,Ptr(packet),Classify(*ctx),observed)==Surface::Depth&&observed.dx11Passes==3,
+          "depth and color paired on same row");
+    Put(wrapper,0x10,uintptr_t(0));
+    Check(Observe(gpu.d,Ptr(packet),Classify(*ctx),observed)==Surface::Unknown,"proxy VS replaced");
+    Check(Linked(0,0)==Surface::Unknown&&Signature("unknown")==Surface::Unknown&&
+          Signature(colorName+"x")==Surface::Unknown&&Signature("Unknown"+depthName)==Surface::Unknown,"unknown names");
+    Check(Signature("PL_Mt_General_MeshVertexShader_MeshSkin8Weight_MeshVertexInstancing_MeshInstancingDisable_MaterialPixelShaderGeneral_RenderDeferred")==Surface::ColorTint,
+          "PL tint");
+    Check(Signature("VFX_Wave_Mt_Depth_MeshVertexShader_MeshSkin4Weight_MeshVertexInstancing_MeshInstancingDisable_MaterialPixelShaderDepth_RenderDepth")==Surface::Unknown,
+          "non-armor output excluded");
+
+    gpu.Reset();
+    auto skip=[&](Style style){
+        asset->style=style;
+        Check(!Clip(gpu.d,*asset,edge,fine,Surface::ColorGITint,Classify(*ctx),.5f,style).took,"occupied stage rejected");
+        gpu.Restored();
+    };
+    auto* other=fine.shader[unsigned(Surface::Color)].gs.Get();
+    ctx->GSSetShader(other,nullptr,0);skip(Style::Silver);skip(Style::Amber);
+    ComPtr<ID3D11GeometryShader> saved;ctx->GSGetShader(&saved,nullptr,nullptr);
+    Check(saved.Get()==other,"foreign stage retained");ctx->GSSetShader(nullptr,nullptr,0);
+    ID3D11Buffer* occupied=fine.settings.Get();
+    ctx->PSSetConstantBuffers(13,1,&occupied);skip(Style::Ink);
+    ComPtr<ID3D11Buffer> cb;ctx->PSGetConstantBuffers(13,1,&cb);
+    Check(cb.Get()==occupied,"foreign PS buffer retained");occupied=nullptr;ctx->PSSetConstantBuffers(13,1,&occupied);
+    ID3D11ShaderResourceView* srv=asset->corners[0].Get();
+    ctx->GSSetShaderResources(123,1,&srv);skip(Style::Silver);
+    ComPtr<ID3D11ShaderResourceView> savedView;ctx->GSGetShaderResources(123,1,&savedView);
+    Check(savedView.Get()==srv,"foreign SRV retained");srv=nullptr;ctx->GSSetShaderResources(123,1,&srv);
+    gpu.Reset(1);skip(Style::Silver);
+    gpu.Reset();asset->corners.clear();skip(Style::Silver);
+    Check(Vacant(*ctx,true,true)&&Vacant(*ctx,false,false),"empty stages restored after rejection");
+}
+
 void Sites(){
     auto* ptr=static_cast<unsigned char*>(VirtualAlloc(nullptr,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
     Check(ptr!=nullptr,"private site");
@@ -273,11 +513,27 @@ void Sites(){
     hook={};VirtualFree(ptr,0,MEM_RELEASE);
 }
 }
-int main()try{
+int wmain(int argc,wchar_t** argv)try{
+    if(argc>1){
+        Check(argc==3&&std::wstring_view(argv[1])==L"--adapter"&&*argv[2],"--adapter <name fragment>");
+        ComPtr<IDXGIFactory1> factory;Hr(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+        for(UINT i=0;;++i){
+            ComPtr<IDXGIAdapter1> adapter;
+            auto hr=factory->EnumAdapters1(i,&adapter);if(hr==DXGI_ERROR_NOT_FOUND)break;
+            Hr(hr);
+            DXGI_ADAPTER_DESC1 desc{};Hr(adapter->GetDesc1(&desc));
+            if((desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)||!wcsstr(desc.Description,argv[2]))continue;
+            char name[512]{};
+            WideCharToMultiByte(CP_UTF8,0,desc.Description,-1,name,sizeof(name),nullptr,nullptr);
+            std::cout<<"adapter "<<name<<" vendor="<<desc.VendorId<<" device="<<desc.DeviceId<<"\n";
+            hardware=std::move(adapter);break;
+        }
+        Check(bool(hardware),"hardware adapter unavailable");
+    }
     auto root=fs::temp_directory_path()/("WorldDiff-DX11-"+std::to_string(GetCurrentProcessId()));
     auto path=root/L"pl/f_equip/pl105_0000/body/mod/f_body105_0000.mod3";
     Grid grid;grid.Save(path);Warp gpu(grid);
-    Sites();Replay(gpu,grid,path);Shared(gpu,grid,root);
-    std::cout<<"PASS "<<checks<<" DX11 dissolve checks, headless WARP\n";
+    Fine();Sites();Replay(gpu,grid,path);Shared(gpu,grid,root);
+    std::cout<<"PASS "<<checks<<" DX11 dissolve checks, headless "<<(hardware?"hardware":"WARP")<<"\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL "<<checks<<" "<<e.what()<<"\n";return 1;}
