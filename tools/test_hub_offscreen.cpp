@@ -102,7 +102,12 @@ int wmain(int argc,wchar_t** argv)try{
    page.layout.dpi=pass==1?1.5f:1.f;
    for(int frame=0;frame<4;frame++){
     auto& io=ImGui::GetIO();io.DisplaySize={(float)w,(float)h};io.DeltaTime=1.f/30;
+    if(pass>=3){
+     worldheap::activeDX12=frame!=2;
+     if(frame==0)Get().uploadConfirmFrom=worldheap::fixture.mode;
+    }
     ImGui_ImplDX11_NewFrame();ImGui::NewFrame();ui::DrawPanel();
+    if(pass>=3)Check(Get().uploadConfirmFrom==(frame<2?worldheap::fixture.mode:-1),"Hub DX11 surface respects the game renderer and never revives a cancelled request");
     auto* front=ImGui::GetForegroundDrawList();
     front->AddRectFilled({0,0},{8,8},IM_COL32(255,0,0,255));
     front->AddRectFilled({float(w-8),float(h-8)},{float(w),float(h)},IM_COL32(0,0,255,255));

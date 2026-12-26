@@ -5,8 +5,9 @@
 #include <map>
 #include <vector>
 #include <stdexcept>
-namespace updateqa {std::map<std::string,ImRect> items;std::vector<std::string> texts;}
+namespace updateqa {std::map<std::string,ImRect> items;std::vector<std::string> texts;int separators=0;}
 namespace ImGui {
+void UpdateTrackedSeparator(){++updateqa::separators;Separator();}
 bool UpdateTrackedCombo(const char* label,const char* preview,ImGuiComboFlags flags=0){
  bool open=BeginCombo(label,preview,flags);if(!open)updateqa::items[label]={GetItemRectMin(),GetItemRectMax()};return open;
 }
@@ -20,6 +21,7 @@ bool UpdateTrackedSlider(const char* label,float* value,float low,float high,con
  bool hit=SliderFloat(label,value,low,high,fmt,flags);updateqa::items[label]={GetItemRectMin(),GetItemRectMax()};return hit;
 }
 }
+#define Separator UpdateTrackedSeparator
 #define Button UpdateTrackedButton
 #define Checkbox UpdateTrackedCheckbox
 #define SliderFloat UpdateTrackedSlider
@@ -30,6 +32,7 @@ bool UpdateTrackedSlider(const char* label,float* value,float low,float high,con
 #include "../src/Panel.cpp"
 #undef Selectable
 #undef BeginCombo
+#undef Separator
 #undef Button
 #undef Checkbox
 #undef SliderFloat
@@ -125,7 +128,7 @@ int main(int argc,char** argv){try{
  io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
  CheckNoticeRendering(check,argc>3?argv[3]:nullptr);
  struct Case {float x,y,scale,width,height;};Case cases[]={{1920,1080,.7f,1022,595},{1920,1080,1,1460,850},{1920,1080,1,1050,620},{1280,720,1,1050,620},{3840,2160,1.5f,2190,1275}};
- auto draw=[&](Case c,int tab,bool waiting){io.DisplaySize={c.x,c.y};state.data.scale=c.scale;state.trackingPlayer=waiting;ui::tab=tab;updateqa::items.clear();updateqa::texts.clear();ImGui::NewFrame();ImGui::SetNextWindowSize({c.width,c.height});ImGui::SetNextWindowPos({20,20});ui::DrawPanel();ImGui::Render();};
+ auto draw=[&](Case c,int tab,bool waiting){io.DisplaySize={c.x,c.y};state.data.scale=c.scale;state.trackingPlayer=waiting;ui::tab=tab;updateqa::separators=0;updateqa::items.clear();updateqa::texts.clear();ImGui::NewFrame();ImGui::SetNextWindowSize({c.width,c.height});ImGui::SetNextWindowPos({20,20});ui::DrawPanel();ImGui::Render();};
  for(auto c:cases)for(bool waiting:{false,true}){
   for(int i=0;i<3;i++)draw(c,4,waiting);
   check(updateqa::items.count("关于")&&updateqa::items.count("设置")&&updateqa::items.count("编辑更新日志")&&updateqa::items.count("重新读取"),"new page and editing controls exist with and without a loaded outfit");
@@ -177,7 +180,11 @@ int main(int argc,char** argv){try{
  auto validConfigPath=state.configPath;state.configPath=root;
  center=updateqa::items.at("差分管理器优先于变身插件").GetCenter();io.AddMousePosEvent(center.x,center.y);io.AddMouseButtonEvent(0,true);draw(cases[1],3,false);io.AddMouseButtonEvent(0,false);draw(cases[1],3,false);
  check(!state.data.worldDiffPriority,"failed settings save rolls back the priority checkbox");state.configPath=validConfigPath;
- check(updateqa::items.contains("##WorldUploadHeap"),"shared buffer available in Settings");
+ const int hiddenSeparators=updateqa::separators;
+ check(!updateqa::items.contains("##WorldUploadHeap")&&worldheap::reads==0&&worldheap::saves==0,"unknown renderer hides shared buffer without querying status");
+ check(updateqa::items.contains("差分管理器优先于变身插件")&&updateqa::items.contains("立即保存配置"),"adjacent sections retained");
+ worldheap::activeDX12=true;draw(cases[1],3,false);
+ check(updateqa::items.contains("##WorldUploadHeap")&&updateqa::separators==hiddenSeparators+1,"DX12 adds settings with exactly one separator");
  {
   const auto saved=Read(state.configPath);
   auto renderHeap=[&](){
@@ -227,6 +234,13 @@ int main(int argc,char** argv){try{
   check(state.uploadConfirmFrom==-1&&worldheap::fixture.mode==0,"switch mode cancels");
   check(!updateqa::items.contains("确认 1024 MiB"),"no stale confirmation after mode change");
   requestGiB();check(state.uploadConfirmFrom==0,"Auto can be the original selection");
+  const auto priorReads=worldheap::reads,priorSaves=worldheap::saves;
+  worldheap::activeDX12=false;draw(cases[1],3,false);
+  check(state.uploadConfirmFrom==-1&&!updateqa::items.contains("确认 1024 MiB")&&!updateqa::items.contains("##WorldUploadHeap"),"loss of DX12 cancels and hides the whole section");
+  check(updateqa::separators==hiddenSeparators&&worldheap::fixture.mode==0&&worldheap::reads==priorReads&&worldheap::saves==priorSaves,"hidden section preserves Auto without reading or writing status");
+  worldheap::activeDX12=true;draw(cases[1],3,false);
+  check(updateqa::items.contains("##WorldUploadHeap")&&!updateqa::items.contains("确认 1024 MiB"),"return to DX12 requires a fresh confirmation");
+  renderHeap();renderHeap();requestGiB();
   worldheap::fixture.mode=320;
   renderHeap();check(state.uploadConfirmFrom==-1&&!updateqa::items.contains("确认 1024 MiB"),"other plugin changed the selection");
   requestGiB();draw(cases[1],4,false);
@@ -256,6 +270,10 @@ int main(int argc,char** argv){try{
   check(worldheap::saves==enSaves+1&&worldheap::fixture.mode==1024,"one shared write after explicit confirmation");
   check(text.find("832 MiB")!=text.npos&&text.find("Restart the game")!=text.npos&&
         text.find("Could not save")==text.npos,"English warning and recovery from a failed write");
+  worldheap::activeDX12=false;draw(cases[1],3,false);
+  check(!updateqa::items.contains("##WorldUploadHeap")&&std::find(updateqa::texts.begin(),updateqa::texts.end(),"Fixture status")==updateqa::texts.end(),"English settings hide even a previously verified capacity on DX11");
+  check(worldheap::saves==enSaves+1&&worldheap::fixture.mode==1024,"DX11 leaves the saved experimental mode intact");
+  worldheap::activeDX12=true;
   i18n::bound=false;i18n::host=i18n::Language::None;worldheap::fixture={};
   check(renderHeap().find("模拟状态")!=std::string::npos,"standalone language restored");
   check(Read(state.configPath)==saved,"shared settings never change Settings.cfg");

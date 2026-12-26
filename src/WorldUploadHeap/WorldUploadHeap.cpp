@@ -191,10 +191,15 @@ void reset(Ring& a,U mapped,uint32_t capacity){
     a.spent=a.peak=0;
     a.bytes=capacity;
 }
-bool supported(U b) noexcept {
+bool build421810(U b) noexcept {
     __try {
         auto nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(b+field<IMAGE_DOS_HEADER>(b,0).e_lfanew);
-        return nt->FileHeader.TimeDateStamp==0x66d13cb6 && nt->OptionalHeader.SizeOfImage==0x55d3000 &&
+        return nt->FileHeader.TimeDateStamp==0x66d13cb6 && nt->OptionalHeader.SizeOfImage==0x55d3000;
+    } __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+bool supported(U b) noexcept {
+    __try {
+        return build421810(b) &&
             !memcmp((void*)(b+0x23a5b36),"\x48\xc7\x85\xc0\x02\x00\x00\x00\x00\x00\x0c",11) &&
             !memcmp((void*)(b+0x23a5c1d),"\x8b\x95\xc0\x02\x00\x00\xe8\x18\xea\x27\x00",11) &&
             !memcmp((void*)(b+0x23aa739),"\x49\x8d\x9f\xa8\x11\x00\x00\x48\x8b\xcb\xff\x15\xb7\x88\xa6\x00",16) &&
@@ -487,6 +492,13 @@ void start(const char* owner) noexcept{
         if(auto t=CreateThread(nullptr,0,initialize,s,0,nullptr))CloseHandle(t);
         else InterlockedExchange(&s->phase,LONG(Phase::unavailable));
     }catch(...){}
+}
+bool dx12Active() noexcept{
+    // Both graphics DLLs may be loaded, and the INIs can describe the next
+    // launch. Reuse the live DX12 check even for stock mode or a second owner.
+    static const U base=U(GetModuleHandleW(nullptr));
+    static const bool known=base && build421810(base);
+    return known && renderer(base)!=0;
 }
 Status status(bool english){
     Status v;

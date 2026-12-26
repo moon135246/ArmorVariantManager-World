@@ -13,6 +13,8 @@ struct Status {
 };
 // Once, on the plugin worker before normal initialization. Never from DllMain.
 void start(const char* owner) noexcept;
+// Live UI visibility only. Unknown or still initializing renderers stay hidden.
+bool dx12Active() noexcept;
 Status status(bool english);
 bool configure(int mode) noexcept;
 }

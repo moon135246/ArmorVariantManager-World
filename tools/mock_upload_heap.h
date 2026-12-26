@@ -4,8 +4,11 @@
 namespace worldheap {
 inline Status fixture;
 inline bool writable=true;
-inline int saves=0;
+inline bool activeDX12=false;
+inline bool dx12Active() noexcept{return activeDX12;}
+inline int saves=0,reads=0;
 inline Status status(bool english){
+ ++reads;
  auto out=fixture;
  out.reason=english?L"Fixture status":L"模拟状态";
  return out;

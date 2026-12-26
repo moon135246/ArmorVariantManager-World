@@ -645,7 +645,11 @@ void SettingsPanel(){
  }
  ImGui::EndDisabled();
  Tip(Tr("默认开启。开启时，已匹配装备的显示与隐藏以差分管理器为准；关闭时，变身插件实际命中的网格以变身结果为准，其余仍由差分管理器控制。支持基础变身插件和进阶版；暂停差分控制后恢复原有显隐。"));
- ImGui::Separator();UploadHeapPanel();
+ // The Hub's own DX11 surface does not identify the game's renderer.
+ if(worldheap::dx12Active()){
+  ImGui::Separator();
+  UploadHeapPanel();
+ }else s.uploadConfirmFrom=-1;
  ImGui::Separator();SectionTitle(Tr("配置与恢复"));if(Button(Tr("立即保存配置"))){if(Save())s.notice="配置已保存";else if(s.notice.empty())s.notice="配置保存失败，请检查目录是否可写";}ImGui::SameLine();ImGui::BeginDisabled(!CanEditScope(outfit)||outfit.empty());if(Button(Tr("恢复当前组"))){if(auto* g=Find(groupId))Restore(*g);}ImGui::EndDisabled();
  if(Button(Tr("暂停全部并恢复游戏显隐")))RestoreAll();Tip(Tr("不会删除任何已保存预设；重新启用控制后，可选择预设恢复方案。"));
  ImGui::BeginDisabled(!CanEditScope(outfit)||outfit.empty());if(Button(Tr("重新读取当前装备文件"))){if(ReloadEquipmentProfile(outfit)){groupId=Main(outfit).id;s.notice="已重新读取当前装备文件";}}ImGui::EndDisabled();
