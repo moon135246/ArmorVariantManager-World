@@ -2,21 +2,21 @@
 
 [简体中文](README.md) · **English** · [User guide](发布/UserGuide.en.md)
 
-**[Download v2.1.2](https://github.com/moon135246/ArmorVariantManager-World/releases/latest)** · [Installation](#installation) · [For mod authors](#for-mod-authors) · [Troubleshooting](#troubleshooting)
+**[Download v2.2.0](https://github.com/moon135246/ArmorVariantManager-World/releases/latest)** · [Installation](#installation) · [For mod authors](#for-mod-authors) · [Troubleshooting](#troubleshooting)
 
 Armor Variant Manager (AVM) lets you switch between looks for an armor mod without leaving the game. Hide or show individual meshes, adjust shape keys, and save the result as a preset. Choose a preset by hand, bind several groups to one key, or switch automatically when you draw your weapon or lose health.
 
 This World edition uses a native DLL built for MT Framework. For Wilds and Rise, see [ArmorVariantManager](https://github.com/Monkeysama/ArmorVariantManager).
 
-Tested on Windows x64 with the Steam version of World 15.23.00 (build 421810), Stracker's Loader and DirectX 12.
+Tested on Windows x64 with the Steam version of World 15.23.00 (build 421810), Stracker's Loader and DirectX 11 and 12.
 
-**MHWI-Beta only** · **Settings → DX12 upload buffer** appears once AVM confirms the game is running in DX12. It provides more upload space for large outfit changes. DX11 keeps your selection and hides the section. The default is Off (stock 192 MiB). Choose Auto or a manual size, restart the game, then check **Actual**. AVM works on its own and shares this setting with compatible versions of World Makeover. The experimental 1024 MiB option requires confirmation and uses an extra 832 MiB. Faster loading has not been confirmed.
+**Settings → DX12 upload buffer** appears once AVM confirms the game is running in DX12. It provides more upload space for large outfit changes. DX11 keeps your selection and hides the section. The default is Off (stock 192 MiB). Choose Auto or a manual size, restart the game, then check **Actual**. AVM works on its own and shares this setting with compatible versions of World Makeover. The experimental 1024 MiB option requires confirmation and uses an extra 832 MiB. Faster loading has not been confirmed. Some MHWSS / FSR sessions reported errors on exit. The cause is unconfirmed. Keep the default capacity for normal use. The 1024 MiB option is experimental.
 
 ## Installation
 
 1. Install a version of Stracker's Loader that supports your game build.
 2. Close the game. If you're upgrading, back up `nativePC/plugins/WorldDiff`. Keep `Settings.cfg`, `Language.cfg`, your presets and templates, and any edits to `更新日志.md`.
-3. Under [Releases → Assets](https://github.com/moon135246/ArmorVariantManager-World/releases/latest), download `ArmorVariantManager-World-v2.1.2.zip`. The automatic **Source code** archives contain source files only.
+3. Under [Releases → Assets](https://github.com/moon135246/ArmorVariantManager-World/releases/latest), download `ArmorVariantManager-World-v2.2.0.zip`. The automatic **Source code** archives contain source files only.
 4. Extract the ZIP and merge its `nativePC` folder into the folder containing `MonsterHunterWorld.exe`. Check that the plugin is at `nativePC/plugins/WorldDiff.dll`.
 5. Launch the game through Steam and press **F9** or **Home**. If you use [World Plugin Hub](https://github.com/moon135246/WorldPluginHub), select **Armor Variant Manager** (差分管理器) in the Hub directory. If you've changed the hotkey, use your own binding.
 
@@ -71,7 +71,7 @@ Selecting a shortcut on the left previews it. Compare each group's current and t
 - **Ctrl+F9** pauses AVM control and restores the game's visibility. The standalone startup tip disappears after about nine seconds. Turn it off in **Settings → Show startup tip**. When Hub is loaded, the Hub controls startup tips.
 - Change either Hub hotkey in the Hub settings, or remove the second one. AVM updates its settings and footer while keeping your standalone key, window size and startup preference. Only the unmodified Hub keys are reserved. **Ctrl+Home** and **Shift+F9** work with the defaults. Conflicting shortcuts pause until the conflict clears.
 - **Settings → Theme** offers **Basic**, **Classic White** (the default), **Classic Black** and **Glass**. Upgrades preserve your theme.
-- **Settings → Mesh dissolve** controls transitions on DX12 and, in MHWI-Beta, DX11. The default is **Amber crystal** with a full transition of 0.9 seconds.
+- **Settings → Mesh dissolve** controls transitions on DX12 and DX11. The default is **Amber crystal** with a full transition of 0.9 seconds.
 - **Height fix** at the bottom of **Parts & materials** adjusts how high the hunter stands. Mixed outfits use the height from the legs. Turning the fix off keeps the value. **Reset** enables the fix at 0 cm. Both settings travel with the armor file and exported templates.
 - **Settings → Compatibility → Prioritize AVM over transformation plugins** is on by default. AVM controls visibility for matched armor. Turn it off to let `visual_controller_v5.dll` or MHWI-VisualControllerExtended 1.4.0 decide visibility for the meshes they control. AVM still handles the rest. See [compatibility details](docs/VISUAL_CONTROLLER_COMPATIBILITY.md).
 
@@ -85,7 +85,7 @@ Selecting a shortcut on the left previews it. Compare each group's current and t
 
 **Why didn't my shortcut fire?** Check that shortcuts are enabled, conditions are off, the shortcut itself is enabled, and the armor matches. Hotkeys pause while the panel is open, during text entry or outfit changes, when the game loses focus, on the save selection screen and while AVM is paused.
 
-**Will this change another player's files?** All effects are local. Hunters wearing matching pieces use your local presets, with conditions evaluated for each hunter. NPCs registered by a compatible World Makeover build follow base presets. Both support DX12 mesh dissolves. MHWI-Beta also supports [DX11 mesh dissolves](docs/DISSOLVE.md). With matching MOD3 geometry and compatible materials, the effect clips inside triangles and adds a colored edge. Other materials retain coarser transitions. The panel always edits your own hunter.
+**Will this change another player's files?** All effects are local. Hunters wearing matching pieces use your local presets, with conditions evaluated for each hunter. NPCs registered by a compatible World Makeover build follow base presets. Both support DX12 and [DX11 mesh dissolves](docs/DISSOLVE.md). With matching MOD3 geometry and compatible materials, the effect clips inside triangles and adds a colored edge. Other materials retain coarser transitions. The panel always edits your own hunter.
 
 **The loader says `[custom-name-color] 创建Hook失败`.** This message comes from the name color plugin. For an AVM startup issue, include the current session from `nativePC/plugins/WorldDiff104.log` and the exception code, faulting module and offset from the Windows Application event log.
 
@@ -124,6 +124,7 @@ Check matches again after exporting a model. Missing MRL3 files, retopology or m
 
 ## Release highlights
 
+- **2.2.0** Added three DX11 dissolve styles and a DX12 upload buffer setting, improved NPC visibility during gear changes and moved Chinese fonts to an optional download.
 - **2.1.2** Added English and Chinese switching and in-game English armor names. Fixed crashes opening the Hub page alongside certain plugins.
 - **2.1.1** Made uncategorized shape keys visible by default and improved Hub and mesh dissolve compatibility with upscalers.
 - **2.1.0** Unified groups and presets for visibility and shape keys. Conditions and shortcuts have their own pages. The main panel stays available without a detected hunter.

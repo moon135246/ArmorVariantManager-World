@@ -1,5 +1,9 @@
 # MHWSS compatibility investigation
 
+## WorldDiff 2.2.0
+
+AVM can identify the game adapter through its exact LUID if the proxy does not expose the factory interface. On the RX 9070 with MHWSS 1.0.2 and FSR, the reported capacities matched 192, 384 and 1024 MiB in game. The proxy logged exceptions during shutdown at stock and automatic settings. Windows also recorded 0xc0000374 on exit in the 1024 MiB run. An earlier stock run had the same Windows error before this feature existed. Some MHWSS / FSR sessions reported errors on exit. The cause is unconfirmed. Keep the default capacity for normal use. The 1024 MiB option is experimental.
+
 ## WorldDiff 2.1.2
 
 The Hub page also uses offscreen rendering with MHW DLSS (mhw_dlss.dll),

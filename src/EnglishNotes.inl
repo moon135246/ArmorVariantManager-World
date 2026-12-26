@@ -79,3 +79,7 @@
  {"面板默认由 F9 或 Home 开关，自定义后只使用选定的单键；面板键与预设快捷键双向检查冲突。","F9 and Home toggle the panel by default. A custom key replaces both. Both panel and preset bindings check for conflicts."},
  {"预设不匹配时仍可调整部位、创建分组和新预设，首次保存修改前自动备份旧文件。","Edit parts, groups and presets despite a model mismatch. The old file is backed up before the first save."},
  {"预设快捷键支持从列表创建、编辑和切换方案，列表中可预览搭配效果。","Create, edit, preview and apply shortcuts from the list."},
+ {"DX11 新增银紫流光、琥珀裂晶、墨染洇花三种网格溶解。兼容材质支持更细的边缘，模型延迟加载时会重试。","DX11 now supports Silver glow, Amber crystal and Ink bloom. Compatible materials get finer edges. AVM retries geometry loads when models arrive late."},
+ {"本机换装时，继续保留外观管理器仍在登记的有效 NPC 部件，减少显隐短暂中断。","When you change gear, AVM keeps valid NPC parts that World Makeover continues to register. This reduces brief interruptions to visibility changes."},
+ {"新增 DX12 临时上传缓冲设置。可与外观管理器共享，默认保留原版 192 MiB，调整后重启游戏生效。","The new DX12 upload buffer setting can be shared with World Makeover. It defaults to the original 192 MiB. Restart the game after changing it."},
+ {"主安装包改用系统字体，大幅减小下载体积。另提供可选中文字体补充包，缺少中文字体时临时显示英文，原有语言偏好不变。","The main download is smaller and uses system fonts. An optional Chinese font pack is available. If Chinese fonts are missing, AVM temporarily shows English and keeps your language preference."},

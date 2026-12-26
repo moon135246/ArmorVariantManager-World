@@ -1,4 +1,4 @@
-# Armor Variant Manager · World 2.1.2 user guide
+# Armor Variant Manager · World 2.2.0 user guide
 
 [简体中文](使用说明.md) · **English** · [Back to the README](../README.en.md)
 
@@ -14,6 +14,8 @@ Armor Variant Manager (AVM) runs inside the Steam edition of Monster Hunter: Wor
 2. Install Stracker's Loader for your game version. Download the installation ZIP from [Releases](https://github.com/moon135246/ArmorVariantManager-World/releases/latest).
 3. Extract the ZIP and merge `nativePC` into the folder containing `MonsterHunterWorld.exe`. Keep the included `WorldDiff/THIRD_PARTY_NOTICES.md` and `WorldDiff/licenses` together with the plugin.
 4. Launch the game through Steam. AVM creates `nativePC/plugins/WorldDiff/Settings.cfg` on first launch. Keep it when reinstalling to retain your preferences.
+
+The DX12 upload buffer setting appears only on DX12. It defaults to 192 MiB. AVM and compatible versions of World Makeover share this setting. Choose Auto or a manual size and restart the game to check the actual capacity. Some MHWSS / FSR sessions reported errors on exit. The cause is unconfirmed. Keep the default capacity for normal use. The 1024 MiB option is experimental.
 
 The installation ZIP excludes personal settings, presets, game assets and World Plugin Hub. You can use a `.wdp` preset supplied by the armor mod author or make your own.
 
@@ -139,7 +141,7 @@ AVM reads `nativePC/plugins/MHWI-VisualControllerExtended.ini` without changing 
 
 **Height fix** sits at the bottom of **Parts & materials**. Use it if the hunter's feet sink into the ground. AVM saves the switch and height with the armor and includes them in exported templates. A mixed outfit uses the height of the armor supplying the leg appearance. Turning the fix off keeps the value. **Reset** turns it on at 0 cm.
 
-On DX12, toggle a mesh to fade it in or out. Click again during the transition to reverse it. **Settings → Mesh dissolve** is on by default with **Amber crystal** and a full transition of 0.9 seconds. **Silver glow**, **Amber crystal** and **Ink bloom** share the same duration. Upgrades preserve the selected style.
+On DX11 or DX12, toggle a mesh to fade it in or out. Click again during the transition to reverse it. **Settings → Mesh dissolve** is on by default with **Amber crystal** and a full transition of 0.9 seconds. **Silver glow**, **Amber crystal** and **Ink bloom** share the same duration. Upgrades preserve the selected style.
 
 ### Theme, window and text entry
 
@@ -170,7 +172,7 @@ The panel and all edits belong to the local hunter. Multiplayer support arrived 
 - For each visible piece, AVM looks for a local `Presets/<armor-id>.wdp` and checks the model identity. Mixed armor can use several files. A missing or mismatched file leaves game visibility in place. AVM skips automatic template lookup, file creation and backups for teammates.
 - A teammate wearing the same armor with the same model uses your base presets and manual selections. Conditions evaluate separately using each hunter's health, weapon and actions. AVM does not run a remote player's shortcut scheme.
 - Each character has its own visibility mask even when models are shared. AVM discards cached state when someone leaves, changes armor, gets a new model instance or changes identity. Disabling control or pausing conditions also affects teammates.
-- **Settings** shows how many teammates AVM found and matched. Compatible World Makeover NPCs use base presets. Matching hunters and NPCs support DX12 mesh dissolves. All effects stay on your screen. AVM neither sends presets to teammates nor edits their files.
+- **Settings** shows how many teammates AVM found and matched. Compatible World Makeover NPCs use base presets. Matching hunters and NPCs support DX11 and DX12 mesh dissolves. All effects stay on your screen. AVM neither sends presets to teammates nor edits their files.
 
 The game limits which remote values are available. Independent health changes have been observed. Coverage of weapon-specific buffs remains incomplete. Remote action IDs 0 and 65535 are treated as unavailable and cannot trigger sheathe, draw or action-range rules. Unknown conditions fall back to base visibility.
 
@@ -269,7 +271,7 @@ Keep entries brief and focus on changes players will notice. The English interfa
 
 | File or version | Compatibility |
 | --- | --- |
-| `Settings.cfg` | AVM 2.1.2 writes format 132. It also reads 117, 121, 122, 123, 124, 128, 129, 130 and 131. Missing options use defaults. Existing theme, keys and panel size are retained. |
+| `Settings.cfg` | AVM 2.2.0 writes format 132. It also reads 117, 121, 122, 123, 124, 128, 129, 130 and 131. Missing options use defaults. Existing theme, keys and panel size are retained. |
 | WDP 151 | Required when a group includes shape key members. Restore older presets if you downgrade to 2.0.2. |
 | WDP 149 | Custom rules, the custom category and advanced transformation IDs require at least this format. AVM 1.4.8 and earlier cannot read it. Simpler setups can keep older formats. |
 | AVM 1.4.8 and the first 1.4.9 release | Both wrote the startup tip setting as off. If AVM cannot distinguish the old placeholder from an explicit choice, standalone mode enables the tip. You can turn it off again. Reading the file leaves it unchanged. |
