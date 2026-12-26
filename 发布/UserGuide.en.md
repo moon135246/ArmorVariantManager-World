@@ -70,7 +70,7 @@ Relative keys with the same name on one armor set share a slider by default. Exp
 
 Use **Control** to pin a value, including zero. **Release** gives up control of that slider. Releasing the shared value keeps individual mesh overrides.
 
-AVM stores group membership and values in the armor's `.wdp` file. SKS identifies and drives the keys. New mixed presets need only the WDP when sharing. Older presets that refer to an SKS author's preset still need its `.wsk`. Files with shape key members use WDP 151. Keep a backup for use with earlier versions. See [Shape key integration](nativePC/plugins/WorldDiff/形态键联动.md) (Chinese).
+AVM stores group membership and values in the armor's `.wdp` file. SKS identifies and drives the keys. New mixed presets need only the WDP when sharing. Older presets that refer to an SKS author's preset still need its `.wsk`. Files with shape key members use WDP 151. Keep a backup for use with earlier versions. See [Shape key integration](nativePC/plugins/WorldDiff/ShapeKeys.en.md).
 
 ## Preset shortcuts
 
@@ -110,7 +110,7 @@ AVM saves shortcuts in `Presets/<armor-id>.wdp`. They load with the armor, trave
 3. Click **New rule**. Choose **Draw at half HP** in **Examples…**, use the menus to build a condition, or enter `drawn && hp <= 50`.
 4. Under **Switch preset**, select the group and *Damaged*. Click **Save rule**. Use **Manage** if space is tight.
 
-Draw your weapon at 50% health or less to see *Damaged*. Sheathe it or heal above 50% to return to *Normal*. **Latch** keeps the triggered result until reset. This works on an ordinary outfit without special mesh IDs or a transformation plugin. See [Custom conditions](nativePC/plugins/WorldDiff/自定义变身.md) (Chinese) for more fields, examples and limits.
+Draw your weapon at 50% health or less to see *Damaged*. Sheathe it or heal above 50% to return to *Normal*. **Latch** keeps the triggered result until reset. This works on an ordinary outfit without special mesh IDs or a transformation plugin. See [Custom conditions](nativePC/plugins/WorldDiff/CustomConditions.en.md) for more fields, examples and limits.
 
 ### Choose a mode
 
