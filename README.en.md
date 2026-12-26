@@ -10,6 +10,8 @@ This World edition uses a native DLL built for MT Framework. For Wilds and Rise,
 
 Tested on Windows x64 with the Steam version of World 15.23.00 (build 421810), Stracker's Loader and DirectX 12.
 
+**MHWI-Beta only** · Under **Settings → DX12 upload buffer**, you can give large outfit changes more upload space. The default is Off (stock 192 MiB). Choose Auto or a manual size, restart the game, then check **Actual**. AVM works on its own and shares this setting with compatible versions of World Makeover. The experimental 1024 MiB option requires confirmation and uses an extra 832 MiB. Faster loading has not been confirmed.
+
 ## Installation
 
 1. Install a version of Stracker's Loader that supports your game build.

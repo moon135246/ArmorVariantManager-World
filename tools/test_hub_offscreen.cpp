@@ -21,6 +21,7 @@ namespace worlddiff {
   const char* BackendStatus(){return "fixture";}
  }
 }
+#include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 using namespace worlddiff;
 using namespace worlddiff::app;
@@ -69,7 +70,12 @@ int wmain(int argc,wchar_t** argv)try{
  Check(std::wstring_view(argv[2])==L"offscreen"&&hub::OffscreenNeeded(),"detection");
  auto* prior=ImGui::CreateContext();
  hub::Page page;
- for(int pass=0;pass<3;pass++){
+ for(int pass=0;pass<5;pass++){
+  if(pass>=3){
+   ui::tab=3;
+   i18n::bound=true;i18n::host=pass==3?i18n::Language::Chinese:i18n::Language::English;
+   worldheap::fixture={1024,320,256,256,true,L"WorldMakeover",{}};
+  }
   hub::BindContext bind(page.gui);
   Check(page.InitRenderer(801,601,hub::OffscreenNeeded()),"init warp");
   Check(page.software&&!page.swap&&!hub::pageSwap.load(),"no child swap");
@@ -115,11 +121,15 @@ int wmain(int argc,wchar_t** argv)try{
    SelectObject(mem,before);DeleteObject(bitmap);DeleteDC(mem);
   }
   Check(!page.swap&&!hub::pageSwap.load(),"no presentation");
+  // Simulate the same page suspension used when the user switches Hub plugins.
+  if(pass>=3){page.visible=true;Get().uploadConfirmFrom=0;}
   page.Detach();
+  Check(Get().uploadConfirmFrom==-1,"Hub detach clears pending 1 GiB");
   Check(!page.target&&!page.surface&&!page.readback&&!page.context&&!page.device&&!page.swap,"cleanup");
  }
+ Check(worldheap::saves==0,"displaying shared settings never changes them");
  Check(ImGui::GetCurrentContext()==prior,"restored prior GUI");
  ImGui::DestroyContext(page.gui);ImGui::DestroyContext(prior);
- std::cout<<"PASS "<<checks<<" headless checks, no window, 3 renderer cycles, 9 size passes, 36 live ImGui frames\n";
+ std::cout<<"PASS "<<checks<<" headless checks, no window, 5 renderer cycles, 15 size passes, 60 live ImGui frames\n";
  return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

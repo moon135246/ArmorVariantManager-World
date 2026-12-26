@@ -26,6 +26,7 @@ bool UpdateTrackedSlider(const char* label,float* value,float low,float high,con
 #define BeginCombo UpdateTrackedCombo
 #define Selectable UpdateTrackedOption
 #define TextUnformatted UpdateTrackedText
+#include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #undef Selectable
 #undef BeginCombo
@@ -176,6 +177,89 @@ int main(int argc,char** argv){try{
  auto validConfigPath=state.configPath;state.configPath=root;
  center=updateqa::items.at("差分管理器优先于变身插件").GetCenter();io.AddMousePosEvent(center.x,center.y);io.AddMouseButtonEvent(0,true);draw(cases[1],3,false);io.AddMouseButtonEvent(0,false);draw(cases[1],3,false);
  check(!state.data.worldDiffPriority,"failed settings save rolls back the priority checkbox");state.configPath=validConfigPath;
+ check(updateqa::items.contains("##WorldUploadHeap"),"shared buffer available in Settings");
+ {
+  const auto saved=Read(state.configPath);
+  auto renderHeap=[&](){
+   updateqa::items.clear();updateqa::texts.clear();
+   ImGui::NewFrame();
+   ImGui::SetNextWindowPos({20,20});ImGui::SetNextWindowSize({470,620});
+   ImGui::Begin("Heap fixture",nullptr,ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoTitleBar);
+   ImGui::LogToBuffer();
+   ui::UploadHeapPanel();
+   std::string text=ImGui::GetCurrentContext()->LogBuffer.c_str();
+   ImGui::LogFinish();
+   ImGui::End();ImGui::Render();
+   return text;
+  };
+  auto click=[&](const char* label){
+   auto pos=updateqa::items.at(label).GetCenter();
+   io.AddMousePosEvent(pos.x,pos.y);io.AddMouseButtonEvent(0,true);renderHeap();
+   io.AddMouseButtonEvent(0,false);renderHeap();return renderHeap();
+  };
+  renderHeap();
+  auto text=renderHeap();
+  check(text.find("未核实")!=text.npos&&text.find("模拟状态")!=text.npos,"zero actual is unverified");
+  check(worldheap::saves==0,"opening the panel is read-only");
+  for(auto [label,mode]:{std::pair{"自动（按硬件推荐）",0},{"256 MiB",256},{"320 MiB",320},
+                        {"384 MiB",384},{"512 MiB",512},{"1024 MiB（实验）",1024},{"关闭（原版 192 MiB）",192}}){
+   click("##WorldUploadHeap");check(updateqa::items.contains(label),"shared size option");
+   text=click(label);
+   if(mode==1024){
+    check(worldheap::fixture.mode==512&&state.uploadConfirmFrom==512,"first click preserves the prior selection");
+    check(text.find("832 MiB")!=text.npos&&updateqa::items.contains("取消"),"memory warning and explicit cancel");
+    text=click("确认 1024 MiB");
+    check(state.uploadConfirmFrom==-1,"confirmation is consumed");
+   }
+   check(worldheap::fixture.mode==mode,"save the selected mode");
+   check((text.find("重启游戏后")!=text.npos)==(mode!=192),"restart indicator follows shared status");
+   check((text.find("832 MiB")!=text.npos)==(mode==1024),"experimental memory cost");
+  }
+  auto requestGiB=[&](){
+   const auto saves=worldheap::saves;
+   click("##WorldUploadHeap");auto warning=click("1024 MiB（实验）");
+   check(updateqa::items.contains("确认 1024 MiB")&&warning.find("832 MiB")!=warning.npos,"pending 1 GiB");
+   check(worldheap::saves==saves,"request never writes before confirm");
+  };
+  requestGiB();click("取消");
+  check(state.uploadConfirmFrom==-1&&worldheap::fixture.mode==192,"cancel preserves stock");
+  requestGiB();click("##WorldUploadHeap");click("自动（按硬件推荐）");
+  check(state.uploadConfirmFrom==-1&&worldheap::fixture.mode==0,"switch mode cancels");
+  check(!updateqa::items.contains("确认 1024 MiB"),"no stale confirmation after mode change");
+  requestGiB();check(state.uploadConfirmFrom==0,"Auto can be the original selection");
+  worldheap::fixture.mode=320;
+  renderHeap();check(state.uploadConfirmFrom==-1&&!updateqa::items.contains("确认 1024 MiB"),"other plugin changed the selection");
+  requestGiB();draw(cases[1],4,false);
+  check(state.uploadConfirmFrom==-1,"leaving settings cancels pending request");
+  draw(cases[1],3,false);renderHeap();renderHeap();
+  check(!updateqa::items.contains("确认 1024 MiB")&&worldheap::fixture.mode==320,"reopening cannot confirm a stale request");
+  requestGiB();worldheap::writable=false;text=click("确认 1024 MiB");
+  check(state.uploadConfirmFrom==-1&&worldheap::fixture.mode==320&&text.find("未能保存")!=text.npos,"failed confirmed write requires a fresh request");
+  worldheap::writable=true;click("##WorldUploadHeap");click("关闭（原版 192 MiB）");
+  const auto before=worldheap::saves;
+  click("##WorldUploadHeap");click("关闭（原版 192 MiB）");
+  check(worldheap::saves==before+1,"can acknowledge an interrupted start by reselecting a mode");
+  worldheap::writable=false;click("##WorldUploadHeap");text=click("256 MiB");
+  check(worldheap::fixture.mode==192&&text.find("未能保存")!=text.npos,"report failed shared write");
+  worldheap::writable=true;worldheap::fixture.owner=L"WorldMakeover";worldheap::fixture.target=320;
+  worldheap::fixture.actual=256;worldheap::fixture.recommended=384;
+  i18n::host=i18n::Language::English;i18n::bound=true;
+  text=renderHeap();
+  check(text.find("Actual 256 MiB")!=text.npos&&text.find("Startup target 320 MiB")!=text.npos&&
+        text.find("Recommended 384 MiB")!=text.npos,"actual, target and recommendation remain distinct");
+  check(text.find("WorldMakeover")!=text.npos&&text.find("Fixture status")!=text.npos,"shared owner and Hub language");
+  const auto enSaves=worldheap::saves;
+  click("##WorldUploadHeap");text=click("1024 MiB (experimental)");
+  check(worldheap::saves==enSaves&&worldheap::fixture.mode==192&&text.find("832 MiB")!=text.npos&&
+        updateqa::items.contains("Cancel"),"English request does not write");
+  text=click("Confirm 1024 MiB");
+  check(worldheap::saves==enSaves+1&&worldheap::fixture.mode==1024,"one shared write after explicit confirmation");
+  check(text.find("832 MiB")!=text.npos&&text.find("Restart the game")!=text.npos&&
+        text.find("Could not save")==text.npos,"English warning and recovery from a failed write");
+  i18n::bound=false;i18n::host=i18n::Language::None;worldheap::fixture={};
+  check(renderHeap().find("模拟状态")!=std::string::npos,"standalone language restored");
+  check(Read(state.configPath)==saved,"shared settings never change Settings.cfg");
+ }
  for(int i=0;i<3;i++)draw(cases[1],4,false);Write(path,"## V手动编辑\n- 新内容已保存\n");auto reload=updateqa::items.at("重新读取").GetCenter();io.AddMousePosEvent(reload.x,reload.y);io.AddMouseButtonEvent(0,true);draw(cases[1],4,false);io.AddMouseButtonEvent(0,false);draw(cases[1],4,false);
  check(ui::updateNotes.document.lines.back().text=="新内容已保存","real Reload button updates the in-game document");
  Write(path,notesBefore);ui::updateNotes.Load(path);for(int i=0;i<3;i++)draw(cases[1],4,false);if(argc>2){SetEnvironmentVariableA("WORLDDIFF_QA_PREVIEW",argv[2]);SaveCurrentFrame();SetEnvironmentVariableA("WORLDDIFF_QA_PREVIEW",nullptr);}

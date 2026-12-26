@@ -48,6 +48,7 @@ bool LayoutTrackedButton(const char* label,const ImVec2& size=ImVec2(0,0)){
 #define Checkbox LayoutTrackedCheckbox
 #define Selectable LayoutTrackedSelectable
 #define MenuItem LayoutTrackedMenuItem
+#include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #undef Button
 #undef TextUnformatted

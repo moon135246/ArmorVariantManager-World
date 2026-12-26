@@ -19,6 +19,7 @@ bool TrackedSelectable(const char* label,bool selected=false,ImGuiSelectableFlag
 }
 }
 #define Selectable TrackedSelectable
+#include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #undef Selectable
 namespace worlddiff::overlay {

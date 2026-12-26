@@ -18,6 +18,7 @@ bool TrackedCheckbox(const char* label,bool* value){bool hit=Checkbox(label,valu
 #define Button TrackedButton
 #define InvisibleButton TrackedInvisibleButton
 #define Checkbox TrackedCheckbox
+#include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #undef Button
 #undef InvisibleButton

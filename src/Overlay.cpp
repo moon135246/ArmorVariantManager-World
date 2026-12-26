@@ -343,7 +343,7 @@ void Setup11(safetyhook::Context& ctx){
 #include "SilverBindingEvents.inl"
 #endif
 bool Visible(){return open.load();}
-void SetVisible(bool show){if(show&&hub::OwnsPanel())return;if(show)startupNotice.Dismiss();bool old=open.exchange(show);if(!show){std::lock_guard stateLock(app::Get().mutex);app::Get().captureHotkey=0;app::Get().keysAllowed=false;}if(show)inputRequested=true;if(old!=show){if(show){ownInput=true;if(originalClip)originalClip.load()(nullptr);else ClipCursor(nullptr);ownInput=false;}else{NativeInputClose();std::lock_guard lock(clipMutex);if(originalClip)originalClip.load()(hasGameClip&&GetForegroundWindow()==window?&lastGameClip:nullptr);}RuntimeLog("Panel %s (blocked cursor warps=%llu)",show?"opened":"closed",blockedWarps.load());}}
+void SetVisible(bool show){if(show&&hub::OwnsPanel())return;if(show)startupNotice.Dismiss();bool old=open.exchange(show);if(!show){std::lock_guard stateLock(app::Get().mutex);if(old)app::Get().uploadConfirmFrom=-1;app::Get().captureHotkey=0;app::Get().keysAllowed=false;}if(show)inputRequested=true;if(old!=show){if(show){ownInput=true;if(originalClip)originalClip.load()(nullptr);else ClipCursor(nullptr);ownInput=false;}else{NativeInputClose();std::lock_guard lock(clipMutex);if(originalClip)originalClip.load()(hasGameClip&&GetForegroundWindow()==window?&lastGameClip:nullptr);}RuntimeLog("Panel %s (blocked cursor warps=%llu)",show?"opened":"closed",blockedWarps.load());}}
 const char* BackendStatus(){return ready?(is12?"DirectX 12 · 游戏命令队列":"DirectX 11"):deviceLost?"设备已重置，面板停止":"等待游戏渲染";}
 void WorkerTick(){
 #ifdef WORLDDIFF_SILVER_FLOW

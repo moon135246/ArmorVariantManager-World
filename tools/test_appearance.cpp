@@ -1,3 +1,4 @@
+#include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #include "../src/NativeInput.cpp"
 #include "save_imgui_frame.inl"

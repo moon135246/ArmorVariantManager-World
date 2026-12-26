@@ -223,11 +223,13 @@ static void CheckWindowRouting(HWND hwnd){
   auto route=ui::panelMessages;
   Check(ui::SyncPanelMessages(hwnd)&&ui::panelMessages==route,"one route per editor");
   attach();
+  app::Get().uploadConfirmFrom=0;
   MSG m{};ui::messageToggleAt=GetTickCount()-1000;
   Check(PostMessageW(hwnd,WM_KEYDOWN,VK_HOME,0)!=0,"post to isolated editor");
   Check(PeekMessageW(&m,hwnd,WM_KEYDOWN,WM_KEYDOWN,PM_NOREMOVE)&&ui::Visible(),"peeking has no side effects");
   Check(PeekMessageW(&m,hwnd,WM_KEYDOWN,WM_KEYDOWN,PM_REMOVE)&&m.message==WM_NULL&&!ui::Visible(),"standalone consumes the menu press exactly once");
   hub::toggleKeys.store({VK_HOME,VK_F9});
+  Check(app::Get().uploadConfirmFrom==-1,"standalone close cancels pending 1 GiB");
   Check(ui::SyncPanelMessages(hwnd)&&!ui::panelMessages,"Hub releases standalone input");
   attach();
   Check(SendMessageW(hwnd,WM_APP+9,0,0)==972&&deliveries==cycle+1,"one host delivery");

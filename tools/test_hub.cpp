@@ -101,6 +101,7 @@ namespace worlddiff {
 #define BeginCombo HubCombo
 #define Selectable HubSelectable
 #define TextField HubField
+#include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #undef TextField
 #undef Selectable

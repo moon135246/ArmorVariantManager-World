@@ -91,6 +91,7 @@ bool KeyTrackedInvisibleButton(const char* label,const ImVec2& size,ImGuiButtonF
 #define TextWrapped KeyTrackedWrapped
 #define CollapsingHeader KeyTrackedHeader
 #define InputInt KeyTrackedInputInt
+#include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #undef InvisibleButton
 #undef RenderText

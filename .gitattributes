@@ -14,3 +14,6 @@
 *.yml text eol=lf
 **/nativePC/plugins/WorldDiff/LICENSE.txt text eol=lf
 **/nativePC/plugins/WorldDiff/licenses/* text eol=lf
+# Keep the shared sources byte-identical across both plugins.
+src/WorldUploadHeap/*.cpp text eol=lf
+src/WorldUploadHeap/*.h text eol=lf

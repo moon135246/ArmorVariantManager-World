@@ -202,6 +202,7 @@ struct Page {
   }
   auto& s=app::Get();
   std::lock_guard lock(s.mutex);
+  s.uploadConfirmFrom=-1;
   s.captureHotkey=false;s.keysPrimed=false;s.keysAllowed=false;
  }
 

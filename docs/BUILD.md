@@ -24,6 +24,8 @@ build.cmd
 
 单独验证猎人装备物理可用 `-Only physics`。测试会在独立构建目录生成一个无版本信息、只导出空函数的测试 DLL，模拟外置模块的先后加载。请勿将测试目录复制到游戏。可另行给 `build/test_physics.exe` 传入一个或多个含 `MHWI-PartPhysics.dll` 的目录，仅检查外置文件存在性，传入的文件不会被加载。
 
+`-Only updates` 使用内存中的上传缓冲配置测试七个选项、1024 MiB 二次确认与取消、写入失败、切换语言、重启提示及未核实状态。直接包含面板源码的夹具使用 `tools/mock_upload_heap.h`，避免访问玩家的共享文件。正式构建由 `build.cmd` 编译 `src/WorldUploadHeap/WorldUploadHeap.cpp`。共享源码以 LF 换行保留，便于两个项目直接核对 SHA-256。游戏资源容量和双插件的实际执行者需另行实测确认。
+
 进阶变身使用 `-Only advanced,transforms,hotkey-ui,multiplayer`。也可在编译后给 `build/test_advanced.exe` 传入 1.4.0 原版 INI 的绝对路径，逐字段核对内置表。测试中的读取、变身、装备、备份及渲染输入全部来自独立夹具。需要界面检查时，将 `WORLDDIFF_QA_ADVANCED` 设为本轮预览的绝对目录，`test_hotkey_ui.exe` 会输出四套主题的 ImGui 绘制数据。
 
 下列脚本先编译测试程序，成功后再运行相应 EXE。例如：

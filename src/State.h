@@ -235,6 +235,8 @@ struct State {
  bool stockMotionChoicesReady=true;
  uint64_t transformEpoch=0;size_t peerCount=0,matchedPeers=0;
  PresetHotkey hotkeyDraft; // Empty scope means the scheme list is open.
+ // UI only. Remember the shared mode shown when requesting 1 GiB, including Auto (0).
+ int uploadConfirmFrom=-1;
  bool captureHotkey=false;std::array<bool,256> previousKeys{};bool keysPrimed=false,keysAllowed=false;
 };
 State& Get();

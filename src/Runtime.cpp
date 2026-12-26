@@ -16,6 +16,7 @@
 #include "SceneRenderer.h"
 #include "VisibilityQueryHook.h"
 #include "PartPhysics.h"
+#include "WorldUploadHeap/WorldUploadHeap.h"
 #ifdef WORLDDIFF_HEIGHT_TRIAL
 #include "HeightTrial.h"
 #endif
@@ -167,6 +168,8 @@ DWORD WINAPI Start(void* arg)try{
  if(GetLastError()==ERROR_ALREADY_EXISTS){Log("Another WorldDiff104 instance is already active; duplicate DLL remains inert.");CloseHandle(mapping);return 0;}
  shared=(SharedState*)MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(SharedState));if(!shared){Log("MapViewOfFile failed");CloseHandle(mapping);return 0;}
  memset(shared,0,sizeof(SharedState));shared->magic=kMagic;shared->version=kVersion;shared->pid=GetCurrentProcessId();shared->rowCapacity=kMaxRows;shared->enabled=1;
+ // Arbitrate with World Makeover before visibility, overlay or profile IO.
+ worldheap::start("WorldDiff");
  const uintptr_t target=(uintptr_t)GetModuleHandleW(nullptr)+0x222FC90;
  const uintptr_t caller=(uintptr_t)GetModuleHandleW(nullptr)+0x26DC304;
  constexpr unsigned char tail[]={0x18,0x57,0x41,0x56,0x41,0x57,0x48,0x83,0xEC,0x20,0x45,0x0F,0xB7,0x50,0x04};
