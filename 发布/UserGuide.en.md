@@ -15,7 +15,7 @@ Armor Variant Manager (AVM) runs inside the Steam edition of Monster Hunter: Wor
 3. Extract the ZIP and merge `nativePC` into the folder containing `MonsterHunterWorld.exe`. Keep the included `WorldDiff/THIRD_PARTY_NOTICES.md` and `WorldDiff/licenses` together with the plugin.
 4. Launch the game through Steam. AVM creates `nativePC/plugins/WorldDiff/Settings.cfg` on first launch. Keep it when reinstalling to retain your preferences.
 
-The DX12 upload buffer setting appears only on DX12. It defaults to 192 MiB. AVM and compatible versions of World Makeover share this setting. Choose Auto or a manual size and restart the game to check the actual capacity. Some MHWSS / FSR sessions reported errors on exit. The cause is unconfirmed. Keep the default capacity for normal use. The 1024 MiB option is experimental.
+The DX12 upload buffer setting appears only on DX12. It defaults to 192 MiB. AVM and compatible versions of World Makeover share this setting. Auto selects up to 512 MiB based on RAM and GPU budgets. Manual sizes are also available. Update both plugins if you use both, then restart the game to check the actual capacity. Some MHWSS / FSR sessions reported errors on exit. The cause is unconfirmed. Keep the default capacity for normal use. The 1024 MiB option is experimental.
 
 The installation ZIP excludes personal settings, presets, game assets and World Plugin Hub. You can use a `.wdp` preset supplied by the armor mod author or make your own.
 

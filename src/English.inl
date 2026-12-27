@@ -84,7 +84,7 @@
  {"不限武器","Any weapon"},
  {"与 Hub 开关键冲突","Conflicts with Hub"},
  {"与变身总开关互斥","Turn off conditions to use shortcuts"},
- {"与外观管理器共享。自动模式根据可用内存和显卡预算推荐容量，核显保持原版。","Shared with World Makeover. Auto checks available memory and the GPU budget. Integrated GPUs keep the stock size."},
+ {"与外观管理器共享。自动模式按内存和显卡预算选择，最高 512 MiB，核显保持原版。","Shared with World Makeover. Auto checks RAM and GPU budgets, up to 512 MiB. Integrated GPUs keep the stock size."},
  {"与面板键冲突","Panel key conflict"},
  {"世界版差分管理器","Armor Variant Manager"},
  {"主列表","Main"},

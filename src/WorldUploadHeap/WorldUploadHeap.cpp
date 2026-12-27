@@ -126,7 +126,8 @@ Choice choose(const Facts& m,int mode){
         for(auto t:tiers)
             if(m.ram>=t.ram && m.free>=t.free && m.commit>=t.commit &&
                m.sharedFree>=t.sharedFree && m.localFree>=t.localFree)c.ceiling=t.size;
-        c.recommended=std::min(c.ceiling,384);
+        // Keep the experimental 1024 MiB tier opt-in even when its budget fits.
+        c.recommended=std::min(c.ceiling,512);
         c.phase=Phase::budget;
     }
     if(!valid(mode))c.phase=Phase::invalid;

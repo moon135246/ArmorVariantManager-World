@@ -73,7 +73,7 @@ void UploadHeapPanel(){
              capacity(info.target).c_str(),capacity(info.recommended).c_str());
  if(!info.owner.empty())ImGui::Text(Tr("本次由 %s 管理"),Utf8(info.owner).c_str());
  if(!info.reason.empty())ImGui::TextUnformatted(Utf8(info.reason).c_str());
- ImGui::TextUnformatted(Tr("与外观管理器共享。自动模式根据可用内存和显卡预算推荐容量，核显保持原版。"));
+ ImGui::TextUnformatted(Tr("与外观管理器共享。自动模式按内存和显卡预算选择，最高 512 MiB，核显保持原版。"));
  if(!confirming&&(info.mode==1024||info.target==1024))ImGui::TextUnformatted(warning);
  ImGui::TextUnformatted(Tr("扩容可为大型换装留出更多上传空间，尚未证实能加快加载。"));
  ImGui::PopTextWrapPos();
