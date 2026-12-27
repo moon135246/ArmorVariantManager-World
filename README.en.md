@@ -10,7 +10,7 @@ This World edition uses a native DLL built for MT Framework. For Wilds and Rise,
 
 Tested on Windows x64 with the Steam version of World 15.23.00 (build 421810), Stracker's Loader and DirectX 11 and 12.
 
-**Settings → DX12 upload buffer** appears once AVM confirms the game is running in DX12. It provides more upload space for large outfit changes. DX11 keeps your selection and hides the section. The default is Off (stock 192 MiB). Choose Auto or a manual size, restart the game, then check **Actual**. AVM works on its own and shares this setting with compatible versions of World Makeover. The experimental 1024 MiB option requires confirmation and uses an extra 832 MiB. Faster loading has not been confirmed. Some MHWSS / FSR sessions reported errors on exit. The cause is unconfirmed. Keep the default capacity for normal use. The 1024 MiB option is experimental.
+**Settings → DX12 upload buffer** appears once AVM confirms the game is running in DX12. It provides more upload space for large outfit changes. DX11 keeps your selection and hides the section. The default is Off (stock 192 MiB). Choose Auto (up to 512 MiB) or a manual size, restart the game, then check **Actual**. If you use both plugins, update both. AVM works on its own and shares this setting with compatible versions of World Makeover. The experimental 1024 MiB option requires confirmation and uses an extra 832 MiB. Faster loading has not been confirmed. Some MHWSS / FSR sessions reported errors on exit. The cause is unconfirmed. Keep the default capacity for normal use. The 1024 MiB option is experimental.
 
 ## Installation
 
