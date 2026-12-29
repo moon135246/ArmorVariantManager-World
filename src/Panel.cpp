@@ -945,16 +945,6 @@ void DrawPanel(){
   }else if((paper::IsNight()||paper::IsGlass())&&profileStatus.starts_with(loadedPrefix)){
    ImGui::TextColored(muted,Tr("已载入装备预设"));ImGui::SameLine();InlineChip(profileStatus.c_str()+loadedPrefix.size());
   }else ImGui::TextColored(muted,"%s",i18n::Message(profileStatus).c_str());
-  if(std::any_of(s.data.inactiveMeshes.begin(),s.data.inactiveMeshes.end(),[&](auto& b){return Equip(b.model)==outfit;})&&ImGui::TreeNode(Tr("其他版本的规则"))){
-   ImGui::TextWrapped(Tr("当前模型没有对应项，已保留原规则。换回匹配的模型后可恢复。编号表示同一材质内的网格顺序。"));
-   ImGui::BeginChild("##variantRules",{0,S(85)});
-   for(auto& b:s.data.inactiveMeshes)if(Equip(b.model)==outfit){
-    auto name=s.data.materialNames.find({outfit,b.material});
-    auto label=name!=s.data.materialNames.end()?name->second:"#"+std::to_string(b.material);
-    ImGui::Text("%s  ·  %s  ·  #%llu",PartName(PartIndex(ProfilePart(b.model))),label.c_str(),1ull+b.ordinal);
-   }
-   ImGui::EndChild();ImGui::TreePop();
-  }
   if(PresetFileModal("手动查找预设文件","//  FIND PRESET",716)){
    auto equipmentName=EquipmentLabel(outfit);
    if(paper::active){

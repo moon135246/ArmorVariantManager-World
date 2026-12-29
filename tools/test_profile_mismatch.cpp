@@ -74,7 +74,14 @@ int main(int argc,char** argv){try{
  check(matching.find("OldMaterial")==std::string::npos&&matching.find("f_leg105_0000")==std::string::npos,"new profile excludes stale identities from unworn old model parts");
  const auto current=s.models[0];
  for(auto theme:{UiTheme::Basic,UiTheme::ClassicWhite,UiTheme::ClassicBlack,UiTheme::Glass}){
-  Write(path,before);check(!LoadEquipmentProfile(old.equip)&&CanEditScope(old.equip),"all themes start with editable mismatch");s.data.theme=theme;ui::tab=0;settle();
+  Write(path,matching);check(LoadEquipmentProfile(old.equip),"matching model ready for silent rule check");
+  s.data.theme=theme;ui::tab=0;settle();
+  const auto top=qa::widgets.at("全隐藏").rect.Min.y;
+  s.data.inactiveMeshes.push_back({"?variant\\1\\f_equip\\pl105_0000\\body\\pending",3,old.materials[0].hash});
+  settle();
+  check(qa::widgets.at("全隐藏").rect.Min.y==top,"inactive meshes take no space above the three columns");
+  s.data.inactiveMeshes.clear();
+  Write(path,before);check(!LoadEquipmentProfile(old.equip)&&CanEditScope(old.equip),"all themes start with editable mismatch");settle();
   bool list=false;for(auto* window:ImGui::GetCurrentContext()->Windows)if(window->Active&&std::strstr(window->Name,"材质滚动区"))list=true;
   check(list,"actual material list remains present in each theme");capture(theme==UiTheme::Basic?"basic":theme==UiTheme::ClassicWhite?"white":theme==UiTheme::ClassicBlack?"black":"glass");
   io.DisplaySize={1280,720};panelSize={1050,620};settle();

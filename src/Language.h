@@ -54,7 +54,7 @@ inline std::string Message(std::string_view value){
  if(value.starts_with(failed))return Tr(failed.data())+Message(value.substr(failed.size()));
  if(value.starts_with("已从模板 ")){
   std::string msg(value);
-  for(auto token:{"已从模板 "," 导入 → ","，保存为 ","；有 "," 条记录已保留，当前未应用"}){
+  for(auto token:{"已从模板 "," 导入 → ","，保存为 "}){
    auto pos=msg.rfind(token);
    if(pos!=msg.npos)msg.replace(pos,std::string_view(token).size(),Tr(token));
   }

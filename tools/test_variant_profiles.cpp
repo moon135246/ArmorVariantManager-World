@@ -64,79 +64,27 @@ int main(int argc,char** argv){try{
  {
   reset(root/L"duplicates");
   auto source=Part("body",{"fabric","fabric","anchor"});
-  source.meshes[1].materialId=0;
   source.meshes[1].vertexCount+=5;source.meshes[1].indexCount+=15;
   s.models={source};auto& g=Main(scope);
   SetVisible(g,{source.relativePath,0,true},false);SavePreset(g,"one mesh");
   Check(ExportProfile(scope,"mesh-only"),"single-mesh rule template");
-  Check(SetMeshNote(source,1,"second")&&Save(),"save sibling note and visibility");
-  auto canonical=s.directory/L"Presets/pl105_0000.wdp";
-  auto bytes=[&]{std::ifstream in(canonical,std::ios::binary);return std::string(std::istreambuf_iterator<char>(in),{});};
-  const auto before=bytes();
-  auto edited=source;
-  for(auto& mesh:edited.meshes){
-   mesh.vertexCount=300;mesh.indexCount=900;mesh.lod=1;mesh.raw[2]=44;
-  }
-  edited.signature=MeshOrderSignature(edited);
-  s.models={edited};
-  Check(LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.empty()&&!s.mismatchedScopes.contains(scope),
-        "changing vertex/index counts and LOD should never park same-material meshes");
-  Check(Main(scope).presets[0].rules.hidden==std::set{Target{source.relativePath,0,true}}&&
-        MeshView(edited,1)&&MeshView(edited,1)->note=="second","preserve individual sibling visibility and note");
-  Check(Save()&&bytes()==before&&ProfileBackups(scope).empty(),"geometry-only reload does not rewrite or back up WDP");
-  s.models={source};
   uint64_t materialGroup=0;Check(CreateGroup("whole material",scope,true,{{source.relativePath,source.materials[0].hash,false}},materialGroup),"duplicate material group");
   SetVisible(*Find(materialGroup),{source.relativePath,source.materials[0].hash,false},false);SavePreset(*Find(materialGroup),"all fabric");
   Check(ExportProfile(scope,"duplicate"),"duplicate source export");
   auto reordered=source;std::swap(reordered.meshes[0].vertexCount,reordered.meshes[1].vertexCount);std::swap(reordered.meshes[0].indexCount,reordered.meshes[1].indexCount);
   s.models={reordered};Check(ApplyProfile(scope,"duplicate.wdp"),"duplicate import");
-  Check(Main(scope).presets[0].rules.hidden==std::set{Target{source.relativePath,0,true}}&&
-        MeshView(reordered,1)&&MeshView(reordered,1)->note=="second","swapped counts never swap sibling assignments");
+  Check(Main(scope).presets[0].rules.hidden.count({source.relativePath,1,true}),"same-material meshes follow unique geometry");
   reordered.meshes[0].vertexCount=300;reordered.meshes[1].vertexCount=300;
   reordered.meshes[0].indexCount=900;reordered.meshes[1].indexCount=900;
   auto extra=reordered.meshes[0];extra.index=3;reordered.meshes.push_back(extra);
-  s.models={reordered};Check(ApplyProfile(scope,"duplicate.wdp"),"new sibling plus whole-material import");
-  Check(s.data.inactiveMeshes.empty()&&Main(scope).presets[0].rules.hidden==std::set{Target{source.relativePath,0,true}}&&
-        MeshView(reordered,1)&&!MeshView(reordered,3),"new sibling leaves existing ordinal bindings intact");
+  s.models={reordered};Check(ApplyProfile(scope,"duplicate.wdp"),"ambiguous mesh plus whole-material import");
+  Check(!s.data.inactiveMeshes.empty(),"specific ambiguous mesh kept dormant");
   auto wholeGroup=std::find_if(s.data.groups.begin(),s.data.groups.end(),[](auto& x){return x.name=="whole material";});
   Check(wholeGroup!=s.data.groups.end()&&wholeGroup->presets[0].rules.hidden.count({source.relativePath,source.materials[0].hash,false}),"whole material includes new same-material meshes");
-  // An unrelated mesh now occupies the old index of sibling 2.
-  auto reduced=edited;reduced.meshes.erase(reduced.meshes.begin()+1);reduced.meshes.back().index=1;
-  s.models={reduced};
-  Check(ApplyProfile(scope,"duplicate.wdp")&&s.data.inactiveMeshes.size()==1&&
-        s.data.inactiveMeshes.front().ordinal==1&&!MeshView(reduced,1),"only missing sibling stays pending");
   auto summaries=FindProfiles(scope);auto summary=std::find_if(summaries.begin(),summaries.end(),[](auto& f){return f.file=="duplicate.wdp";});Check(summary!=summaries.end()&&summary->materialCoverage==1&&summary->resolved<summary->controlled,"material similarity never implies every control resolved");
-  Check(LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.size()==1,"missing sibling stays parked across reload");
-  auto shifted=Part("body",{"anchor","fabric","fabric"});
-  s.models={shifted};
-  Check(LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.empty()&&MeshView(shifted,2)&&
-        MeshView(shifted,2)->note=="second"&&Main(scope).presets[0].rules.hidden.count({source.relativePath,1,true}),
-        "restored sibling follows material ordinal, not its old absolute slot");
-  // Older WDPs can hold a parked note AND an unreferenced live catalog row at the same ordinal.
-  Check(ApplyProfile(scope,"duplicate.wdp"),"new live catalog");
-  auto legacy=bytes();
-  std::ostringstream live,parked;
-  live<<std::quoted(shifted.relativePath)<<" 2 ";
-  const std::string alias="?variant\\1\\f_equip\\"+scope+"\\body\\pending";
-  parked<<std::quoted(alias)<<" 2 ";
-  auto at=legacy.find("MESHVIEW "+live.str());Check(at!=std::string::npos,"old note for legacy fixture");
-  legacy.replace(at+9,live.str().size(),parked.str());
-  auto end=legacy.find("DOCUMENT\n");
-  legacy.insert(end,"MESH "+parked.str()+std::to_string(shifted.materials[1].hash)+" 1 40 120 1\n");
-  {std::ofstream out(canonical,std::ios::binary);out<<legacy;}
-  Check(LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.empty()&&MeshView(shifted,2)&&
-        MeshView(shifted,2)->note=="second","a previously parked note can reclaim an unreferenced catalog slot");
-  auto conflict=legacy;
-  auto rows=conflict.find(" ROWS ");Check(rows!=std::string::npos,"fixture document has a row count");
-  auto n=std::stoul(conflict.substr(rows+6));conflict.replace(rows+6,std::to_string(n).size(),std::to_string(n+1));
-  conflict+="MESHVIEW "+live.str()+"0 "+std::to_string(shifted.materials[1].hash)+" -1 \"newer\"\n";
-  {std::ofstream out(canonical,std::ios::binary);out<<conflict;}
-  Check(LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.size()==1&&MeshView(shifted,2)&&
-        MeshView(shifted,2)->note=="newer"&&s.data.meshDisplay.size()==2,
-        "a parked note cannot overwrite a current note on the same sibling");
-  s.models={Part("leg",{"fabric","anchor"}),Part("wst",{"fabric"})};
-  Check(ApplyProfile(scope,"mesh-only.wdp")&&!s.data.inactiveMeshes.empty(),"unresolved cross-part rule stays pending");
+  Check(ApplyProfile(scope,"mesh-only.wdp")&&!s.data.inactiveMeshes.empty(),"manual import keeps even an entirely unresolved rule set");
   Check(Main(scope).presets[0].rules.hidden.size()==1,"all-pending preset retains its rule");
+  Check(s.notice.ends_with(scope+".wdp"),"import success has no pending mesh notice");
  }
  {
   // A small armor set can lose several optional pieces while every remaining
@@ -156,8 +104,7 @@ int main(int argc,char** argv){try{
         Main(scope).presets[0].rules.hidden.contains(key)&&Main(scope).presets[0].rules.hidden.contains(current)&&
         !MeshView(partial,0)&&Save()&&ProfileBackups(scope).empty(),"remap only worn part without rewriting original");
   Document peer;std::string revision;
-  Check(ReadPeerProfile(scope,{&partial},peer,revision)&&peer.groups.front().presets[0].rules.hidden.contains(current)&&
-        peer.inactiveMeshes.size()==1,"partial peer also uses material order");
+  Check(!ReadPeerProfile(scope,{&partial},peer,revision),"peer identity still requires the original model");
   Main(scope).presets[0].name="kept";
   Check(Save()&&ProfileBackups(scope).size()==1,"editing the subset backs up the original once");
   s.models={full,legs};
@@ -165,9 +112,61 @@ int main(int argc,char** argv){try{
         Main(scope).presets[0].name=="kept"&&Main(scope).presets[0].rules.hidden==std::set<Target>{
           {full.relativePath,0,true},{full.relativePath,2,true},key}&&MeshView(full,0)&&
         MeshView(full,0)->note=="toggle","missing targets return without losing edits or unworn parts");
-  auto unrelated=Part("body",{"new","fixed"});
+  auto unrelated=Part("body",{"new","fixed","other"});
   s.models={unrelated};
   Check(!LoadEquipmentProfile(scope)&&s.mismatchedScopes.contains(scope),"partial overlap alone cannot activate an unrelated mod");
+ }
+ {
+  reset(root/L"shared");
+  auto original=Part("body",{"fabric","fabric","trim"});
+  original.meshes[1].vertexCount+=7;original.meshes[1].indexCount+=21;
+  original.signature=MeshOrderSignature(original);
+  s.models={original};
+  auto& g=Main(scope);
+  SetVisible(g,{original.relativePath,1,true},false);
+  Check(SavePreset(g,"lace")&&SetMeshNote(original,1,"lace")&&Save(),"save individual fabric");
+  const auto fabricGroupId=g.id;
+  auto added=Part("body",{"fabric","fabric","fabric","trim","optional"});
+  added.meshes[0].vertexCount+=31;added.meshes[0].indexCount+=93;
+  added.meshes[2].vertexCount+=7;added.meshes[2].indexCount+=21;
+  added.signature=MeshOrderSignature(added);
+  s.models={added};
+  Check(LoadEquipmentProfile(scope)&&Find(fabricGroupId)&&s.data.inactiveMeshes.empty()&&
+        Main(scope).presets[0].rules.hidden==std::set<Target>{{added.relativePath,2,true}}&&
+        MeshView(added,2)&&MeshView(added,2)->note=="lace"&&!MeshView(added,1),
+        "inserting a sibling follows geometry, never material ordinal");
+  for(auto& mesh:added.meshes){mesh.vertexCount=300;mesh.indexCount=900;}
+  added.signature=MeshOrderSignature(added);
+  s.models={added};
+  Check(LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.size()==1&&
+        Main(scope).presets[0].rules.hidden.size()==1&&
+        Main(scope).presets[0].rules.hidden.begin()->model.starts_with("?variant")&&
+        !MeshView(added,0)&&!MeshView(added,1)&&!MeshView(added,2),
+        "ambiguous siblings cannot claim a rule or note");
+  Check(Save()&&ProfileBackups(scope).empty(),"automatic local load leaves the source untouched");
+  s.models={original};
+  Check(LoadEquipmentProfile(scope)&&MeshView(original,1)&&s.data.inactiveMeshes.empty(),"original table restores the control");
+ }
+ {
+  // Both parts already used the same material. Removing it from the body
+  // must not turn a body-only material rule into a leg rule, even on reload.
+  reset(root/L"shared-parts");
+  auto torso=Part("body",{"anchor","shared"}),boots=Part("leg",{"shared"});
+  s.models={torso,boots};
+  auto& mainGroup=Main(scope);
+  const Target material{torso.relativePath,torso.materials[1].hash,false};
+  const Target otherPart{boots.relativePath,boots.materials[0].hash,false};
+  SetVisible(mainGroup,material,false);
+  Check(SavePreset(mainGroup,"torso")&&Save(),"save shared material on one part");
+  s.models={Part("body",{"anchor"}),boots};
+  Check(LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.size()==1&&
+        !Main(scope).presets[0].rules.hidden.contains(otherPart),"removing a material cannot transfer it to existing boots");
+  Main(scope).presets[0].name="edited";
+  Check(Save()&&LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.size()==1&&
+        !Main(scope).presets[0].rules.hidden.contains(otherPart),"parked material stays off boots after editing and reload");
+  s.models={torso,boots};
+  Check(LoadEquipmentProfile(scope)&&s.data.inactiveMeshes.empty()&&
+        Main(scope).presets[0].rules.hidden==std::set<Target>{material},"body material returns to its own part");
  }
  if(argc==3){
   reset(root/L"Mei");
@@ -202,5 +201,5 @@ int main(int argc,char** argv){try{
   }
   s.models=expression;Check(LoadEquipmentProfile(scope),"Mei switches forward again from canonical file");
  }
- std::cout<<"PASS variant forward/reverse, shared materials, subset changes, mixed armor and parked rules\n";return 0;
+ std::cout<<"PASS variant forward, reverse, dormant export/reload, local additions/removals, ambiguity and mixed armor\n";return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

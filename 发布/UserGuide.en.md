@@ -210,22 +210,23 @@ For example, matching `Templates/Mei_梅.wdp` to Direwolf+ creates `Presets/pl10
 
 The match percentage is the number of shared material names divided by the number of distinct names across both models. **Auto-find** can apply a unique, high-confidence template with at least 95% name similarity. AVM checks each target separately before applying any rule.
 
-- AVM matches visibility, notes and custom order by armor part and material name. Changes to vertex counts, index counts and LOD alone leave those settings intact.
-- Meshes sharing a material follow their order in the MOD3 table. For example, the second mesh using Cuff stays the second Cuff mesh even if you add other materials before it. Check your settings if you reorder Cuff meshes or insert or remove one in the middle.
-- When a part only gains or loses meshes, AVM keeps applying rules for the remaining meshes. **Rules from other versions** lists missing entries by material and position, starting at 1. They can return with the matching model. The armor file and exported templates retain these entries and require version 1.2.8 or later.
-- For several candidates or partial matches, use **Find**.
+- If a material name maps to just one mesh in each model, geometry counts, mesh numbers and armor parts may change.
+- If several meshes share a material, AVM uses part, level of detail (LOD) and geometry to distinguish them.
+- For several candidates or partial matches, use **Find**. Unresolved targets stay in the armor file and exported template for later matching. These files require 1.2.8 or later.
 
 **Find on equip** looks for the equipped armor's own WDP. It does not automatically pick a loosely matching file from the template library.
 
 ### After replacing or exporting a model
 
-If a replacement MOD changes material names or motion Group IDs, AVM may be unable to load the old file automatically. It keeps the file and lets you choose how to proceed.
+For the same local armor, AVM checks material names and counts on each worn part. If a part only gains or only loses meshes, AVM can keep the visibility rules, groups, notes and order it can match. Missing or ambiguous targets stay inactive in the background. Their rules can resume when the matching model returns. Loading this change leaves the original WDP untouched.
 
-- Use **Rematch file** to keep rules AVM can match with confidence. AVM skips uncertain targets and tells you about them.
+If the entire preset is incompatible, AVM warns you, keeps the old file and suspends its rules. Choose one of these approaches.
+
+- Use **Rematch file** to keep rules AVM can match with confidence. AVM keeps uncertain targets inactive.
 - Use **Find** to import another template.
 - Edit the new model directly. Parts, groups, new presets, conditions and shortcuts stay available. AVM backs up the old file before saving your first change. Opening the panel and switching tabs leave it alone.
 
-Rematching also checks the Group IDs used by sheathe/draw groups. A damaged, unreadable file needs repair or a valid replacement template.
+Rematching also checks models used by sheathe/draw groups. Keep the old file if you intend to switch back to the original model. Retopology or identical mesh geometry can make a reliable match impossible. A damaged, unreadable file needs repair or a valid replacement template.
 
 ### Export your work
 

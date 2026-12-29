@@ -120,7 +120,7 @@ Custom conditions and advanced IDs require WDP 149 or later. Back up your preset
 
 Click **Export** and share the resulting `.wdp`. Players put it in `Templates` and match it to the equipped armor. Their edits stay in their local armor file.
 
-AVM matches visibility, notes and custom order by armor part and material name. Changing vertex counts, index counts or LOD alone keeps your presets intact. Meshes sharing a material follow their order in the MOD3 table. Check those meshes if you reorder them or insert or remove one in the middle.
+Check matches again after exporting a model. Missing MRL3 files, retopology or meshes with indistinguishable geometry can prevent AVM from recovering the original order or matching each mesh to its previous role.
 
 ## Release highlights
 

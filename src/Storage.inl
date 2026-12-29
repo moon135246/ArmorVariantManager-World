@@ -66,25 +66,77 @@ bool LoadSettings(){
  auto& to=s.data;to.dissolveStyle=d.dissolveStyle;to.dissolveEnabled=d.dissolveEnabled;to.dissolveMs=d.dissolveMs;to.theme=static_cast<UiTheme>(theme);to.worldDiffPriority=d.worldDiffPriority;to.enabled=d.enabled;to.autoDefault=d.autoDefault;to.autoOpen=d.autoOpen;to.menuKey=d.menuKey;to.scale=d.scale;to.hideDragHint=d.hideDragHint;to.transformsEnabled=d.transformsEnabled;to.autoFind=d.autoFind;to.showStartupNotice=d.showStartupNotice;to.hotkeysEnabled=d.hotkeysEnabled;s.captureHotkey=0;s.keysAllowed=false;return true;
 }
 namespace {
-bool CompleteMapping(const std::string& scope,File& file){
+bool CompleteMapping(const std::string& scope,const File& file){
  const auto models=CurrentModels(scope,true);
- return PrepareMotion(file,scope,models)&&VariantMapping(file,models).strong();
+ return MotionCompatible(file,scope,models)&&VariantMapping(file,models).strong();
 }
-// Load a local variant without importing a template, renumbering groups or
-// writing a new WDP. Unworn pieces keep their original targets and metadata.
-bool BindEquipment(File& file,const std::string& scope,const std::vector<const Model*>& models){
- if(models.empty()||file.source!=scope||!PrepareMotion(file,scope,models))return false;
- const bool direct=std::all_of(models.begin(),models.end(),[&](auto* model){return MatchesModel(file,*model);});
- auto& doc=file.document;
- if(direct&&doc.inactiveMeshes.empty())return true;
- VariantMapping plan(file,models);
- if(!plan.compatibleLayout)return direct;
+// A material removed from one part has not moved to another part that
+// already used it. This also applies when reopening a saved smaller variant.
+std::optional<Target> LocalVariantTarget(const VariantMapping& plan,const Target& source){
+ auto dest=plan.resolve(source);
+ if(!dest||ProfilePart(source.model)==ProfilePart(dest->model))return dest;
+ const auto& material=dest->mesh?plan.materialOf.at(*dest):*dest;
+ if(!plan.strong()||plan.sourceMaterials.contains(material))return {};
+ return dest;
+}
+bool MatchesEquipment(const std::string& scope,const File& file){
+ if(file.source!=scope||!MotionCompatible(file,scope,CurrentModels(scope,true)))return false;
+ for(auto* model:CurrentModels(scope,true)){
+  auto path=Normalize(model->relativePath);auto stamp=file.stamps.find(path);
+  if(stamp!=file.stamps.end()){if(stamp->second!=ModelStamp(*model))return false;continue;}
+  // Legacy WDPs have no stamp: require an exact table match, never only a name.
+  std::vector<MeshBinding> bindings;for(auto& b:file.meshes)if(b.model==path)bindings.push_back(b);if(bindings.size()!=model->meshes.size())return false;
+  for(auto& mesh:model->meshes){if(mesh.materialId>=model->materials.size())return false;auto b=std::find_if(bindings.begin(),bindings.end(),[&](auto& row){return row.index==mesh.index;});if(b==bindings.end()||b->material!=model->materials[mesh.materialId].hash||b->vertices!=mesh.vertexCount||b->indices!=mesh.indexCount||b->lod!=mesh.lod)return false;}
+ }
+ auto models=CurrentModels(scope,true);
+ if(!file.document.inactiveMeshes.empty()){
+  VariantMapping plan(file,models);
+  auto canResume=[&](const Target& t){return InactiveModel(t.model)&&LocalVariantTarget(plan,t).has_value();};
+  auto rulesReady=[&](const Rules& r){return std::any_of(r.hidden.begin(),r.hidden.end(),canResume)||std::any_of(r.shown.begin(),r.shown.end(),canResume);};
+  for(auto& g:file.document.groups){
+   if(std::any_of(g.members.begin(),g.members.end(),canResume)||rulesReady(g.working))return false;
+   for(auto& p:g.presets)if(rulesReady(p.rules))return false;
+  }
+  for(auto& [t,view]:file.document.meshDisplay)if(canResume(t))return false;
+ }
+ return !models.empty();
+}
+// A local WDP can lose a large fraction of its optional materials. Accept
+// only a nonempty subset in one direction per worn path, counting repeats.
+// This relaxes family recognition only. VariantMapping still decides each
+// target, including the geometry/LOD tie-breaks for shared materials.
+bool MatchLocalMeshDelta(const std::string& scope,File& file){
+ const auto models=CurrentModels(scope,true);
+ if(file.source!=scope||file.catalogFallback||!MotionCompatible(file,scope,models))return false;
  std::set<std::string> worn;
- for(auto* model:models)worn.insert(Normalize(model->relativePath));
+ bool changed=false;
+ for(const auto* model:models){
+  const auto path=Normalize(model->relativePath);
+  if(!worn.insert(path).second)return false;
+  std::multiset<uint32_t> saved,live;
+  for(const auto& row:file.meshes)if(row.model==path)saved.insert(row.material);
+  std::set<uint32_t> indices;
+  for(const auto& mesh:model->meshes){
+   if(mesh.materialId>=model->materials.size()||!indices.insert(mesh.index).second)return false;
+   const auto& mat=model->materials[mesh.materialId];
+   auto name=file.materialNames.find(mat.hash);
+   if(name!=file.materialNames.end()&&name->second!=mat.name)return false;
+   live.insert(mat.hash);
+  }
+  if(saved.empty()||live.empty())return false;
+  if(saved.size()!=live.size())changed=true;
+  if(saved.size()<live.size())saved.swap(live);
+  if(!std::includes(saved.begin(),saved.end(),live.begin(),live.end()))return false;
+ }
+ if(!changed)return false;
+ const VariantMapping plan(file,models);
+ if(plan.malformed||plan.unknownNames||plan.budgetExceeded)return false;
  PendingTargets pending(file,scope);
+ // Unworn parts keep their original targets. The local exception alone
+ // must never qualify a transfer to a different armor part.
  auto remap=[&](const Target& t){
   if(!InactiveModel(t.model)&&!worn.contains(t.model))return t;
-  if(auto dest=plan.resolve(t))return *dest;
+  if(auto dest=LocalVariantTarget(plan,t))return *dest;
   return pending.park(t);
  };
  auto remapSet=[&](std::set<Target>& targets){
@@ -93,6 +145,7 @@ bool BindEquipment(File& file,const std::string& scope,const std::vector<const M
   targets.swap(out);
  };
  auto rules=[&](Rules& r){remapSet(r.hidden);remapSet(r.shown);};
+ auto& doc=file.document;
  for(auto& g:doc.groups)if(!g.MeshScoped()){
   remapSet(g.members);rules(g.working);
   for(auto& p:g.presets)rules(p.rules);
@@ -102,9 +155,6 @@ bool BindEquipment(File& file,const std::string& scope,const std::vector<const M
  doc.meshDisplay=std::move(views);
  doc.inactiveMeshes=std::move(pending.bindings);
  return true;
-}
-bool MatchesEquipment(const std::string& scope,File& file){
- return BindEquipment(file,scope,CurrentModels(scope,true));
 }
 void StampCurrentViews(Document& document){auto& s=Get();for(auto& [target,view]:document.meshDisplay){auto model=std::find_if(s.models.begin(),s.models.end(),[&](auto& m){return Normalize(m.relativePath)==target.model;});if(model!=s.models.end()&&IsCurrentModel(target.model))view.signature=model->signature;}}
 }
@@ -120,7 +170,7 @@ bool LoadEquipmentProfile(const std::string& scope){
  const auto saved=s.sessionWorking.find(scope);
  const bool resume=read&&saved!=s.sessionWorking.end()&&saved->second==Fingerprint(raw);
  bool readable=read&&ParseProfile(raw,file,true,!resume);
- if(!readable||!MatchesEquipment(scope,file)){
+ if(!readable||(!MatchesEquipment(scope,file)&&!MatchLocalMeshDelta(scope,file))){
   if(readable&&CompleteMapping(scope,file)&&ApplyFile(scope,file,scope+".wdp",true))return true;
   EraseScope(scope);Main(scope);s.loadedScopes.insert(scope);s.profileSnapshots.erase(scope);
   if(readable){
