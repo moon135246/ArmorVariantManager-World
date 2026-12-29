@@ -186,7 +186,10 @@ int main(){try{
  check(ReadPeerProfile(other->equip,{other.get()},loaded,revision)&&!revision.empty(),"peer reader accepts exact canonical model stamp");
  check(Snapshot()==before&&s.dirty==dirtyBefore&&s.loadedScopes==scopesBefore&&s.loadedFingerprints==fingerprintsBefore,"peer reading leaves local document and save bookkeeping untouched");
  check(std::distance(std::filesystem::recursive_directory_iterator(temporary),std::filesystem::recursive_directory_iterator{})==filesBefore,"peer reading creates no config or backup files");
- Model different=*other;different.meshes[0].indexCount++;check(!ReadPeerProfile(other->equip,{&different},loaded,revision),"peer reader rejects different geometry");
+ Model different=*other;different.meshes[0].indexCount++;
+ check(ReadPeerProfile(other->equip,{&different},loaded,revision),"peer profile survives a geometry-only re-export");
+ different.meshes[0].materialId=1;
+ check(!ReadPeerProfile(other->equip,{&different},loaded,revision),"peer reader rejects a different material at the saved index");
  check(!ReadPeerProfile("pl108_0000",{other.get()},loaded,revision),"missing peer preset does not create one");
  std::filesystem::create_directories(temporary/L"Templates");std::filesystem::rename(temporary/L"Presets"/PathUtf8(other->equip+".wdp"),temporary/L"Templates"/L"search.wdp");check(!ReadPeerProfile(other->equip,{other.get()},loaded,revision),"templates are never auto-imported for peers");
  check(!ReadPeerProfile("../escape",{other.get()},loaded,revision),"peer scope cannot escape canonical folder");

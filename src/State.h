@@ -135,7 +135,7 @@ struct EquipmentHeight {
 struct Document {
  std::map<std::string,ShapeLibrary> shapeLibraries;
  std::map<std::string,EquipmentHeight> equipmentHeights;
- // Geometry for rules parked on a non-renderable model until a variant returns.
+ // Bindings for parked rules. Keep legacy geometry fields for WDP compatibility.
  std::vector<MeshBinding> inactiveMeshes;
  std::map<std::pair<std::string,uint32_t>,std::string> materialNames;
  UiTheme theme=UiTheme::ClassicWhite;

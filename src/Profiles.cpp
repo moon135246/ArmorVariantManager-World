@@ -28,6 +28,39 @@ uint64_t ModelStamp(const Model& model){
  // Only fields verified equal between disk MOD3 and live tables identify an asset.
  std::ostringstream text;for(auto& m:model.materials)text<<std::quoted(m.name)<<' '<<m.hash<<'\n';for(auto& m:model.meshes)text<<m.index<<' '<<m.materialId<<' '<<m.groupId<<' '<<m.vertexCount<<' '<<m.indexCount<<' '<<m.lod<<'\n';return std::stoull(Fingerprint(text.str()));
 }
+// An unchanged mesh-to-material table can use the original targets directly.
+// Keep the full runtime stamp for draw safety and as a fast path for old WDPs.
+bool SameMaterialLayout(const File& file,const Model& model,Model* historical=nullptr){
+ const auto path=Normalize(model.relativePath);
+ if(file.catalogFallback||model.meshes.empty())return false;
+ std::map<uint32_t,const MeshBinding*> saved;
+ for(const auto& b:file.meshes)if(b.model==path&&!saved.emplace(b.index,&b).second)return false;
+ if(saved.size()!=model.meshes.size())return false;
+ if(historical)*historical=model;
+ for(size_t i=0;i<model.meshes.size();++i){
+  const auto& mesh=model.meshes[i];
+  const auto it=saved.find(mesh.index);
+  if(it==saved.end()||mesh.materialId>=model.materials.size())return false;
+  const auto& row=*it->second;
+  const auto& material=model.materials[mesh.materialId];
+  if(row.material!=material.hash)return false;
+  auto name=file.materialNames.find(row.material);
+  if(name!=file.materialNames.end()&&name->second!=material.name)return false;
+  if(historical){
+   // Old generated groups stored Group IDs only inside the full stamp.
+   // Recreate it with the original counts to verify that the IDs still agree.
+   if(row.vertices>UINT16_MAX||row.lod>UINT16_MAX)return false;
+   auto& prior=historical->meshes[i];
+   prior.vertexCount=uint16_t(row.vertices);prior.indexCount=row.indices;prior.lod=uint16_t(row.lod);
+  }
+  saved.erase(it);
+ }
+ return true;
+}
+bool MatchesModel(const File& file,const Model& model){
+ auto stamp=file.stamps.find(Normalize(model.relativePath));
+ return (stamp!=file.stamps.end()&&stamp->second==ModelStamp(model))||SameMaterialLayout(file,model);
+}
 void AddModel(File& file,const Model& model){
  std::map<uint32_t,uint32_t> ordinals;
  auto ordered=model.meshes;std::sort(ordered.begin(),ordered.end(),[](auto& a,auto& b){return a.index<b.index;});
@@ -192,10 +225,7 @@ static std::string ProfileText(const std::string& scope,bool freshIdentity=false
  // FollowPlayerOutfit replaces these paths/models only after pending edits are saved.
  auto savedModel=[&](const Model& m){return !s.trackingPlayer||std::find(s.outfit.paths.begin(),s.outfit.paths.end(),Normalize(m.relativePath))!=s.outfit.paths.end();};
  for(auto& m:s.models)if(m.equip==scope&&savedModel(m)){auto path=Normalize(m.relativePath);
-  if(s.migrating){std::vector<MeshBinding> prior;for(auto& mesh:metadata.meshes)if(mesh.model==path)prior.push_back(mesh);bool verified=prior.size()==m.meshes.size()&&!prior.empty();
-   for(auto& mesh:m.meshes){auto old=std::find_if(prior.begin(),prior.end(),[&](auto& row){return row.index==mesh.index;});if(old==prior.end()||mesh.materialId>=m.materials.size()||old->material!=m.materials[mesh.materialId].hash||old->vertices!=mesh.vertexCount||old->indices!=mesh.indexCount||old->lod!=mesh.lod)verified=false;}
-   if(!verified){metadata.stamps.erase(path);continue;}
-  }
+  if(s.migrating&&!SameMaterialLayout(metadata,m)){metadata.stamps.erase(path);continue;}
   std::erase_if(metadata.meshes,[&](auto& mesh){return mesh.model==path;});AddModel(metadata,m);metadata.stamps[path]=ModelStamp(m);
  }
  for(auto& [path,stamp]:metadata.stamps)text<<"STAMP "<<std::quoted(path)<<' '<<stamp<<'\n';
@@ -330,13 +360,24 @@ static bool MatchingMotionIds(const Group& group,const Model& model){
  }
  return true;
 }
-static bool MotionCompatible(const File& file,const std::string& scope,const std::vector<const Model*>& worn){
- for(const auto& group:file.document.groups)if(group.MeshScoped()){
-  if(file.source!=scope)return false;
-  for(const auto* model:worn){
-   const auto key=Normalize(model->relativePath);
+static bool PrepareMotion(File& file,const std::string& scope,const std::vector<const Model*>& worn){
+ for(const auto* model:worn){
+  const auto key=Normalize(model->relativePath);
+  std::optional<uint64_t> current,original;
+  for(auto& group:file.document.groups)if(group.MeshScoped()){
+   if(file.source!=scope)return false;
    auto saved=group.meshStamps.find(key);
-   if(saved!=group.meshStamps.end()&&(saved->second!=ModelStamp(*model)||!MatchingMotionIds(group,*model)))return false;
+   if(saved==group.meshStamps.end())continue;
+   if(!MatchingMotionIds(group,*model))return false;
+   if(!current)current=ModelStamp(*model);
+   if(saved->second==*current)continue;
+   if(!original){
+    Model prior;
+    if(!SameMaterialLayout(file,*model,&prior))return false;
+    original=ModelStamp(prior);
+   }
+   if(saved->second!=*original)return false;
+   saved->second=*current; // Runtime ownership still requires the exact live stamp.
   }
  }
  return true;
@@ -354,7 +395,7 @@ static std::vector<ProfileCandidate> ScanProfiles(const std::string& scope,const
   c.missingNames=plan.missingNames;c.addedNames=plan.addedNames;
   c.materialCoverage=plan.similarity();c.controlled=plan.controlled;c.resolved=plan.resolved;
   c.parts=plan.parts.size();c.coverage=c.controlled?double(c.resolved)/c.controlled:0;
-  c.strong=plan.strong()&&MotionCompatible(f,scope,worn);candidates.push_back(std::move(c));
+  c.strong=plan.strong()&&PrepareMotion(f,scope,worn);candidates.push_back(std::move(c));
  }
  std::sort(candidates.begin(),candidates.end(),[](auto& a,auto& b){if(a.strong!=b.strong)return a.strong;if(a.materialCoverage!=b.materialCoverage)return a.materialCoverage>b.materialCoverage;if(a.coverage!=b.coverage)return a.coverage>b.coverage;if(a.hits!=b.hits)return a.hits>b.hits;return a.file<b.file;});return candidates;
 }
@@ -370,11 +411,11 @@ std::future<std::vector<ProfileCandidate>> BeginProfileSearch(const std::string&
   return ScanProfiles(scope,folder,worn);
  });
 }
-static bool ApplyFile(const std::string& scope,const File& file,const std::string& name,bool fromRefresh=false){
+static bool ApplyFile(const std::string& scope,File& file,const std::string& name,bool fromRefresh=false){
  auto& s=Get();if(!s.storageReady||!EquipmentId(scope)||!SafeFile(name)||(s.trackingPlayer&&(!s.outfit.ready||s.outfitChanging||!std::any_of(s.outfit.paths.begin(),s.outfit.paths.end(),[&](auto& p){return !p.empty()&&Equip(p)==scope;}))))return false;
  bool activeMatch=false;for(auto* model:CurrentModels(scope,true))for(auto& mesh:model->meshes)if(mesh.materialId<model->materials.size()&&file.materials.count(model->materials[mesh.materialId].hash))activeMatch=true;
  if(!activeMatch){s.notice="模板与当前实际穿着的部位没有匹配，未导入";return false;}
- if(!MotionCompatible(file,scope,CurrentModels(scope,true))){
+ if(!PrepareMotion(file,scope,CurrentModels(scope,true))){
   s.notice="收拔刀变身组与当前模型不匹配，已保留原文件和当前编辑";return false;
  }
  VariantMapping plan(file,CurrentModels(scope,true));
@@ -489,7 +530,7 @@ static bool ApplyFile(const std::string& scope,const File& file,const std::strin
  auto& all=s.data.groups;all.erase(std::remove_if(all.begin(),all.end(),[&](auto& g){return g.scope==scope;}),all.end());all.insert(all.end(),groups.begin(),groups.end());s.data.nextId=next;s.data.bindings[scope]=scope+".wdp";Main(scope);EnsureTransformMode(s.data,scope);s.blockedScopes.erase(scope);s.profileSnapshots.erase(scope);if(before.empty())s.loadedFingerprints.erase(scope);else s.loadedFingerprints[scope]=Fingerprint(before);
  if(!WriteProfile(scope,{},nullptr,true)){s.data=std::move(original);s.profileSnapshots=std::move(snapshots);s.loadedFingerprints=std::move(loaded);s.blockedScopes=std::move(blocked);s.profileStatus=std::move(oldStatus);ResetTransforms();return false;}
  TrimBackups(scope);s.backedUpScopes.insert(scope);
- Changed("已从模板 "+name+" 导入 → "+EquipmentLabel(scope)+"，保存为 "+scope+".wdp"+(skipped?"；有 "+std::to_string(skipped)+" 条记录待匹配，已保留":""));return true;
+ Changed("已从模板 "+name+" 导入 → "+EquipmentLabel(scope)+"，保存为 "+scope+".wdp"+(skipped?"；有 "+std::to_string(skipped)+" 条记录已保留，当前未应用":""));return true;
 }
 bool ApplyProfile(const std::string& scope,const std::string& name,const std::string& expected){File file;if(!SafeFile(name)||!ReadFile(Templates()/PathUtf8(name),file)){Get().notice="无法读取模板文件："+name;return false;}if(Get().conflict||(!expected.empty()&&expected!=file.fingerprint)){Get().notice="存在保存冲突或模板已变化，请处理后刷新列表";return false;}
  return ApplyFile(scope,file,name);
@@ -619,23 +660,8 @@ void BeginPeerSession(){
   if(!error&&info.size&&info.size<=MaxProfileBytes)initial.emplace(name.substr(0,10),info);
  }
 }
-static bool PeerMatches(const File& file,const Model& model){
- if(model.equip!=file.source||model.meshes.empty())return false;
- const auto path=Normalize(model.relativePath);
- if(auto stamp=file.stamps.find(path);stamp!=file.stamps.end())return stamp->second==ModelStamp(model);
- // Legacy files without STAMP require an unambiguous match for every row.
- std::vector<const MeshBinding*> bindings(model.meshes.size());
- for(auto& b:file.meshes)if(b.model==path){
-  if(b.index>=bindings.size()||bindings[b.index])return false;
-  bindings[b.index]=&b;
- }
- for(auto& mesh:model.meshes){
-  if(mesh.index>=bindings.size()||mesh.materialId>=model.materials.size())return false;
-  auto* b=bindings[mesh.index];
-  if(!b||b->material!=model.materials[mesh.materialId].hash||b->vertices!=mesh.vertexCount||
-     b->indices!=mesh.indexCount||b->lod!=mesh.lod)return false;
- }
- return true;
+static bool PeerMatches(File& file,const Model& model){
+ return model.equip==file.source&&!model.meshes.empty()&&MatchesModel(file,model)&&PrepareMotion(file,model.equip,{&model});
 }
 bool AcceptedPeerModel(const std::string& scope,const Model& model){
  const auto& accepted=Get().acceptedProfiles;
@@ -661,7 +687,8 @@ bool ReadPeerProfile(const std::string& scope,const std::vector<const Model*>& m
  }
  File file;
  if(!ParseProfile(raw,file,false,startup)||file.source!=scope)return false;
- for(auto* model:models)if(!model||!PeerMatches(file,*model))return false;
+ for(auto* model:models)if(!model||model->equip!=scope||model->meshes.empty())return false;
+ if(!BindEquipment(file,scope,models))return false;
  document=std::move(file.document);revision=file.fingerprint;return true;
 }
 }

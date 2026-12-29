@@ -66,31 +66,45 @@ bool LoadSettings(){
  auto& to=s.data;to.dissolveStyle=d.dissolveStyle;to.dissolveEnabled=d.dissolveEnabled;to.dissolveMs=d.dissolveMs;to.theme=static_cast<UiTheme>(theme);to.worldDiffPriority=d.worldDiffPriority;to.enabled=d.enabled;to.autoDefault=d.autoDefault;to.autoOpen=d.autoOpen;to.menuKey=d.menuKey;to.scale=d.scale;to.hideDragHint=d.hideDragHint;to.transformsEnabled=d.transformsEnabled;to.autoFind=d.autoFind;to.showStartupNotice=d.showStartupNotice;to.hotkeysEnabled=d.hotkeysEnabled;s.captureHotkey=0;s.keysAllowed=false;return true;
 }
 namespace {
-bool CompleteMapping(const std::string& scope,const File& file){
+bool CompleteMapping(const std::string& scope,File& file){
  const auto models=CurrentModels(scope,true);
- return MotionCompatible(file,scope,models)&&VariantMapping(file,models).strong();
+ return PrepareMotion(file,scope,models)&&VariantMapping(file,models).strong();
 }
-bool MatchesEquipment(const std::string& scope,const File& file){
- if(file.source!=scope||!MotionCompatible(file,scope,CurrentModels(scope,true)))return false;
- for(auto* model:CurrentModels(scope,true)){
-  auto path=Normalize(model->relativePath);auto stamp=file.stamps.find(path);
-  if(stamp!=file.stamps.end()){if(stamp->second!=ModelStamp(*model))return false;continue;}
-  // Legacy WDPs have no stamp: require an exact table match, never only a name.
-  std::vector<MeshBinding> bindings;for(auto& b:file.meshes)if(b.model==path)bindings.push_back(b);if(bindings.size()!=model->meshes.size())return false;
-  for(auto& mesh:model->meshes){if(mesh.materialId>=model->materials.size())return false;auto b=std::find_if(bindings.begin(),bindings.end(),[&](auto& row){return row.index==mesh.index;});if(b==bindings.end()||b->material!=model->materials[mesh.materialId].hash||b->vertices!=mesh.vertexCount||b->indices!=mesh.indexCount||b->lod!=mesh.lod)return false;}
+// Load a local variant without importing a template, renumbering groups or
+// writing a new WDP. Unworn pieces keep their original targets and metadata.
+bool BindEquipment(File& file,const std::string& scope,const std::vector<const Model*>& models){
+ if(models.empty()||file.source!=scope||!PrepareMotion(file,scope,models))return false;
+ const bool direct=std::all_of(models.begin(),models.end(),[&](auto* model){return MatchesModel(file,*model);});
+ auto& doc=file.document;
+ if(direct&&doc.inactiveMeshes.empty())return true;
+ VariantMapping plan(file,models);
+ if(!plan.compatibleLayout)return direct;
+ std::set<std::string> worn;
+ for(auto* model:models)worn.insert(Normalize(model->relativePath));
+ PendingTargets pending(file,scope);
+ auto remap=[&](const Target& t){
+  if(!InactiveModel(t.model)&&!worn.contains(t.model))return t;
+  if(auto dest=plan.resolve(t))return *dest;
+  return pending.park(t);
+ };
+ auto remapSet=[&](std::set<Target>& targets){
+  std::set<Target> out;
+  for(const auto& t:targets)out.insert(remap(t));
+  targets.swap(out);
+ };
+ auto rules=[&](Rules& r){remapSet(r.hidden);remapSet(r.shown);};
+ for(auto& g:doc.groups)if(!g.MeshScoped()){
+  remapSet(g.members);rules(g.working);
+  for(auto& p:g.presets)rules(p.rules);
  }
- auto models=CurrentModels(scope,true);
- if(!file.document.inactiveMeshes.empty()){
-  VariantMapping plan(file,models);
-  auto canResume=[&](const Target& t){return InactiveModel(t.model)&&plan.resolve(t).has_value();};
-  auto rulesReady=[&](const Rules& r){return std::any_of(r.hidden.begin(),r.hidden.end(),canResume)||std::any_of(r.shown.begin(),r.shown.end(),canResume);};
-  for(auto& g:file.document.groups){
-   if(std::any_of(g.members.begin(),g.members.end(),canResume)||rulesReady(g.working))return false;
-   for(auto& p:g.presets)if(rulesReady(p.rules))return false;
-  }
-  for(auto& [t,view]:file.document.meshDisplay)if(canResume(t))return false;
- }
- return !models.empty();
+ std::map<Target,MeshDisplay> views;
+ for(auto& [t,view]:doc.meshDisplay)views.emplace(remap(t),std::move(view));
+ doc.meshDisplay=std::move(views);
+ doc.inactiveMeshes=std::move(pending.bindings);
+ return true;
+}
+bool MatchesEquipment(const std::string& scope,File& file){
+ return BindEquipment(file,scope,CurrentModels(scope,true));
 }
 void StampCurrentViews(Document& document){auto& s=Get();for(auto& [target,view]:document.meshDisplay){auto model=std::find_if(s.models.begin(),s.models.end(),[&](auto& m){return Normalize(m.relativePath)==target.model;});if(model!=s.models.end()&&IsCurrentModel(target.model))view.signature=model->signature;}}
 }

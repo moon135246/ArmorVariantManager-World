@@ -85,7 +85,12 @@ static void CheckDraftAndRuntime(const fs::path& root,Check Require){
     LiveFixture newMotion(animated);
     Follow(bodyOnly(newMotion));
 
-    Require(s.mismatchedScopes.contains(a)&&Read(file())==old,"changed geometry never rewrites motion groups");
+    Require(!s.mismatchedScopes.contains(a)&&Read(file())==old&&PlanStockMotion(a).generated&&
+            s.data.groups.back().presets.back().name=="custom","same Group IDs keep motion presets without rewriting after geometry edits");
+    mesh.groupId=31;memcpy(mesh.raw.data()+4,&mesh.groupId,2);
+    LiveFixture changedId(animated);
+    Follow(bodyOnly(changedId));
+    Require(s.mismatchedScopes.contains(a)&&Read(file())==old,"a changed Group ID still protects the original motion preset");
     Follow(bodyOnly(originalMotion));
     Require(!s.mismatchedScopes.contains(a)&&s.data.groups.size()==2&&s.data.transforms.size()==2&&
             s.data.groups.back().presets.back().name=="custom","original motion definitions recover on old model");

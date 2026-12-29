@@ -33,7 +33,7 @@ int main(int argc,char** argv){try{
  check(Save(),"save independent equipment documents");check(LoadSettings()&&std::filesystem::exists(s.directory/L"Presets/pl106_0000.wdp"),"small settings and canonical equipment file persist separately");
  // Simulated new export: swap vertex-independent mesh indices while retaining materials.
  for(auto& m:s.models)if(m.equip=="pl106_0000")for(auto& mesh:m.meshes)mesh.index=100+mesh.index;
- check(ApplyProfile("pl106_0000","黎明の巫女.wdp"),"rebind reordered submesh indices by material and geometry");bool reordered=true;for(auto& g:s.data.groups)if(g.scope=="pl106_0000")for(auto& p:g.presets)for(auto* set:{&p.rules.hidden,&p.rules.shown})for(auto& t:*set)if(t.mesh&&t.value<100)reordered=false;check(reordered,"no old mesh indices leak into remapped rules");
+ check(ApplyProfile("pl106_0000","黎明の巫女.wdp"),"rebind reordered submesh indices by material and ordinal");bool reordered=true;for(auto& g:s.data.groups)if(g.scope=="pl106_0000")for(auto& p:g.presets)for(auto* set:{&p.rules.hidden,&p.rules.shown})for(auto& t:*set)if(t.mesh&&t.value<100)reordered=false;check(reordered,"no old mesh indices leak into remapped rules");
  // Newly added families must also travel with a MOD-named profile; armor IDs
  // and preset IDs are rebound independently of weapon condition values.
  auto targetGroup=std::find_if(s.data.groups.begin(),s.data.groups.end(),[](auto& g){return g.scope=="pl106_0000"&&!g.presets.empty();});check(targetGroup!=s.data.groups.end(),"find portable-condition target group");
