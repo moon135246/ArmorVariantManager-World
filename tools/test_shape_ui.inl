@@ -170,12 +170,22 @@
    s.data.theme=UiTheme::ClassicWhite;active=cases[3];
    shape::published.store(extended);ui::shapePage=true;settle();
    check(!keyui::items.contains("##形态刻度"),"old SKS has no extended controls");
+   const float originalWidth=keyui::weights.at(0).width;
    extended->extended=true;settle();
+   auto checkToolbar=[&](const char* more){
+    const auto menu=keyui::items.at("##形态刻度"),button=keyui::items.at(more);
+    check(keyui::scaleMenus==1&&menu.Max.x<button.Min.x&&menu.Min.y==button.Min.y&&
+          menu.Max.y<=keyui::items.at("##形态搜索").Min.y,"one scale menu beside More above search");
+   };
+   checkToolbar("更多");
+   check(keyui::weights.at(0).width==originalWidth,"extended controls preserve full slider width");
    const auto revision=s.documentRevision;
    auto pickScale=[&](const char* name){
     click("##形态刻度");settle();click(name);settle();
    };
-   pickScale("-1~2");pickScale("-10~10");pickScale("0~1");
+   pickScale("-1~2");pickScale("-10~10");
+   check(keyui::weights.at(0).low==-10&&keyui::weights.at(0).high==10,"wide scale applies to master");
+   pickScale("0~1");
    check(rules.Empty()&&s.documentRevision==revision,"scale alone never takes ownership");
    auto typeWeight=[&](const char* number){
     click("##数值");io.AddInputCharactersUTF8(number);settle();
@@ -186,7 +196,9 @@
    capture("range-warning");click("我知道了");settle();
    typeWeight("1.5");
    check(rules.linked.at("Corset")==1.5f&&!keyui::items.contains("我知道了"),"super-unit input, no second dialog");
-   pickScale("0~1");check(rules.linked.at("Corset")==1.5f,"zooming in keeps extended value");
+   check(keyui::weights.at(0).high==1,"typing outside the scale keeps the toolbar selection");
+   pickScale("-10~10");pickScale("0~1");
+   check(rules.linked.at("Corset")==1.5f,"zooming in keeps extended value");
    typeWeight("-12");check(rules.linked.at("Corset")==-10,"signed numeric limit");
    typeWeight("12");check(rules.linked.at("Corset")==10,"positive numeric limit");
    auto channels=ui::ShapeList(rules,*extended,{});
@@ -198,10 +210,26 @@
    ui::SetShapeValue(rules,ch,pin,ui::ShapeState(rules,ch,pin),-.5f);
    for(auto& row:extended->rows)
     row.key.current=row.key.target=ui::ShapeState(rules,ch,&row).value;
-   active=cases[1];io.AddMousePosEvent(2,2);settle();capture("range-expanded");
-   i18n::local=i18n::Language::English;active=cases[3];settle();capture("range-english");
-   check(keyui::items.at("##形态刻度").Max.x+ui::S(28)<keyui::items.at("##数值").Min.x&&
-         keyui::items.at("Release").Max.x<=active.width+20,"English extended controls fit compact panel");
+   active={1500,890,1,1460,850};io.AddMousePosEvent(2,2);settle();capture("range-expanded");
+   checkToolbar("更多");
+   const auto beforeZoom=rules;
+   auto checkRanges=[&](float low,float high){
+    check(keyui::weights.size()==4,"master and three mesh rows");
+    for(int i=0;i<3;++i)
+     check(keyui::weights[i].low==low&&keyui::weights[i].high==high,"master and unit meshes share the scale");
+    check(keyui::weights.back().low==0&&keyui::weights.back().high==.55f,"custom bounds stay authored");
+    check(rules==beforeZoom,"scale preserves master and mesh overrides");
+   };
+   checkRanges(-1,2);pickScale("0~1");checkRanges(0,1);
+   pickScale("-10~10");checkRanges(-10,10);pickScale("-1~2");
+   active={1090,660,1,1050,620};io.AddMousePosEvent(2,2);settle();capture("range-compact");
+   checkToolbar("更多");
+   click("##形态刻度");settle();capture("range-menu");click("-1~2");settle();
+   i18n::local=i18n::Language::English;io.AddMousePosEvent(2,2);settle();capture("range-english");
+   checkToolbar("More");
+   check(keyui::weights.at(0).width>=ui::S(160)&&keyui::items.at("Release").Max.x<=active.width+20,
+         "English extended controls fit compact panel");
+   active=cases[3];
    i18n::local=i18n::Language::Chinese;settle();click("收起");settle();
    const auto savedRules=rules;extended->extended=false;settle();
    check(!keyui::items.contains("##形态刻度")&&rules==savedRules,"downgrade leaves saved signed weights intact");

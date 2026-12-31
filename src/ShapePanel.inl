@@ -243,37 +243,52 @@ void ShapeCaption(const std::string& text,float width,float height,const ImVec4&
   {start.x+width,start.y+ImGui::GetTextLineHeight()},start.x+width,text.c_str(),nullptr,nullptr);
  ImGui::PopStyleColor();
 }
-// A zoom level is local UI state. Changing it must never write to the preset.
-int ShapeScale(float v){return v< -1||v>2?2:shape::OutsideUnit(v)?1:0;}
+struct ShapeScale {const char* label;float low,high;};
 ImVec4 ShapeWarningColor(){
  return ImGui::GetStyleColorVec4(ImGuiCol_Text).x<.5f?ImVec4(.74f,.28f,.02f,1):ImVec4(1,.65f,.25f,1);
 }
-void ShapeScaleMenu(int& scale,ImGuiID id,float width){
- constexpr const char* labels[]={"0~1","-1~2","-10~10"};
- ImGui::SetNextItemWidth(width);
- auto* storage=ImGui::GetStateStorage();
- if(ImGui::BeginCombo("##形态刻度",labels[scale])){
-  for(int i=0;i<3;++i){
-   if(ImGui::Selectable(labels[i],scale==i)){scale=i;storage->SetInt(id,i);}
-   if(scale==i)ImGui::SetItemDefaultFocus();
+// One scale for the whole panel. Zooming never edits the preset.
+ShapeScale ShapeToolbar(const shape::View& view,const ShapeMask& mask){
+ static int selected=0;
+ constexpr ShapeScale scales[]={{"0~1",0,1},{"-1~2",-1,2},{"-10~10",-10,10}};
+ const bool showScale=view.extended&&std::any_of(view.rows.begin(),view.rows.end(),[&](const auto& row){
+  return shape::UnitKey(row.key)&&Equip(row.id.path)==outfit&&mask.Accept(row.id);
+ });
+ const float gap=S(6),menu=S(106);
+ const float space=ImGui::GetContentRegionAvail().x-S(82)-gap-(showScale?menu+gap:0);
+ std::string title=Tr("自由调节");
+ if(!mask.main){
+  char count[64];
+  snprintf(count,sizeof(count),Tr("·  %zu 个形态键"),mask.keys.size());
+  title+="  ";title+=count;
+ }
+ const char* label=Tr("刻度");
+ const float labelWidth=ImGui::CalcTextSize(label).x;
+ const float titleWidth=ImGui::CalcTextSize(title.c_str()).x;
+ const bool showLabel=showScale&&titleWidth+labelWidth+2*gap<=space;
+ ShapeCaption(title,std::max(1.f,space-(showLabel?labelWidth+gap:0)),ImGui::GetFrameHeight(),
+              ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+ if(titleWidth>space)Tip(title.c_str());
+ ImGui::SameLine(0,gap);
+ if(showScale){
+  if(showLabel){
+   ImGui::AlignTextToFramePadding();ImGui::TextDisabled("%s",label);ImGui::SameLine(0,gap);
   }
-  ImGui::EndCombo();
- }else Tip(Tr("只切换滑块刻度，不改变权重。数值框可直接输入 -10 到 10。"));
+  ImGui::SetNextItemWidth(menu);
+  if(ImGui::BeginCombo("##形态刻度",scales[selected].label)){
+   for(int i=0;i<IM_ARRAYSIZE(scales);++i){
+    if(ImGui::Selectable(scales[i].label,selected==i))selected=i;
+    if(selected==i)ImGui::SetItemDefaultFocus();
+   }
+   ImGui::EndCombo();
+  }else Tip(Tr("统一调整 0~1 相对键的滑块刻度，权重保持不变。数值框可直接输入 -10 到 10。"));
+  ImGui::SameLine(0,gap);
+ }
+ if(PartButton(Tr("更多"),false,S(82)))ImGui::OpenPopup("形态工具");
+ Tip(Tr("复制形态、全部跟随和切换动画"));
+ return scales[selected];
 }
-void MarkShapeScale(float low,float high){
- // Mark the two outer intervals below the grab, leaving the unit range clear.
- const auto lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax();
- const float inset=2+ImGui::GetStyle().GrabMinSize*.5f;
- const float step=(hi.x-lo.x-2*inset)/(high-low);
- if(step<=0)return;
- const float zero=lo.x+inset-low*step;
- const float y=hi.y-S(2);
- auto* draw=ImGui::GetWindowDrawList();
- auto color=ImGui::GetColorU32(ShapeWarningColor());
- draw->AddRectFilled({lo.x+2,y},{zero,hi.y},color);
- draw->AddRectFilled({zero+step,y},{hi.x-2,hi.y},color);
-}
-bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,ShapeFilter& f){
+bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,ShapeFilter& f,const ShapeScale& scale){
  const auto& row=child?*child:*c.rows.front();
  const auto& k=row.key;
  auto s=ShapeState(r,c,child);
@@ -325,37 +340,19 @@ bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
  }
  const float input=S(82);
  float value=s.value;
- const auto scaleId=ImGui::GetID("weightScale");
- int scale=s.extended?ImGui::GetStateStorage()->GetInt(scaleId,ShapeScale(value)):0;
- float sliderWidth=width-input-button-gap*2;
- if(s.extended){
-  const float scaleWidth=S(98);
-  ShapeScaleMenu(scale,scaleId,scaleWidth);
-  ImGui::SameLine(0,gap);sliderWidth-=scaleWidth+gap;
- }
- const float low=scale==2?-10.f:scale==1?-1.f:s.low;
- const float high=scale==2?10.f:scale==1?2.f:s.high;
+ const float low=s.extended?scale.low:s.low;
+ const float high=s.extended?scale.high:s.high;
  const bool outside=s.extended&&shape::OutsideUnit(value);
  ImGui::BeginDisabled(allPinned);
- ImGui::SetNextItemWidth(std::max(S(28),sliderWidth));
- if(outside){
-  ImGui::PushStyleColor(ImGuiCol_SliderGrab,ShapeWarningColor());
-  ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,ShapeWarningColor());
- }
+ ImGui::SetNextItemWidth(std::max(S(30),width-input-button-gap*2));
  const bool edit=ImGui::SliderFloat("##权重",&value,low,high,"",ImGuiSliderFlags_AlwaysClamp);
- if(s.extended&&ImGui::IsItemActivated())ImGui::GetStateStorage()->SetInt(scaleId,scale);
- if(scale&&!ImGui::TempInputIsActive(ImGui::GetItemID()))MarkShapeScale(low,high);
  bool committed=ImGui::IsItemDeactivatedAfterEdit();
- if(outside)ImGui::PopStyleColor(2);
  ImGui::SameLine(0,gap);ImGui::SetNextItemWidth(input);
  if(outside)ImGui::PushStyleColor(ImGuiCol_Text,ShapeWarningColor());
  const bool typed=ImGui::InputFloat("##数值",&value,0,0,"%.3f");
  committed|=ImGui::IsItemDeactivatedAfterEdit();
  if(outside)ImGui::PopStyleColor();
- if((edit||typed)&&std::isfinite(value)){
-  SetShapeValue(r,c,child,s,value);
-  if(typed&&s.extended&&ShapeScale(value)>scale)ImGui::GetStateStorage()->SetInt(scaleId,ShapeScale(value));
- }
+ if((edit||typed)&&std::isfinite(value))SetShapeValue(r,c,child,s,value);
  ImGui::EndDisabled();
  ImGui::SameLine(0,gap);
  const char* action=allPinned?Tr("统一"):child?(s.assigned?Tr("跟随"):Tr("独立")):(s.assigned?Tr("归还"):Tr("接管"));
@@ -381,7 +378,7 @@ bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
  ImGui::Separator();ImGui::PopID();ImGui::PopID();
  return committed&&s.extended&&std::isfinite(value)&&shape::OutsideUnit(value);
 }
-void ShapeValues(ShapeRules& r,const shape::View& view,const ShapeMask& mask){
+void ShapeValues(ShapeRules& r,const shape::View& view,const ShapeMask& mask,const ShapeScale& scale){
  static ShapeFilter filters;
  const bool none=ShapeFilters(filters,view,&mask);
  auto list=ShapeList(r,view,filters,&mask);
@@ -433,7 +430,7 @@ void ShapeValues(ShapeRules& r,const shape::View& view,const ShapeMask& mask){
  ImGuiListClipper clip;clip.Begin(int(lines.size()));
  bool warn=false;
  while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;i++)
-  warn|=ShapeSlider(r,*lines[i].channel,lines[i].child,filters);
+  warn|=ShapeSlider(r,*lines[i].channel,lines[i].child,filters,scale);
  ImGui::PopStyleVar(2);
  ImGui::PopID();
  ImGui::EndChild();
@@ -467,13 +464,7 @@ void ShapePanel(Group& g,bool readOnly){
   ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{S(6),S(3)});
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{S(6),S(4)});
  }
- ImGui::AlignTextToFramePadding();
- ImGui::TextDisabled(Tr("自由调节"));
- ImGui::SameLine();
- if(!g.main){ImGui::TextDisabled(Tr("·  %zu 个形态键"),mask.keys.size());ImGui::SameLine();}
- ImGui::SameLine(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-S(82)));
- if(PartButton(Tr("更多"),false,S(82)))ImGui::OpenPopup("形态工具");
- Tip(Tr("复制形态、全部跟随和切换动画"));
+ const auto scale=ShapeToolbar(view,mask);
  ShapeRules preview;
  if(readOnly)preview=EffectiveRules(g).shapes;
  auto& rules=readOnly?preview:g.working.shapes;
@@ -513,7 +504,7 @@ void ShapePanel(Group& g,bool readOnly){
   ImGui::TextDisabled(Tr("已保留旧版形态绑定"));
   Tip(Tr("旧版绑定继续生效，单键值优先。点「更多 → 全部跟随」可清除此预设的形态设置。"));
  }
- ShapeValues(rules,view,mask);
+ ShapeValues(rules,view,mask,scale);
  if(compact)ImGui::PopStyleVar(2);
  ImGui::EndDisabled();
 }

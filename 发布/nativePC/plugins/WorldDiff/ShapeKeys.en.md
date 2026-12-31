@@ -51,9 +51,9 @@ Older presets can still apply saved combinations. Individual weights take priori
 
 ## Set negative weights or go above 1
 
-When SKS supports extended writes, a scale menu appears to the left of each relative key with an original range of 0 to 1. Choose **0 to 1**, **−1 to 2**, or **−10 to 10** to change the slider scale without changing the weight. You can also type `-0.5` to reverse the deformation or `1.5` to amplify it. Input stops at −10 and 10.
+When SKS supports extended writes, use the menu beside **More** in the **Free adjustment** header. Choose **0 to 1**, **−1 to 2**, or **−10 to 10**. All relative keys originally ranging from 0 to 1 share this scale, including expanded mesh rows. Switching scales leaves weights unchanged. You can also type `-0.5` to reverse the deformation or `1.5` to amplify it. Input stops at −10 and 10.
 
-- Orange marks the extended regions and values outside 0 to 1. AVM shows a warning the first time you manually go outside that range each session. Start with small changes and check for clipping or distorted expressions.
+- Numbers outside 0 to 1 appear in orange. AVM shows a warning the first time you manually go outside that range each session. Start with small changes and check for clipping or distorted expressions.
 - Existing models work without re-exporting. Save the preset to recall these weights through shortcuts and conditions. Older SKS builds apply the original limits while AVM keeps the extended values in your preset.
 - Locked keys, custom ranges, absolute time and legacy combination strengths keep their limits. If a mesh with the same key name has a custom range extending outside 0 to 1, the shared slider keeps its original behavior. Click **Expand** to adjust eligible meshes individually.
 

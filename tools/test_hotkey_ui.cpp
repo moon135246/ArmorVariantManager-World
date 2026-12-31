@@ -8,7 +8,17 @@
 #include <iostream>
 #include <stdexcept>
 namespace keyui {int plans=0,categories=0,views=0,removeButtons=0,presetRows=0,otherWeaponsHeaders=0,priorityMinus=0,priorityPlus=0;bool findDisabled=false,applyDisabled=false,inOtherWeapons=false;std::map<std::string,ImRect> items;std::vector<std::string> text;std::vector<float> priorityCenterError;}
+namespace keyui {
+struct WeightSlider {float low,high,width;};
+std::vector<WeightSlider> weights;
+int scaleMenus=0;
+}
 namespace ImGui {
+bool KeyTrackedSliderFloat(const char* label,float* value,float low,float high,const char* format="%.3f",ImGuiSliderFlags flags=0){
+ const bool changed=SliderFloat(label,value,low,high,format,flags);
+ if(std::strcmp(label,"##权重")==0)keyui::weights.push_back({low,high,GetItemRectSize().x});
+ return changed;
+}
 bool KeyTrackedInputFloat(const char* label,float* value,float step=0,float fast=0,const char* format="%.3f",ImGuiInputTextFlags flags=0){
  const bool changed=InputFloat(label,value,step,fast,format,flags);
  keyui::items[label]={GetItemRectMin(),GetItemRectMax()};
@@ -40,7 +50,9 @@ bool KeyTrackedCheckbox(const char* label,bool* value){auto hit=Checkbox(label,v
  if(std::strcmp(label,"##形态成员")==0&&!keyui::items.contains("first-shape"))keyui::items["first-shape"]={GetItemRectMin(),GetItemRectMax()};
  if(std::strcmp(label,"##可见")==0&&!keyui::items.contains("first-material"))keyui::items["first-material"]={GetItemRectMin(),GetItemRectMax()};
  keyui::items[label]={GetItemRectMin(),GetItemRectMax()};return hit;}
-bool KeyTrackedCombo(const char* label,const char* preview,ImGuiComboFlags flags=0){auto bounds=ImRect(GetCursorScreenPos(),GetCursorScreenPos());auto hit=BeginCombo(label,preview,flags);if(!hit)bounds={GetItemRectMin(),GetItemRectMax()};else{auto& last=GetCurrentContext()->LastItemData;bounds=last.Rect;}keyui::items[label]=bounds;
+bool KeyTrackedCombo(const char* label,const char* preview,ImGuiComboFlags flags=0){
+ if(std::strcmp(label,"##形态刻度")==0)++keyui::scaleMenus;
+ auto bounds=ImRect(GetCursorScreenPos(),GetCursorScreenPos());auto hit=BeginCombo(label,preview,flags);if(!hit)bounds={GetItemRectMin(),GetItemRectMax()};else{auto& last=GetCurrentContext()->LastItemData;bounds=last.Rect;}keyui::items[label]=bounds;
  if(keyui::inOtherWeapons&&std::strcmp(label,"##选择预设")==0)keyui::items["其他武器预设下拉"]=bounds;
  return hit;
 }
@@ -97,6 +109,7 @@ bool KeyTrackedInvisibleButton(const char* label,const ImVec2& size,ImGuiButtonF
 #define CollapsingHeader KeyTrackedHeader
 #define InputInt KeyTrackedInputInt
 #define InputFloat KeyTrackedInputFloat
+#define SliderFloat KeyTrackedSliderFloat
 #include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #undef InvisibleButton
@@ -110,6 +123,7 @@ bool KeyTrackedInvisibleButton(const char* label,const ImVec2& size,ImGuiButtonF
 #undef CollapsingHeader
 #undef InputInt
 #undef InputFloat
+#undef SliderFloat
 #include "save_imgui_frame.inl"
 #include "../src/PanelFonts.h"
 namespace worlddiff::overlay {void NativeInputClose(){}void SetVisible(bool){}const char* BackendStatus(){return "shortcut UI verifier";}bool TextField(const char* label,const char* hint,char* value,size_t capacity){auto changed=ImGui::InputTextWithHint(label,hint,value,capacity);keyui::items[label]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return changed;}}
@@ -119,7 +133,7 @@ int main(int argc,char** argv){try{
  Model model;model.equip="pl105_0000";model.part="body";model.relativePath="pl\\f_equip\\pl105_0000\\body\\mod\\f_body105_0000";s.models={model};auto main=Main(model.equip).id;Preset p;p.id=s.data.nextId++;p.name="隐藏";p.rules.hidden.insert({model.relativePath,0,true});Preset shown;shown.id=s.data.nextId++;shown.name="显示";Find(main)->presets={p,shown};Find(main)->selected=shown.id;ui::outfit=model.equip;ui::groupId=main;s.data.hideDragHint=true;
  ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DeltaTime=1.f/60;ImFontGlyphRangesBuilder range;range.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());range.AddText("编辑明月别枝预设快捷键互斥录制黎明巫女↑↓←→");ImVector<ImWchar> glyphs;range.BuildRanges(&glyphs);if(!worlddiff::fonts::LoadPanelFonts(*io.Fonts,glyphs.Data))return 1;unsigned char* atlas;int w,h;io.Fonts->GetTexDataAsRGBA32(&atlas,&w,&h);auto& style=ImGui::GetStyle();style.FramePadding={9,6};style.ItemSpacing={10,8};style.FrameRounding=6;style.ChildRounding=8;style.Colors[ImGuiCol_WindowBg]={.078f,.094f,.125f,.97f};style.Colors[ImGuiCol_ChildBg]={.122f,.149f,.188f,.98f};style.Colors[ImGuiCol_Button]={.13f,.30f,.35f,1};style.Colors[ImGuiCol_Text]={.945f,.957f,.972f,1};style.Colors[ImGuiCol_CheckMark]={.33f,.72f,.78f,1};
  struct Case {float x,y,scale,width,height;};Case cases[]={{1920,1080,.7f,1022,595},{1920,1080,1,1460,850},{1920,1080,1,1050,620},{1280,720,1,1050,620},{3840,2160,1.5f,2190,1275}};auto active=cases[1];int page=2;
- auto draw=[&]{io.DisplaySize={active.x,active.y};s.data.scale=active.scale;ui::tab=page;keyui::items.clear();keyui::plans=keyui::categories=keyui::views=0;keyui::removeButtons=0;keyui::presetRows=0;keyui::otherWeaponsHeaders=0;keyui::inOtherWeapons=false;keyui::priorityMinus=keyui::priorityPlus=0;keyui::priorityCenterError.clear();keyui::text.clear();ImGui::NewFrame();ImGui::SetWindowPos("###WorldDiffInternal",{20,20});ImGui::SetWindowSize("###WorldDiffInternal",{active.width,active.height});ui::DrawPanel();ImGui::Render();};
+ auto draw=[&]{io.DisplaySize={active.x,active.y};s.data.scale=active.scale;ui::tab=page;keyui::items.clear();keyui::weights.clear();keyui::scaleMenus=0;keyui::plans=keyui::categories=keyui::views=0;keyui::removeButtons=0;keyui::presetRows=0;keyui::otherWeaponsHeaders=0;keyui::inOtherWeapons=false;keyui::priorityMinus=keyui::priorityPlus=0;keyui::priorityCenterError.clear();keyui::text.clear();ImGui::NewFrame();ImGui::SetWindowPos("###WorldDiffInternal",{20,20});ImGui::SetWindowSize("###WorldDiffInternal",{active.width,active.height});ui::DrawPanel();ImGui::Render();};
  auto settle=[&]{for(int i=0;i<3;i++)draw();};auto click=[&](const char* label){auto it=keyui::items.find(label);if(it==keyui::items.end())throw std::runtime_error(std::string("missing widget: ")+label);auto point=it->second.GetCenter();io.AddMousePosEvent(point.x,point.y);io.AddMouseButtonEvent(0,true);draw();io.AddMouseButtonEvent(0,false);draw();
   if(ui::templateSearch.task.valid()){
    check(ui::templateSearch.task.wait_for(std::chrono::seconds(10))==std::future_status::ready,"template search completes");
