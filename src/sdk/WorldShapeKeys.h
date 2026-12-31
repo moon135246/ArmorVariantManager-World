@@ -8,13 +8,18 @@
 enum WSK_Status { WSK_OK, WSK_PENDING, WSK_PARTIAL, WSK_CONFLICT, WSK_DISABLED,
     WSK_INVALID=-1, WSK_STALE=-2, WSK_NOT_FOUND=-3, WSK_UNAVAILABLE=-4, WSK_LIMIT=-5, WSK_ERROR=-6 };
 enum WSK_Kind { WSK_LOCAL=1, WSK_PREVIEW, WSK_PEER, WSK_NPC, WSK_CINEMATIC };
-enum WSK_Operation { WSK_VALUE=1, WSK_GROUP, WSK_PRESET, WSK_INPUT };
+/* WSK_VALUE_EXT requires features & WSK_EXTENDED_VALUE. It uses the same
+   key lease as WSK_VALUE. Claims and ordinary releases use WSK_VALUE. */
+enum WSK_Operation { WSK_VALUE=1, WSK_GROUP, WSK_PRESET, WSK_INPUT, WSK_VALUE_EXT=5 };
 enum WSK_Curve { WSK_LINEAR, WSK_SMOOTH, WSK_EASE_IN, WSK_EASE_OUT, WSK_STEP };
-enum WSK_Feature { WSK_RAW=1, WSK_TIME=2, WSK_SELECTION=4, WSK_LEASES=8, WSK_PER_ACTOR=16, WSK_SIGNALS=32, WSK_INSPECT=64, WSK_NPC_EQUIPMENT=128 };
+enum WSK_Feature { WSK_RAW=1, WSK_TIME=2, WSK_SELECTION=4, WSK_LEASES=8, WSK_PER_ACTOR=16, WSK_SIGNALS=32, WSK_INSPECT=64, WSK_NPC_EQUIPMENT=128,
+    WSK_INDEPENDENT_FACE=256, WSK_EXTENDED_VALUE=512 };
 enum WSK_KeyFlags { WSK_ABSOLUTE=1, WSK_MUTED=2, WSK_AMBIGUOUS=4, WSK_MANUAL=8, WSK_BLENDING=16, WSK_TRANSLATED=32, WSK_SEPARATOR=64,
     /* WSK_NPC_EQUIPMENT: NO_FACE_INPUT is per NPC snapshot. Only EQUIPMENT keys may
        be edited while that bit is set. Always check actor and key status first. */
-    WSK_NO_FACE_INPUT=128, WSK_EQUIPMENT=256 };
+    WSK_NO_FACE_INPUT=128, WSK_EQUIPMENT=256,
+    /* Optional hint. The relative key and its parent have no vertex or normal rows. */
+    WSK_NO_DELTA=512 };
 enum WSK_Catalog { WSK_LIST_PRESET=1, WSK_LIST_GROUP, WSK_LIST_OPTION };
 #pragma pack(push,8)
 typedef struct WSK_Target {
@@ -31,8 +36,10 @@ typedef struct WSK_Actor {
 } WSK_Actor;
 typedef struct WSK_Key {
     uint64_t attachment, model;
+    /* part: 0 helm, 1 body, 2 arms, 3 waist, 4 legs, 5 independent face. */
     uint32_t id, part, mesh, lod, flags; /* id starts at 1, scoped to WSK_Target */
     int32_t status;
+    /* low/high retain the authored range even when an extended value is active. */
     float low, high, initial, base, current, target;
     char path[256], signature[192], name[64], material[128];
     /* WSK_TRANSLATED: alias is a display fallback, not a preset override.
@@ -48,7 +55,9 @@ typedef struct WSK_Entry {
 typedef struct WSK_Edit {
     uint32_t op, key, release, curve;
     uint32_t enterMs, exitMs, ttlMs, priority;
-    float value; /* raw value / group strength 0..1 / named signal */
+    /* WSK_VALUE_EXT permits -10..10 only for relative keys authored at 0..1.
+       Other keys keep their limits. WSK_GROUP strength remains 0..1. */
+    float value; /* raw value / group strength / named signal */
     char name[64], option[64]; /* group, preset or signal. Empty group option explicitly turns off */
 } WSK_Edit;
 typedef struct WSK_Result { int32_t status; uint32_t matched, missing; float value; char owner[64]; } WSK_Result;

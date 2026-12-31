@@ -9,6 +9,11 @@
 #include <stdexcept>
 namespace keyui {int plans=0,categories=0,views=0,removeButtons=0,presetRows=0,otherWeaponsHeaders=0,priorityMinus=0,priorityPlus=0;bool findDisabled=false,applyDisabled=false,inOtherWeapons=false;std::map<std::string,ImRect> items;std::vector<std::string> text;std::vector<float> priorityCenterError;}
 namespace ImGui {
+bool KeyTrackedInputFloat(const char* label,float* value,float step=0,float fast=0,const char* format="%.3f",ImGuiInputTextFlags flags=0){
+ const bool changed=InputFloat(label,value,step,fast,format,flags);
+ keyui::items[label]={GetItemRectMin(),GetItemRectMax()};
+ return changed;
+}
 bool KeyTrackedButton(const char* label,const ImVec2& size=ImVec2(0,0)){
  auto hit=Button(label,size);
  if(std::strcmp(label,"手动查找")==0)keyui::findDisabled=(GetCurrentContext()->LastItemData.ItemFlags&ImGuiItemFlags_Disabled)!=0;
@@ -91,6 +96,7 @@ bool KeyTrackedInvisibleButton(const char* label,const ImVec2& size,ImGuiButtonF
 #define TextWrapped KeyTrackedWrapped
 #define CollapsingHeader KeyTrackedHeader
 #define InputInt KeyTrackedInputInt
+#define InputFloat KeyTrackedInputFloat
 #include "mock_upload_heap.h"
 #include "../src/Panel.cpp"
 #undef InvisibleButton
@@ -103,6 +109,7 @@ bool KeyTrackedInvisibleButton(const char* label,const ImVec2& size,ImGuiButtonF
 #undef TextWrapped
 #undef CollapsingHeader
 #undef InputInt
+#undef InputFloat
 #include "save_imgui_frame.inl"
 #include "../src/PanelFonts.h"
 namespace worlddiff::overlay {void NativeInputClose(){}void SetVisible(bool){}const char* BackendStatus(){return "shortcut UI verifier";}bool TextField(const char* label,const char* hint,char* value,size_t capacity){auto changed=ImGui::InputTextWithHint(label,hint,value,capacity);keyui::items[label]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return changed;}}

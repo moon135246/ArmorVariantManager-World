@@ -1,12 +1,22 @@
 #pragma once
 #include "State.h"
 #include "sdk/WorldShapeKeys.h"
+#include <algorithm>
 #include <atomic>
 #include <optional>
 #include <cmath>
 
 namespace worlddiff {struct PartLease;}
 namespace worlddiff::app::shape {
+// The SDK always publishes the authored range, including on a capable host.
+// Keep that range for absolute time, locked keys and custom bounds.
+inline bool UnitKey(const WSK_Key& k){
+ return !(k.flags&WSK_ABSOLUTE)&&k.low==0&&k.high==1;
+}
+inline bool OutsideUnit(float v){return v<0||v>1;}
+inline float LimitWeight(const WSK_Key& k,float v,bool extend){
+ return extend&&UnitKey(k)?std::clamp(v,-10.f,10.f):std::clamp(v,k.low,k.high);
+}
 struct Piece {
  uint32_t part{};
  uintptr_t attachment{},model{};
@@ -131,6 +141,7 @@ struct View {
  std::vector<Row> rows;
  std::vector<WSK_Entry> entries;
  unsigned missing{},conflicts{},returned{};
+ bool extended{};
 };
 inline std::atomic<std::shared_ptr<const View>> published;
 inline std::atomic<uint64_t> inspectUntil{};

@@ -161,6 +161,53 @@
   }
   rules={};
   {
+   // Only the first three meshes share a key. A narrower LOD still
+   // follows within its own range when its siblings extrapolate.
+   auto extended=std::make_shared<shape::View>(*screen);
+   extended->actor.target.revision++;extended->rows.resize(3);
+   for(auto& row:extended->rows){row.key.low=0;row.key.high=1;row.key.target=.4f;}
+   extended->rows.back().key.high=.55f;
+   s.data.theme=UiTheme::ClassicWhite;active=cases[3];
+   shape::published.store(extended);ui::shapePage=true;settle();
+   check(!keyui::items.contains("##形态刻度"),"old SKS has no extended controls");
+   extended->extended=true;settle();
+   const auto revision=s.documentRevision;
+   auto pickScale=[&](const char* name){
+    click("##形态刻度");settle();click(name);settle();
+   };
+   pickScale("-1~2");pickScale("-10~10");pickScale("0~1");
+   check(rules.Empty()&&s.documentRevision==revision,"scale alone never takes ownership");
+   auto typeWeight=[&](const char* number){
+    click("##数值");io.AddInputCharactersUTF8(number);settle();
+    io.AddKeyEvent(ImGuiKey_Enter,true);draw();io.AddKeyEvent(ImGuiKey_Enter,false);settle();
+   };
+   typeWeight("-0.5");
+   check(rules.linked.at("Corset")==-.5f&&keyui::items.contains("我知道了"),"negative numeric input and first manual warning");
+   capture("range-warning");click("我知道了");settle();
+   typeWeight("1.5");
+   check(rules.linked.at("Corset")==1.5f&&!keyui::items.contains("我知道了"),"super-unit input, no second dialog");
+   pickScale("0~1");check(rules.linked.at("Corset")==1.5f,"zooming in keeps extended value");
+   typeWeight("-12");check(rules.linked.at("Corset")==-10,"signed numeric limit");
+   typeWeight("12");check(rules.linked.at("Corset")==10,"positive numeric limit");
+   auto channels=ui::ShapeList(rules,*extended,{});
+   auto& ch=channels.at(0);
+   check(ui::ShapeState(rules,ch,ch.rows[0]).value==10&&ui::ShapeState(rules,ch,ch.rows[2]).value==.55f,
+         "followers show the per-mesh effective value");
+   pickScale("-1~2");typeWeight("1.5");click("展开");settle();
+   const auto pin=ch.rows.front();
+   ui::SetShapeValue(rules,ch,pin,ui::ShapeState(rules,ch,pin),-.5f);
+   for(auto& row:extended->rows)
+    row.key.current=row.key.target=ui::ShapeState(rules,ch,&row).value;
+   active=cases[1];io.AddMousePosEvent(2,2);settle();capture("range-expanded");
+   i18n::local=i18n::Language::English;active=cases[3];settle();capture("range-english");
+   check(keyui::items.at("##形态刻度").Max.x+ui::S(28)<keyui::items.at("##数值").Min.x&&
+         keyui::items.at("Release").Max.x<=active.width+20,"English extended controls fit compact panel");
+   i18n::local=i18n::Language::Chinese;settle();click("收起");settle();
+   const auto savedRules=rules;extended->extended=false;settle();
+   check(!keyui::items.contains("##形态刻度")&&rules==savedRules,"downgrade leaves saved signed weights intact");
+   rules={};shape::published.store(screen);ui::shapePage=false;settle();
+  }
+  {
    // Version 132 settings predate the new default. Neither settings nor
    // presets store category choices. Test an outfit with no labelled keys.
    const auto config=s.configPath;

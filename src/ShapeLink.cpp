@@ -32,6 +32,7 @@ struct Command {
  std::string text;
  float value=0;
  ShapeTransition timing;
+ bool extended=false;
  bool operator==(const Command&)const=default;
 };
 using Batch=std::map<Address,Command>;
@@ -45,7 +46,8 @@ struct Session {
  std::vector<WSK_Key> keys;
  std::vector<WSK_Entry> catalog;
  std::map<ShapeId,unsigned> index;
- std::map<Intent::Link,std::vector<unsigned>> relative;
+ struct Channel {std::vector<unsigned> keys;bool unitRange=true;};
+ std::map<Intent::Link,Channel> relative;
  std::vector<Piece> parts;
  Batch sent,returned;
  uint64_t renewed{},lastRead{},lastCatalog{};
@@ -125,8 +127,17 @@ bool ReadKeys(const WSK_API& a,Session& s,const Plan& plan,const WSK_Actor& acto
  // Build after ambiguity detection. Never fan out to a duplicate identity,
  // another outfit, a separator or an absolute animation track.
  s.relative.clear();
- for(auto& [id,index]:s.index)if(index&&!id.absolute)
-  s.relative[{id.part,id.path,ShapeName(id.name)}].push_back(index);
+ std::set<std::pair<std::string,std::string>> wider;
+ for(auto& [id,index]:s.index)if(index&&!id.absolute){
+  auto name=ShapeName(id.name);
+  s.relative[{id.part,id.path,name}].keys.push_back(index);
+  const auto& k=keys[index-1];
+  if(k.low<0||k.high>1)wider.emplace(Equip(id.path),name);
+ }
+ // An old shared value outside 0..1 can belong to a wider authored
+ // sibling. Preserve the original per-mesh limits on those masters.
+ if(!wider.empty())for(auto& [link,channel]:s.relative)
+  channel.unitRange=!wider.contains({Equip(std::get<1>(link)),std::get<2>(link)});
  s.keys=std::move(keys);
  return true;
 }
@@ -135,16 +146,19 @@ bool Catalog(const WSK_API& a,Session& s,const WSK_Actor& actor,uint64_t now,boo
  s.currentPreset=actor.preset;s.lastCatalog=now;
  return List(s.catalog,[&](WSK_Entry* p,unsigned n){return a.catalog(s.target,p,n);});
 }
-Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& report){
+Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& report,bool extended){
  Batch want;
+ auto weight=[&](unsigned index,const Intent::Value& v,bool unitRange){
+  const auto& k=s.keys[index-1];
+  // Legacy WDP library combinations keep their original interpolation limits.
+  const bool expand=extended&&unitRange&&!v.set&&UnitKey(k)&&OutsideUnit(v.value);
+  want[{WSK_VALUE,index,{}}]={{},LimitWeight(k,v.value,expand),v.timing,expand};
+ };
  for(auto& [link,v]:intent.linked){
   if(v.release)continue;
   auto found=s.relative.find(link);
   if(found==s.relative.end())continue; // a channel need not exist on every piece
-  for(auto index:found->second){
-   const auto& k=s.keys[index-1];
-   want[{WSK_VALUE,index,{}}]={{},std::clamp(v.value,k.low,k.high),v.timing};
-  }
+  for(auto index:found->second.keys)weight(index,v,found->second.unitRange);
  }
  for(auto& [id,v]:intent.values){
   auto found=s.index.find(id);
@@ -155,8 +169,7 @@ Batch Desired(Session& s,const Intent& intent,const WSK_Actor& actor,View& repor
    if(master!=intent.linked.end()&&master->second.Priority()<v.Priority())continue;
   }
   if(v.release){want.erase({WSK_VALUE,found->second,{}});continue;}
-  const auto& k=s.keys[found->second-1];
-  want[{WSK_VALUE,k.id,{}}]={{},std::clamp(v.value,k.low,k.high),v.timing};
+  weight(found->second,v,true);
  }
  // The ABI identifies individual equipment channels, not the contents of an actor-wide choice.
  if(s.equipmentOnly)return want;
@@ -213,6 +226,8 @@ bool Reconcile(const WSK_API& a,Session& s,const Batch& want,uint64_t now,View& 
  auto add=[&](const Address& addr,const Command& cmd,bool release){
   auto& e=edits.emplace_back();ids.push_back(addr);
   e.op=addr.op;e.key=addr.id;e.release=release;e.priority=25;e.ttlMs=ttl;
+  // Only the wire operation changes. Claims, holds and release use WSK_VALUE.
+  if(!release&&cmd.extended)e.op=WSK_VALUE_EXT;
   e.curve=cmd.timing.curve;e.enterMs=cmd.timing.enter;e.exitMs=cmd.timing.exit;
   e.value=cmd.value;
   if(addr.op==WSK_PRESET)strcpy_s(e.name,cmd.text.c_str());
@@ -295,6 +310,7 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
  auto publish=[&](const char* status){screen->status=status;published.store(screen);};
  if(!requested){publish("需要支持联动接口的 World ShapeKeySystem。已保存的绑定会保留。");return;}
  auto& a=*api;
+ screen->extended=(a.features&WSK_EXTENDED_VALUE)!=0;
  const auto revision=a.revision();
  std::vector<WSK_Actor> roster;
  if(!revision||!List(roster,[&](WSK_Actor* p,unsigned n){return a.actors(p,n);},256)||a.revision()!=revision){
@@ -336,7 +352,7 @@ void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
   if(!s.equipmentOnly&&(localView||!intent.groups.empty()||!intent.preset.empty())&&!Catalog(a,s,actor,now,localView))continue;
   View other;
   View& report=localView?*screen:other;
-  auto want=Desired(s,intent,actor,report);
+  auto want=Desired(s,intent,actor,report,screen->extended);
   // A partial NPC can lose or regain an individual channel without a
   // remount. Query only the addressed keys, not the entire mesh catalog.
   if(s.equipmentOnly)std::erase_if(want,[&](const auto& item){

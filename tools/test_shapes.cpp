@@ -37,12 +37,14 @@ void Profiles(){
  check(old.str().find("SHLINK")==std::string::npos&&ReadDocument(legacy,restored,false)&&
   restored.groups[1].working.shapes==base,"pre-link SHKEY values stay exact");
  base.linked["Size"]=.6123456f;
+ base.linked["Signed"]=-.5f;
  check(SavePreset(group,"A"),"save A");
  const auto a=group.selected;
  auto first=base;
  base.groups["衣领"].option="展开";base.groups["衣领"].strength=.65f;
  base.values[key]=.7891234f;
  base.linked["Size"]=0.f;
+ base.linked["Signed"]=1.5f;
  check(SavePreset(group,"B"),"save B");
  const auto b=group.selected;
  base.values[key]=-.1234567f;
@@ -246,6 +248,7 @@ void LinkedTest(){
  using namespace shape;
  static std::vector<WSK_Key> keys;
  static std::map<unsigned,float> active;
+ static std::set<unsigned> extended;
  auto a=Double();
  a.keys=[](WSK_Target,WSK_Key* p,unsigned n){
   if(n>=keys.size())std::copy(keys.begin(),keys.end(),p);
@@ -253,13 +256,17 @@ void LinkedTest(){
  };
  a.submit=[](const char*,WSK_Target,const WSK_Edit* edits,unsigned n,WSK_Result* results){
   for(unsigned i=0;i<n;i++){
-   auto& e=edits[i];check(e.op==WSK_VALUE,"only individual ABI edits");++writes;
+   auto& e=edits[i];check(e.op==WSK_VALUE||e.op==WSK_VALUE_EXT,"only individual ABI edits");++writes;
+   if(e.op==WSK_VALUE_EXT){
+    check(!e.release&&UnitKey(keys.at(e.key-1))&&OutsideUnit(e.value),"extended wire operation is explicit");
+    extended.insert(e.key);
+   }else extended.erase(e.key);
    if(e.release)active.erase(e.key);else active[e.key]=e.value;
    results[i].status=WSK_OK;
   }
   return 0;
  };
- a.release=[](const char*,WSK_Target){active.clear();return 0;};
+ a.release=[](const char*,WSK_Target){active.clear();extended.clear();return 0;};
  a.claims=[](WSK_Target,WSK_Claim* p,unsigned n){
   unsigned i=0;
   for(auto& [id,v]:active)if(i<n){
@@ -298,6 +305,35 @@ void LinkedTest(){
  plan.intent.values[key]={.3f,{},cmd.rank};plan.intent.linked.clear();tick();
  check(active.size()==1&&active.at(1)==.3f,"releasing master keeps independent mesh");
  plan.intent.values.clear();tick();check(active.empty(),"release final independent mesh");
+ {
+  auto original=keys;
+  for(auto& k:keys){k.low=0;k.high=1;}
+  keys[1].high=.55f;
+  keys[2].low=keys[2].high=.375f;
+  ++person.target.revision;
+  auto& master=plan.intent.linked[link];master.value=-.5f;
+  tick();check(active.at(1)==0&&active.at(3)==.375f&&extended.empty()&&!published.load()->extended,
+               "legacy provider, negative falls back without mutating the intent");
+  a.features|=WSK_EXTENDED_VALUE;
+  tick();check(active.at(1)==-.5f&&active.at(2)==0&&active.at(3)==.375f&&extended.size()==2&&published.load()->extended,
+               "current host allows negative 0..1 keys, including LOD followers");
+  auto issued=writes;tick();tick();tick();check(issued==writes,"extended leases use ordinary value claims");
+  master.value=1.5f;plan.intent.values[key]={-12.f,{},{}};tick();
+  check(active.at(1)==-10&&active.at(2)==.55f&&active.at(3)==.375f&&active.at(unsigned(keys.size()))==1.5f,
+        "individual override capped, narrow and locked keys preserve original limits");
+  plan.intent.values.clear();master.value=12;tick();check(active.at(1)==10,"rejoin master above one");
+  active.erase(1);tick();tick();check(!active.contains(1),"manual handback after extended edit");
+  ++retry;tick();check(active.at(1)==10,"explicit retry after extended edit");
+  master.value=.25f;tick();check(extended.empty()&&active.at(1)==.25f,"same address returns to normal operation");
+  master.value=1.5f;master.set=1;tick();check(extended.empty()&&active.at(1)==1,"legacy library retains its limits");
+  master.set=0;keys[1].high=2;++person.target.revision;tick();
+  check(extended.empty()&&active.at(1)==1&&active.at(2)==1.5f,"preserve wide custom mixed masters from old presets");
+  plan.intent.values[key]={1.5f,{},{}};
+  plan.intent.values[{1,file,"time","@time",true}]={1.5f,{},{}};
+  tick();check(active.at(1)==1.5f&&active.at(9)==1&&extended.size()==1,"explicit pin can expand but absolute time cannot");
+  plan.intent={};tick();check(active.empty()&&extended.empty(),"ordinary release removes an extended value");
+  a.features&=~WSK_EXTENDED_VALUE;keys=original;++person.target.revision;
+ }
  // Exercise the same ABI double with a WDP-owned option, no catalog entries.
  {
   auto doc=LibraryDocument();
