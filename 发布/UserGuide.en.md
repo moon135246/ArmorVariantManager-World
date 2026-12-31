@@ -1,4 +1,4 @@
-# Armor Variant Manager · World 2.2.0 user guide
+# Armor Variant Manager · World 2.2.1 user guide
 
 [简体中文](使用说明.md) · **English** · [Back to the README](../README.en.md)
 
@@ -273,7 +273,7 @@ Keep entries brief and focus on changes players will notice. The English interfa
 
 | File or version | Compatibility |
 | --- | --- |
-| `Settings.cfg` | AVM 2.2.0 writes format 132. It also reads 117, 121, 122, 123, 124, 128, 129, 130 and 131. Missing options use defaults. Existing theme, keys and panel size are retained. |
+| `Settings.cfg` | AVM 2.2.1 writes format 132. It also reads 117, 121, 122, 123, 124, 128, 129, 130 and 131. Missing options use defaults. Existing theme, keys and panel size are retained. |
 | WDP 151 | Required when a group includes shape key members. Restore older presets if you downgrade to 2.0.2. |
 | WDP 149 | Custom rules, the custom category and advanced transformation IDs require at least this format. AVM 1.4.8 and earlier cannot read it. Simpler setups can keep older formats. |
 | AVM 1.4.8 and the first 1.4.9 release | Both wrote the startup tip setting as off. If AVM cannot distinguish the old placeholder from an explicit choice, standalone mode enables the tip. You can turn it off again. Reading the file leaves it unchanged. |

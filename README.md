@@ -10,7 +10,7 @@
 
 游戏确认使用 DX12 后，「设置」中会显示「DX12 临时上传缓冲」，可为大型换装增加上传空间。DX11 下隐藏该项，保留上次选择。默认关闭，保留原版 192 MiB。自动档按预算最高可选 512 MiB，也可以手动选择容量，重启游戏后生效。两款插件都安装时请一起更新。与兼容版 World Makeover 共用设置，单独安装差管也能使用。请以「本次实际」为准。1024 MiB 实验档需再次确认，额外占用 832 MiB。尚未证实扩容能加快加载。使用 MHWSS / FSR 时曾在退出游戏时遇到异常，原因尚未确认。建议保留默认容量，1024 MiB 仅供实验。
 
-当前正式版本为 **2.2.0**。猎人装备物理解锁已内置。使用带扩展物理骨骼的外观 MOD 时，无需另装 MHWI-PartPhysics，也无需打开面板或创建预设。已安装 `MHWI-PartPhysics.dll` 的玩家可以保留原插件，差分管理器会自动让位。
+当前正式版本为 **2.2.1**。猎人装备物理解锁已内置。使用带扩展物理骨骼的外观 MOD 时，无需另装 MHWI-PartPhysics，也无需打开面板或创建预设。已安装 `MHWI-PartPhysics.dll` 的玩家可以保留原插件，差分管理器会自动让位。
 
 **网格显隐与形态键共用分组和预设。** 在「部位与材质 → 新建分组」里勾选材质、形态键或两者。中栏显示已选成员，确认后用原来的预设列表保存、切换。已有分组可点「编辑成员」。
 
@@ -29,7 +29,7 @@ AVM 用分组定义键组成员，每个组内预设就是一个选项。例如�
 ### 1. 安装
 
 1. 安装适用于当前游戏版本的 Stracker's Loader。
-2. 从 [Releases](https://github.com/moon135246/ArmorVariantManager-World/releases/latest) 下载主包 `ArmorVariantManager-World-v2.2.0.zip`。中文显示正常时无需安装 `WorldDiff-Optional-Fonts-NotoSansSC-2.004.zip`。
+2. 从 [Releases](https://github.com/moon135246/ArmorVariantManager-World/releases/latest) 下载主包 `ArmorVariantManager-World-v2.2.1.zip`。中文显示正常时无需安装 `WorldDiff-Optional-Fonts-NotoSansSC-2.004.zip`。
 3. 退出游戏，解压安装包，把其中的 `nativePC` 文件夹合并到游戏根目录（`MonsterHunterWorld.exe` 所在目录）。从 Steam 启动游戏。
 
 [World Plugin Hub](https://github.com/moon135246/WorldPluginHub) 是可选组件。未安装时，按 **F9 或 Home** 打开独立面板。安装后，按 **Home 或 F9** 打开 Hub，在目录中选择「差分管理器」。改过键时请使用对应的自定义键。
@@ -117,6 +117,7 @@ AVM 用分组定义键组成员，每个组内预设就是一个选项。例如�
 
 ## 更新日志
 
+- **2.2.1** 同装备增减网格后可沿用能匹配的显隐规则。移除待匹配提示，修复不同部位共用同名材质时的显隐错位。
 - **2.2.0** 新增 DX11 三种溶解及 DX12 上传缓冲设置，改善换装时 NPC 显隐连续性，中文字体改为可选下载。
 - **2.1.2** 新增中英文切换和原版英文防具名，修复部分插件共存时切换 Hub 差分页闪退的问题。
 - **2.1.1** 默认显示未分类形态键，改善使用超分插件时的 Hub 页面和网格溶解兼容性。
