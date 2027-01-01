@@ -1,4 +1,4 @@
-# Shape key integration · World 2.2.1
+# Shape key integration · World 2.2.2
 
 [简体中文](形态键联动.md) · **English** · [Custom conditions](CustomConditions.en.md)
 

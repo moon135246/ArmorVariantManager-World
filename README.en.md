@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English** · [User guide](发布/UserGuide.en.md)
 
-**[Download v2.2.1](https://github.com/moon135246/ArmorVariantManager-World/releases/latest)** · [Installation](#installation) · [For mod authors](#for-mod-authors) · [Troubleshooting](#troubleshooting)
+**[Download v2.2.2](https://github.com/moon135246/ArmorVariantManager-World/releases/latest)** · [Installation](#installation) · [For mod authors](#for-mod-authors) · [Troubleshooting](#troubleshooting)
 
 Armor Variant Manager (AVM) lets you switch between looks for an armor mod without leaving the game. Hide or show individual meshes, adjust shape keys, and save the result as a preset. Choose a preset by hand, bind several groups to one key, or switch automatically when you draw your weapon or lose health.
 
@@ -16,7 +16,7 @@ Tested on Windows x64 with the Steam version of World 15.23.00 (build 421810), S
 
 1. Install a version of Stracker's Loader that supports your game build.
 2. Close the game. If you're upgrading, back up `nativePC/plugins/WorldDiff`. Keep `Settings.cfg`, `Language.cfg`, your presets and templates, and any edits to `更新日志.md`.
-3. Under [Releases → Assets](https://github.com/moon135246/ArmorVariantManager-World/releases/latest), download `ArmorVariantManager-World-v2.2.1.zip`. The automatic **Source code** archives contain source files only.
+3. Under [Releases → Assets](https://github.com/moon135246/ArmorVariantManager-World/releases/latest), download `ArmorVariantManager-World-v2.2.2.zip`. The automatic **Source code** archives contain source files only.
 4. Extract the ZIP and merge its `nativePC` folder into the folder containing `MonsterHunterWorld.exe`. Check that the plugin is at `nativePC/plugins/WorldDiff.dll`.
 5. Launch the game through Steam and press **F9** or **Home**. If you use [World Plugin Hub](https://github.com/moon135246/WorldPluginHub), select **Armor Variant Manager** (差分管理器) in the Hub directory. If you've changed the hotkey, use your own binding.
 
@@ -124,6 +124,7 @@ Check matches again after exporting a model. Missing MRL3 files, retopology or m
 
 ## Release highlights
 
+- **2.2.2** Added negative and above-one shape weights, automatic per-slider ranges and a saved scale that compatible SKS builds can share.
 - **2.2.1** Kept matching preset rules when meshes are added or removed, removed the unmatched mesh notice and fixed a visibility issue across parts sharing a material.
 - **2.2.0** Added three DX11 dissolve styles and a DX12 upload buffer setting, improved NPC visibility during gear changes and moved Chinese fonts to an optional download.
 - **2.1.2** Added English and Chinese switching and in-game English armor names. Fixed crashes opening the Hub page alongside certain plugins.
