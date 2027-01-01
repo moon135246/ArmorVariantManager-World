@@ -37,6 +37,28 @@ bool SetEnglish(bool enabled){
  i18n::local=enabled?i18n::Language::English:i18n::Language::Chinese;
  return true;
 }
+// Older readers reject additional tokens in Settings.cfg. Keep the scale
+// separate and write only explicit choices, never the automatically widened tier.
+void LoadShapeScale(){
+ auto& s=Get();
+ s.shapeScale=0;
+ std::string text;
+ if(s.directory.empty()||!ReadText(s.directory/L"ShapeScale.cfg",text))return;
+ if(text.ends_with('\n'))text.pop_back();
+ if(text.ends_with('\r'))text.pop_back();
+ for(int i=0;i<int(std::size(shapeScales));++i)
+  if(text==shapeScales[i].label){s.shapeScale=i;return;}
+}
+bool SetShapeScale(int tier){
+ auto& s=Get();
+ if(tier<0||tier>=int(std::size(shapeScales)))return false;
+ if(tier==s.shapeScale)return true;
+ if(s.directory.empty()||!AtomicText(s.directory/L"ShapeScale.cfg",std::string(shapeScales[tier].label)+"\n")){
+  s.notice="无法保存形态键刻度，请检查目录权限";return false;
+ }
+ s.shapeScale=tier;
+ return true;
+}
 bool SaveSettings(){
  auto& s=Get();if(!s.storageReady)return false;auto& d=s.data;if(d.transformsEnabled&&d.hotkeysEnabled){s.notice="变身与预设快捷键不能同时开启，未保存设置";return false;}std::ostringstream text;
  text<<"WorldDiffSettings "<<132<<"\nSET "<<d.enabled<<' '<<d.autoDefault<<' '<<d.autoOpen<<' '<<d.menuKey<<' '<<d.scale<<' '<<d.hideDragHint<<' '<<d.transformsEnabled<<' '<<d.autoFind<<' '<<(d.showStartupNotice?"1":"+0")<<' '<<d.hotkeysEnabled<<' '<<static_cast<int>(d.theme)<<' '<<d.worldDiffPriority<<' '<<d.dissolveEnabled<<' '<<d.dissolveMs<<' '<<static_cast<int>(d.dissolveStyle)<<'\n';

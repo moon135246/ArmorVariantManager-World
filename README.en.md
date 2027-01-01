@@ -35,7 +35,7 @@ The standard package includes no Chinese fonts. AVM uses local fonts, preferring
 | Shape keys | Wear a mod with shape keys and install [World ShapeKeySystem](https://github.com/moon135246/ShapeKeySystem-World) (SKS) with ABI 1 support. The original 1.0.3 release lacks that interface. |
 | Extended physics bones on hunter armor | Built in. Physics works before you open the panel or create a preset. If you already have `MHWI-PartPhysics.dll`, AVM leaves physics to it. |
 
-On first launch, AVM creates `nativePC/plugins/WorldDiff/Settings.cfg` for your personal settings. The `nativePC` folder also installs `WorldDiff/THIRD_PARTY_NOTICES.md` and the accompanying `licenses` folder.
+On first launch, AVM creates `nativePC/plugins/WorldDiff/Settings.cfg` for your personal settings. AVM saves your **Shape keys → More → Preferred scale** choice in `WorldDiff/ShapeScale.cfg`. Keep this file when reinstalling. The `nativePC` folder also installs `WorldDiff/THIRD_PARTY_NOTICES.md` and the accompanying `licenses` folder.
 
 ## Using presets
 

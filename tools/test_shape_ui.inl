@@ -169,20 +169,45 @@
    extended->rows.back().key.high=.55f;
    s.data.theme=UiTheme::ClassicWhite;active=cases[3];
    shape::published.store(extended);ui::shapePage=true;settle();
-   check(!keyui::items.contains("##形态刻度"),"old SKS has no extended controls");
+   const auto file=s.directory/L"ShapeScale.cfg";
+   auto readScale=[&](){
+    std::ifstream in(file,std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in),{});
+   };
+   auto closeMore=[&](){
+    io.AddMousePosEvent(2,2);io.AddMouseButtonEvent(0,true);draw();
+    io.AddMouseButtonEvent(0,false);settle();
+    check(!keyui::items.contains("##复制形态"),"dismiss shape tools");
+   };
+   auto checkOldHost=[&](){
+    click("更多");settle();
+    check(keyui::items.contains("##复制形态")&&!keyui::items.contains("0~1"),"old SKS hides scale preferences");
+    closeMore();
+   };
+   checkOldHost();
    const float originalWidth=keyui::weights.at(0).width;
    extended->extended=true;settle();
    auto checkToolbar=[&](const char* more){
-    const auto menu=keyui::items.at("##形态刻度"),button=keyui::items.at(more);
-    check(keyui::scaleMenus==1&&menu.Max.x<button.Min.x&&menu.Min.y==button.Min.y&&
-          menu.Max.y<=keyui::items.at("##形态搜索").Min.y,"one scale menu beside More above search");
+    const auto button=keyui::items.at(more);
+    check(!keyui::items.contains("##形态刻度")&&!keyui::items.contains("0~1")&&
+          button.Max.y<=keyui::items.at("##形态搜索").Min.y,"only More remains above search");
+   };
+   auto openMore=[&](const char* more){
+    click(more);settle();
+    const auto a=keyui::items.at("0~1"),b=keyui::items.at("-1~2"),c=keyui::items.at("-10~10");
+    const auto copy=keyui::items.at("##复制形态");
+    const auto button=keyui::items.at(more);
+    check(a.Min.y>button.Max.y&&c.Max.x<=button.Max.x,"tools open below More on a compact panel");
+    check(a.Min.y==b.Min.y&&b.Min.y==c.Min.y&&a.Max.x<b.Min.x&&b.Max.x<c.Min.x&&
+          c.Max.y<copy.Min.y&&c.Max.x<=copy.Max.x+1,"three scale buttons fit above copy in More");
    };
    checkToolbar("更多");
    check(keyui::weights.at(0).width==originalWidth,"extended controls preserve full slider width");
    const auto revision=s.documentRevision;
    auto pickScale=[&](const char* name){
-    click("##形态刻度");settle();click(name);settle();
-    check(keyui::scalePreview==name,"the menu displays the preferred tier");
+    openMore("更多");click(name);settle();
+    check(std::strcmp(shapeScales[s.shapeScale].label,name)==0,"manual choice is the preferred tier");
+    closeMore();
    };
    auto rangeIs=[&](size_t index,float low,float high){
     const auto& bar=keyui::weights.at(index);
@@ -224,7 +249,7 @@
    rest(0,-.25f,1.125f,1.125f);rest(1,-12,12,0);settle();
    check(rangeIs(0,-.25f,1.125f)&&rangeIs(1,-12,12),"asymmetric and wider-than-full authored limits");
    rest(0,-.8f,-.2f,-.3f);rest(1,.3f,.3f,.3f);settle();
-   check(!keyui::scaleMenus&&rangeIs(0,-.8f,-.2f)&&rangeIs(1,.3f,.3f),"partial and locked ranges are not tiered");
+   check(rangeIs(0,-.8f,-.2f)&&rangeIs(1,.3f,.3f),"partial and locked ranges are not tiered");
    rest(0,0,1,1);rest(1,0,1,.25f);
    sample->rows[1].id.absolute=true;sample->rows[1].key.flags|=WSK_ABSOLUTE;
    settle();pickScale("-10~10");
@@ -238,9 +263,10 @@
    sample->rows.push_back(extended->rows.back());sample->rows.back().id.name="SkirtLength";
    strcpy_s(sample->rows[1].key.alias,"腰围");strcpy_s(sample->rows[2].key.alias,"裙长");
    rest(2,0,1,-3.25f);settle();
-   check(rangeIs(0,0,1)&&rangeIs(1,-1,2)&&rangeIs(2,-10,10)&&keyui::scalePreview=="0~1",
+   check(rangeIs(0,0,1)&&rangeIs(1,-1,2)&&rangeIs(2,-10,10)&&s.shapeScale==0,
          "three simultaneous ranges under a single preference");
    active={1090,660,1,1050,620};
+   check(readScale()=="0~1\n","automatic tiers leave the saved preference intact");
    auto point=keyui::items.at("##权重").GetCenter();io.AddMousePosEvent(point.x,point.y);settle();capture("range-auto");
    active=cases[3];io.AddMousePosEvent(2,2);shape::published.store(extended);settle();
    pickScale("-1~2");pickScale("-10~10");
@@ -256,11 +282,12 @@
    capture("range-warning");click("我知道了");settle();
    typeWeight("1.5");
    check(rules.linked.at("Corset")==1.5f&&!keyui::items.contains("我知道了"),"super-unit input, no second dialog");
-   check(rangeIs(0,-1,2)&&keyui::scalePreview=="0~1","typed weight expands only this slider");
+   check(rangeIs(0,-1,2)&&s.shapeScale==0,"typed weight expands only this slider");
    pickScale("-10~10");pickScale("0~1");
    check(rules.linked.at("Corset")==1.5f,"zooming in keeps extended value");
    typeWeight("-12");check(rules.linked.at("Corset")==-10,"signed numeric limit");
-   check(rangeIs(0,-10,10)&&keyui::scalePreview=="0~1","negative input selects full tier");
+   check(rangeIs(0,-10,10)&&s.shapeScale==0&&readScale()=="0~1\n",
+         "typed full-range value never changes the saved preference");
    const auto track=keyui::items.at("##权重");
    io.AddMousePosEvent(track.Min.x+12,track.GetCenter().y);io.AddMouseButtonEvent(0,true);draw();
    io.AddMousePosEvent(track.GetCenter().x+5,track.GetCenter().y);settle();
@@ -269,7 +296,7 @@
    io.AddMouseButtonEvent(0,false);settle();
    check(rangeIs(0,0,1)&&rules.linked.at("Corset")==held,"shrink on release without changing weight");
    typeWeight("3.25");click("归还");settle();
-   check(rules.Empty()&&rangeIs(0,0,1)&&keyui::scalePreview=="0~1","release returns to the native tier");
+   check(rules.Empty()&&rangeIs(0,0,1)&&s.shapeScale==0,"release returns to the native tier");
    typeWeight("12");check(rules.linked.at("Corset")==10,"positive numeric limit");
    auto channels=ui::ShapeList(rules,*extended,{});
    auto& ch=channels.at(0);
@@ -298,15 +325,27 @@
    pickScale("-10~10");checkRanges(-10,10);pickScale("-1~2");
    active={1090,660,1,1050,620};io.AddMousePosEvent(2,2);settle();capture("range-compact");
    checkToolbar("更多");
-   click("##形态刻度");settle();capture("range-menu");click("-1~2");settle();
+   openMore("更多");io.AddMousePosEvent(2,2);settle();capture("range-menu");closeMore();
+   check(readScale()=="-1~2\n","manual selection saved immediately");
+   s.shapeScale=0;LoadShapeScale();settle();
+   check(s.shapeScale==1&&rules==beforeZoom,"reload restores preferred scale independently of preset");
    i18n::local=i18n::Language::English;io.AddMousePosEvent(2,2);settle();capture("range-english");
    checkToolbar("More");
+   openMore("More");io.AddMousePosEvent(2,2);settle();capture("range-menu-en");closeMore();
    check(keyui::weights.at(0).width>=ui::S(160)&&keyui::items.at("Release").Max.x<=active.width+20,
          "English extended controls fit compact panel");
    active=cases[3];
    i18n::local=i18n::Language::Chinese;settle();click("收起");settle();
+   ui::EmbeddedPage scaleHub;
+   io.UserData=&scaleHub;settle();
+   check(s.shapeScale==1&&rangeIs(0,-1,2),"Hub inherits the standalone scale");
+   pickScale("-10~10");
+   io.UserData=nullptr;settle();
+   check(s.shapeScale==2&&rangeIs(0,-10,10)&&readScale()=="-10~10\n","Hub selection persists in standalone");
+   pickScale("-1~2");
    const auto savedRules=rules;extended->extended=false;settle();
-   check(!keyui::items.contains("##形态刻度")&&rules==savedRules,"downgrade leaves saved signed weights intact");
+   checkOldHost();
+   check(s.shapeScale==1&&readScale()=="-1~2\n"&&rules==savedRules,"downgrade leaves scale and weights intact");
    rules={};shape::published.store(screen);ui::shapePage=false;settle();
   }
   {

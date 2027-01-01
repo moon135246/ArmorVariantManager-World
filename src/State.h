@@ -20,6 +20,9 @@ struct Target {
  bool operator<(const Target& b)const{return std::tie(model,mesh,value)<std::tie(b.model,b.mesh,b.value);}
  bool operator==(const Target& b)const{return model==b.model&&value==b.value&&mesh==b.mesh;}
 };
+// Personal UI preference. Keep the label stable across locales and releases.
+struct ShapeScale {const char* label;float low,high;};
+inline constexpr ShapeScale shapeScales[]={{"0~1",0,1},{"-1~2",-1,2},{"-10~10",-10,10}};
 // Persist only logical identities. WSK target/key IDs are valid for one mount.
 struct ShapeId {
  uint32_t part{};
@@ -216,7 +219,8 @@ struct State {
  uint64_t documentRevision=1;
  DWORD retrySaveAt=0;
  bool retrySave=false;
- // Player-wide window preference, independent of equipment documents.
+ // Player-wide UI preferences, independent of equipment documents.
+ int shapeScale=0;
  int panelWidth=0,panelHeight=0;
  bool panelSizeDirty=false;
  DWORD panelSizeChangedAt=0;
@@ -327,6 +331,7 @@ std::filesystem::path PathUtf8(const std::string&);
 void WriteDocument(std::ostream&,const Document&,bool equipment=false);
 bool ReadDocument(std::istream&,Document&,bool startupDefaults=true);
 void LoadLanguage();bool SetEnglish(bool enabled);
+void LoadShapeScale();bool SetShapeScale(int tier);
 bool SaveSettings();bool LoadSettings();bool MigrateStorage();
 bool SaveEquipmentProfiles();
 bool LoadEquipmentProfile(const std::string& scope);

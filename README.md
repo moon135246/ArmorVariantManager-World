@@ -44,7 +44,7 @@ AVM 用分组定义键组成员，每个组内预设就是一个选项。例如�
 
 第三方署名和许可位于 `nativePC/plugins/WorldDiff/THIRD_PARTY_NOTICES.md` 与同目录的 `licenses` 文件夹，随 `nativePC` 一并安装。
 
-首次启动会自动生成 `nativePC/plugins/WorldDiff/Settings.cfg`。升级或重装时保留此文件，就能沿用界面、按键等个人设置。装备预设可由对应的外观 MOD 提供，也可在游戏中自行保存。如果自行编辑过更新日志，请在覆盖前备份。
+首次启动会自动生成 `nativePC/plugins/WorldDiff/Settings.cfg`。升级或重装时保留此文件，就能沿用界面、按键等个人设置。形态键的「更多 → 常用刻度」另存于 `WorldDiff/ShapeScale.cfg`，重装时可一并保留。装备预设可由对应的外观 MOD 提供，也可在游戏中自行保存。如果自行编辑过更新日志，请在覆盖前备份。
 
 在「部位与材质」底部提供陷地修复。开关和高度随装备 WDP 自动保存，也随装备模板导出和导入。混搭时，猎人使用腿部外观所属装备的高度。关闭修复可保留数值，归零会启用修复并设为 0 cm。
 
