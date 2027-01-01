@@ -143,10 +143,17 @@ bool ShapeFilters(ShapeFilter& f,const shape::View& view,const ShapeMask* mask=n
  ImGui::EndPopup();
  return !categories.empty()&&std::all_of(categories.begin(),categories.end(),[&](auto& name){return f.excluded.contains(name);});
 }
+// Only relative ranges spanning the entire unit interval fit the three tiers.
+bool ShapeTiered(float low,float high){
+ return low>=-10&&low<=0&&high>=1&&high<=10;
+}
+bool ShapeTiered(const shape::Row& row){
+ return !row.id.absolute&&!(row.key.flags&WSK_ABSOLUTE)&&ShapeTiered(row.key.low,row.key.high);
+}
 struct ShapeChannel {
  std::string name;
  std::vector<const shape::Row*> rows;
- bool visible=false,extended=false,wider=false,hasUnit=false;
+ bool visible=false,extended=false,wider=false,hasUnit=false,hasTiered=false;
 };
 std::vector<ShapeChannel> ShapeList(const ShapeRules& r,const shape::View& view,const ShapeFilter& f,const ShapeMask* mask=nullptr){
  std::vector<ShapeChannel> list;
@@ -169,6 +176,7 @@ std::vector<ShapeChannel> ShapeList(const ShapeRules& r,const shape::View& view,
   channel.extended=view.extended;
   channel.wider|=k.low<0||k.high>1;
   channel.hasUnit|=shape::UnitKey(k);
+  channel.hasTiered|=ShapeTiered(row);
   if(channel.visible||(f.slot>=0&&int(id.part)!=f.slot)||
      f.excluded.contains(ShapeCategory(k))||(!f.mesh.empty()&&f.mesh!=ShapeMesh(row))||
      (f.modified&&!r.values.contains(id)&&(id.absolute||!r.linked.contains(channel.name))))continue;
@@ -244,15 +252,21 @@ void ShapeCaption(const std::string& text,float width,float height,const ImVec4&
  ImGui::PopStyleColor();
 }
 struct ShapeScale {const char* label;float low,high;};
+constexpr ShapeScale shapeScales[]={{"0~1",0,1},{"-1~2",-1,2},{"-10~10",-10,10}};
+// The toolbar selects a minimum zoom range. Only the displayed value of
+// this row can widen it. Write limits remain the responsibility of SetShapeValue.
+int ShapeTier(int preferred,float value){
+ while(preferred+1<IM_ARRAYSIZE(shapeScales)&&
+       (value<shapeScales[preferred].low||value>shapeScales[preferred].high))++preferred;
+ return preferred;
+}
 ImVec4 ShapeWarningColor(){
  return ImGui::GetStyleColorVec4(ImGuiCol_Text).x<.5f?ImVec4(.74f,.28f,.02f,1):ImVec4(1,.65f,.25f,1);
 }
-// One scale for the whole panel. Zooming never edits the preset.
-ShapeScale ShapeToolbar(const shape::View& view,const ShapeMask& mask){
+int ShapeToolbar(const shape::View& view,const ShapeMask& mask){
  static int selected=0;
- constexpr ShapeScale scales[]={{"0~1",0,1},{"-1~2",-1,2},{"-10~10",-10,10}};
  const bool showScale=view.extended&&std::any_of(view.rows.begin(),view.rows.end(),[&](const auto& row){
-  return shape::UnitKey(row.key)&&Equip(row.id.path)==outfit&&mask.Accept(row.id);
+  return ShapeTiered(row)&&Equip(row.id.path)==outfit&&mask.Accept(row.id);
  });
  const float gap=S(6),menu=S(106);
  const float space=ImGui::GetContentRegionAvail().x-S(82)-gap-(showScale?menu+gap:0);
@@ -275,20 +289,20 @@ ShapeScale ShapeToolbar(const shape::View& view,const ShapeMask& mask){
    ImGui::AlignTextToFramePadding();ImGui::TextDisabled("%s",label);ImGui::SameLine(0,gap);
   }
   ImGui::SetNextItemWidth(menu);
-  if(ImGui::BeginCombo("##形态刻度",scales[selected].label)){
-   for(int i=0;i<IM_ARRAYSIZE(scales);++i){
-    if(ImGui::Selectable(scales[i].label,selected==i))selected=i;
+  if(ImGui::BeginCombo("##形态刻度",shapeScales[selected].label)){
+   for(int i=0;i<IM_ARRAYSIZE(shapeScales);++i){
+    if(ImGui::Selectable(shapeScales[i].label,selected==i))selected=i;
     if(selected==i)ImGui::SetItemDefaultFocus();
    }
    ImGui::EndCombo();
-  }else Tip(Tr("统一调整 0~1 相对键的滑块刻度，权重保持不变。数值框可直接输入 -10 到 10。"));
+  }else Tip(Tr("选择常用刻度。权重超出时仅该滑块临时扩档，不改变数值。悬停可查看实际范围。"));
   ImGui::SameLine(0,gap);
  }
  if(PartButton(Tr("更多"),false,S(82)))ImGui::OpenPopup("形态工具");
  Tip(Tr("复制形态、全部跟随和切换动画"));
- return scales[selected];
+ return selected;
 }
-bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,ShapeFilter& f,const ShapeScale& scale){
+bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,ShapeFilter& f,int preferred){
  const auto& row=child?*child:*c.rows.front();
  const auto& k=row.key;
  auto s=ShapeState(r,c,child);
@@ -340,12 +354,24 @@ bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
  }
  const float input=S(82);
  float value=s.value;
- const float low=s.extended?scale.low:s.low;
- const float high=s.extended?scale.high:s.high;
- const bool outside=s.extended&&shape::OutsideUnit(value);
+ const bool tiered=c.extended&&(s.master?c.hasTiered&&ShapeTiered(s.low,s.high):ShapeTiered(row));
+ // Do not remap the pointer if a drag crosses back into a smaller tier.
+ const ImGuiID slider=ImGui::GetID("##权重");
+ int tier=ShapeTier(preferred,value);
+ if(tiered&&ImGui::GetActiveID()==slider)tier=ImGui::GetStateStorage()->GetInt(slider,tier);
+ float low=s.low,high=s.high;
+ if(tiered){
+  const auto& scale=shapeScales[tier];
+  low=s.extended?scale.low:std::max(low,scale.low);
+  high=s.extended?scale.high:std::min(high,scale.high);
+ }
+ const bool outside=tiered&&shape::OutsideUnit(value);
  ImGui::BeginDisabled(allPinned);
  ImGui::SetNextItemWidth(std::max(S(30),width-input-button-gap*2));
  const bool edit=ImGui::SliderFloat("##权重",&value,low,high,"",ImGuiSliderFlags_AlwaysClamp);
+ if(tiered&&ImGui::IsItemActivated())ImGui::GetStateStorage()->SetInt(slider,tier);
+ if(tiered&&(ImGui::IsItemHovered()||ImGui::IsItemActive()))
+  ImGui::SetTooltip("%s  %g ~ %g",Tr("刻度"),low,high);
  bool committed=ImGui::IsItemDeactivatedAfterEdit();
  ImGui::SameLine(0,gap);ImGui::SetNextItemWidth(input);
  if(outside)ImGui::PushStyleColor(ImGuiCol_Text,ShapeWarningColor());
@@ -378,7 +404,7 @@ bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,Sha
  ImGui::Separator();ImGui::PopID();ImGui::PopID();
  return committed&&s.extended&&std::isfinite(value)&&shape::OutsideUnit(value);
 }
-void ShapeValues(ShapeRules& r,const shape::View& view,const ShapeMask& mask,const ShapeScale& scale){
+void ShapeValues(ShapeRules& r,const shape::View& view,const ShapeMask& mask,int preferred){
  static ShapeFilter filters;
  const bool none=ShapeFilters(filters,view,&mask);
  auto list=ShapeList(r,view,filters,&mask);
@@ -430,7 +456,7 @@ void ShapeValues(ShapeRules& r,const shape::View& view,const ShapeMask& mask,con
  ImGuiListClipper clip;clip.Begin(int(lines.size()));
  bool warn=false;
  while(clip.Step())for(int i=clip.DisplayStart;i<clip.DisplayEnd;i++)
-  warn|=ShapeSlider(r,*lines[i].channel,lines[i].child,filters,scale);
+  warn|=ShapeSlider(r,*lines[i].channel,lines[i].child,filters,preferred);
  ImGui::PopStyleVar(2);
  ImGui::PopID();
  ImGui::EndChild();

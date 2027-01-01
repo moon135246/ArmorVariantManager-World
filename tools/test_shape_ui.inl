@@ -182,7 +182,67 @@
    const auto revision=s.documentRevision;
    auto pickScale=[&](const char* name){
     click("##形态刻度");settle();click(name);settle();
+    check(keyui::scalePreview==name,"the menu displays the preferred tier");
    };
+   auto rangeIs=[&](size_t index,float low,float high){
+    const auto& bar=keyui::weights.at(index);
+    return bar.low==low&&bar.high==high;
+   };
+   // Reference cases from SKS 50d7e10, using the published target (including
+   // signed rest weights), not a raw MOD3 value or an interpolated frame.
+   auto sample=std::make_shared<shape::View>(*extended);
+   sample->actor.target.revision++;sample->rows.resize(2);
+   sample->rows[1].id.name="Waist";
+   shape::published.store(sample);
+   auto rest=[&](size_t index,float low,float high,float v){
+    auto& k=sample->rows[index].key;
+    k.low=low;k.high=high;k.initial=k.base=k.current=k.target=v;
+   };
+   auto compareRest=[&](float low,float high,float a,float b,float lo0,float hi0,float lo1,float hi1,float lo2,float hi2){
+    rest(0,low,high,a);rest(1,low,high,b);settle();
+    checkToolbar("更多");
+    auto compare=[&](const char* name,float lo,float hi){
+     pickScale(name);
+     check(keyui::weights.size()==2&&rangeIs(0,lo,hi)&&rangeIs(1,lo,hi),"SKS automatic rest tiers");
+     check(!keyui::items.contains("我知道了")&&rules.Empty()&&s.documentRevision==revision,
+           "automatic zoom must not claim, save or warn");
+     std::cout<<"shape-rest "<<name<<" "<<low<<" "<<high<<" "<<a<<" "<<b<<" "
+              <<keyui::weights[0].low<<" "<<keyui::weights[0].high<<" "<<keyui::weights[1].low<<" "<<keyui::weights[1].high<<"\n";
+    };
+    compare("0~1",lo0,hi0);compare("-1~2",lo1,hi1);compare("-10~10",lo2,hi2);
+   };
+   compareRest(0,1,.5f,.5f,0,1,-1,2,-10,10);
+   compareRest(-2,2,1.75f,-.75f,-1,2,-1,2,-2,2);
+   compareRest(-5,5,3.25f,-3.25f,-5,5,-5,5,-5,5);
+   compareRest(0,1,1.75f,-.75f,-1,2,-1,2,-10,10);
+   rest(0,0,1,0);rest(1,0,1,1);pickScale("0~1");
+   check(rangeIs(0,0,1)&&rangeIs(1,0,1),"unit endpoints stay in the unit tier");
+   rest(0,0,1,-1);rest(1,0,1,2);settle();
+   check(rangeIs(0,-1,2)&&rangeIs(1,-1,2),"middle endpoints stay in the middle tier");
+   rest(0,0,1,-1.001f);rest(1,0,1,2.001f);settle();
+   check(rangeIs(0,-10,10)&&rangeIs(1,-10,10),"full tier begins beyond the middle endpoints");
+   rest(0,-.25f,1.125f,1.125f);rest(1,-12,12,0);settle();
+   check(rangeIs(0,-.25f,1.125f)&&rangeIs(1,-12,12),"asymmetric and wider-than-full authored limits");
+   rest(0,-.8f,-.2f,-.3f);rest(1,.3f,.3f,.3f);settle();
+   check(!keyui::scaleMenus&&rangeIs(0,-.8f,-.2f)&&rangeIs(1,.3f,.3f),"partial and locked ranges are not tiered");
+   rest(0,0,1,1);rest(1,0,1,.25f);
+   sample->rows[1].id.absolute=true;sample->rows[1].key.flags|=WSK_ABSOLUTE;
+   settle();pickScale("-10~10");
+   check(rangeIs(0,-10,10)&&rangeIs(1,0,1),"absolute time keeps its bounds");
+   sample->rows[1].id.absolute=false;sample->rows[1].key.flags=0;
+   rest(0,0,1,1.75f);rest(1,0,1,-3.25f);pickScale("0~1");
+   check(rangeIs(0,-1,2)&&rangeIs(1,-10,10),"independent signed tiers");
+   sample->rows[0].key.target=.4f;
+   settle();check(rangeIs(0,0,1)&&rangeIs(1,-10,10),"target replaces initial without changing other rows");
+   rest(1,0,1,1.75f);
+   sample->rows.push_back(extended->rows.back());sample->rows.back().id.name="SkirtLength";
+   strcpy_s(sample->rows[1].key.alias,"腰围");strcpy_s(sample->rows[2].key.alias,"裙长");
+   rest(2,0,1,-3.25f);settle();
+   check(rangeIs(0,0,1)&&rangeIs(1,-1,2)&&rangeIs(2,-10,10)&&keyui::scalePreview=="0~1",
+         "three simultaneous ranges under a single preference");
+   active={1090,660,1,1050,620};
+   auto point=keyui::items.at("##权重").GetCenter();io.AddMousePosEvent(point.x,point.y);settle();capture("range-auto");
+   active=cases[3];io.AddMousePosEvent(2,2);shape::published.store(extended);settle();
    pickScale("-1~2");pickScale("-10~10");
    check(keyui::weights.at(0).low==-10&&keyui::weights.at(0).high==10,"wide scale applies to master");
    pickScale("0~1");
@@ -196,10 +256,20 @@
    capture("range-warning");click("我知道了");settle();
    typeWeight("1.5");
    check(rules.linked.at("Corset")==1.5f&&!keyui::items.contains("我知道了"),"super-unit input, no second dialog");
-   check(keyui::weights.at(0).high==1,"typing outside the scale keeps the toolbar selection");
+   check(rangeIs(0,-1,2)&&keyui::scalePreview=="0~1","typed weight expands only this slider");
    pickScale("-10~10");pickScale("0~1");
    check(rules.linked.at("Corset")==1.5f,"zooming in keeps extended value");
    typeWeight("-12");check(rules.linked.at("Corset")==-10,"signed numeric limit");
+   check(rangeIs(0,-10,10)&&keyui::scalePreview=="0~1","negative input selects full tier");
+   const auto track=keyui::items.at("##权重");
+   io.AddMousePosEvent(track.Min.x+12,track.GetCenter().y);io.AddMouseButtonEvent(0,true);draw();
+   io.AddMousePosEvent(track.GetCenter().x+5,track.GetCenter().y);settle();
+   const float held=rules.linked.at("Corset");
+   check(held>0&&held<1&&rangeIs(0,-10,10),"pointer stays on full scale when dragged back into unit range");
+   io.AddMouseButtonEvent(0,false);settle();
+   check(rangeIs(0,0,1)&&rules.linked.at("Corset")==held,"shrink on release without changing weight");
+   typeWeight("3.25");click("归还");settle();
+   check(rules.Empty()&&rangeIs(0,0,1)&&keyui::scalePreview=="0~1","release returns to the native tier");
    typeWeight("12");check(rules.linked.at("Corset")==10,"positive numeric limit");
    auto channels=ui::ShapeList(rules,*extended,{});
    auto& ch=channels.at(0);
@@ -220,7 +290,11 @@
     check(keyui::weights.back().low==0&&keyui::weights.back().high==.55f,"custom bounds stay authored");
     check(rules==beforeZoom,"scale preserves master and mesh overrides");
    };
-   checkRanges(-1,2);pickScale("0~1");checkRanges(0,1);
+   checkRanges(-1,2);pickScale("0~1");checkRanges(-1,2);
+   rules.values[pin->id]=-3.25f;settle();
+   check(rangeIs(0,-1,2)&&rangeIs(1,-10,10)&&rangeIs(2,-1,2)&&rangeIs(3,0,.55f),
+         "a pinned mesh expands independently of the master, followers and partial LOD");
+   rules=beforeZoom;settle();
    pickScale("-10~10");checkRanges(-10,10);pickScale("-1~2");
    active={1090,660,1,1050,620};io.AddMousePosEvent(2,2);settle();capture("range-compact");
    checkToolbar("更多");

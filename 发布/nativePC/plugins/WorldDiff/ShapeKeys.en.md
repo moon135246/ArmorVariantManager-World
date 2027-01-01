@@ -51,11 +51,14 @@ Older presets can still apply saved combinations. Individual weights take priori
 
 ## Set negative weights or go above 1
 
-When SKS supports extended writes, use the menu beside **More** in the **Free adjustment** header. Choose **0 to 1**, **−1 to 2**, or **−10 to 10**. All relative keys originally ranging from 0 to 1 share this scale, including expanded mesh rows. Switching scales leaves weights unchanged. You can also type `-0.5` to reverse the deformation or `1.5` to amplify it. Input stops at −10 and 10.
+Choose a preferred scale beside **More** in **Free adjustment** for this session. The options are **0 to 1**, **−1 to 2** and **−10 to 10**. With extended SKS support, relative keys originally ranging from 0 to 1 accept typed weights such as `-0.5` and `1.5`, up to ±10.
 
+- Initial weights reported by SKS, saved presets and typed weights can temporarily widen individual sliders. With 0 to 1 selected, a weight of 1.75 or −0.75 uses −1 to 2, while −3.25 uses −10 to 10. Other rows and the menu selection stay unchanged. A wider preferred scale takes precedence.
+- Hover over a slider to see its actual range. The range stays fixed while dragging and updates on release. The shared value and expanded mesh rows adjust independently. Changing scales leaves weights untouched.
+- Custom ranges spanning 0 to 1 within −10 to 10 respect the author's limits. For example, a key limited to −5 to 5 stops there even on the widest scale. Other custom ranges, locked keys and absolute time retain their original scales.
 - Numbers outside 0 to 1 appear in orange. AVM shows a warning the first time you manually go outside that range each session. Start with small changes and check for clipping or distorted expressions.
 - Existing models work without re-exporting. Save the preset to recall these weights through shortcuts and conditions. Older SKS builds apply the original limits while AVM keeps the extended values in your preset.
-- Locked keys, custom ranges, absolute time and legacy combination strengths keep their limits. If a mesh with the same key name has a custom range extending outside 0 to 1, the shared slider keeps its original behavior. Click **Expand** to adjust eligible meshes individually.
+- If a mesh with the same key name has a custom range extending outside 0 to 1, the shared slider keeps its original write limits. Click **Expand** to adjust eligible meshes individually. Legacy combination strengths retain their original limits.
 
 ## Adjust keys that share a name
 

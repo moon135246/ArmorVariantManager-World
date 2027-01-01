@@ -12,11 +12,15 @@ namespace keyui {
 struct WeightSlider {float low,high,width;};
 std::vector<WeightSlider> weights;
 int scaleMenus=0;
+std::string scalePreview;
 }
 namespace ImGui {
 bool KeyTrackedSliderFloat(const char* label,float* value,float low,float high,const char* format="%.3f",ImGuiSliderFlags flags=0){
  const bool changed=SliderFloat(label,value,low,high,format,flags);
- if(std::strcmp(label,"##权重")==0)keyui::weights.push_back({low,high,GetItemRectSize().x});
+ if(std::strcmp(label,"##权重")==0){
+  keyui::weights.push_back({low,high,GetItemRectSize().x});
+  keyui::items[label]={GetItemRectMin(),GetItemRectMax()};
+ }
  return changed;
 }
 bool KeyTrackedInputFloat(const char* label,float* value,float step=0,float fast=0,const char* format="%.3f",ImGuiInputTextFlags flags=0){
@@ -51,7 +55,7 @@ bool KeyTrackedCheckbox(const char* label,bool* value){auto hit=Checkbox(label,v
  if(std::strcmp(label,"##可见")==0&&!keyui::items.contains("first-material"))keyui::items["first-material"]={GetItemRectMin(),GetItemRectMax()};
  keyui::items[label]={GetItemRectMin(),GetItemRectMax()};return hit;}
 bool KeyTrackedCombo(const char* label,const char* preview,ImGuiComboFlags flags=0){
- if(std::strcmp(label,"##形态刻度")==0)++keyui::scaleMenus;
+ if(std::strcmp(label,"##形态刻度")==0){++keyui::scaleMenus;keyui::scalePreview=preview;}
  auto bounds=ImRect(GetCursorScreenPos(),GetCursorScreenPos());auto hit=BeginCombo(label,preview,flags);if(!hit)bounds={GetItemRectMin(),GetItemRectMax()};else{auto& last=GetCurrentContext()->LastItemData;bounds=last.Rect;}keyui::items[label]=bounds;
  if(keyui::inOtherWeapons&&std::strcmp(label,"##选择预设")==0)keyui::items["其他武器预设下拉"]=bounds;
  return hit;
