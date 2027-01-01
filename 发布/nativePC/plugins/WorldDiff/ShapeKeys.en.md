@@ -51,10 +51,11 @@ Older presets can still apply saved combinations. Individual weights take priori
 
 ## Set negative weights or go above 1
 
-Open **Free adjustment → More → Preferred scale** and select **0 to 1**, **−1 to 2** or **−10 to 10**. AVM remembers your choice immediately and restores it at startup. The default is 0 to 1. With extended SKS support, relative keys originally ranging from 0 to 1 accept typed weights such as `-0.5` and `1.5`, up to ±10.
+Open **Free adjustment → More → Preferred scale** and select **0 to 1**, **−1 to 2** or **−10 to 10**. Your manual choice is restored at startup. The default is 0 to 1. With extended SKS support, relative keys originally ranging from 0 to 1 accept typed weights such as `-0.5` and `1.5`, up to ±10.
 
-- The standalone panel and Hub share `WorldDiff/ShapeScale.cfg`. Keep it when reinstalling. Automatic scaling, equipment changes and preset imports leave this preference untouched.
-- Initial weights reported by SKS, saved presets and typed weights can temporarily widen individual sliders. With 0 to 1 selected, a weight of 1.75 or −0.75 uses −1 to 2, while −3.25 uses −10 to 10. Other rows and the menu selection stay unchanged. A wider preferred scale takes precedence.
+- **Linked controls.** When you see **Preferred scale · Synced with SKS**, choose a range here or in **Expression → Advanced → Range** in SKS. Both panels update together. AVM starts with the SKS preference, which SKS saves in `WorldShapeKeys/ui.ini`. If the panel says **Waiting for SKS**, let SKS finish starting before choosing a scale.
+- **Independent controls.** The official SKS 1.2.3 release supports extended weights but lacks the scale interface. AVM and its Hub page then share `WorldDiff/ShapeScale.cfg`. Linking preserves this file so returning to the earlier SKS restores the local AVM preference.
+- Initial weights reported by SKS, saved presets and typed weights can temporarily widen individual sliders. With 0 to 1 selected, a weight of 1.75 or −0.75 uses −1 to 2, while −3.25 uses −10 to 10. Other rows and the preference in both panels stay unchanged. A wider preferred scale takes precedence.
 - Hover over a slider to see its actual range. The range stays fixed while dragging and updates on release. The shared value and expanded mesh rows adjust independently. Changing scales leaves weights untouched.
 - Custom ranges spanning 0 to 1 within −10 to 10 respect the author's limits. For example, a key limited to −5 to 5 stops there even on the widest scale. Other custom ranges, locked keys and absolute time retain their original scales.
 - Numbers outside 0 to 1 appear in orange. AVM shows a warning the first time you manually go outside that range each session. Start with small changes and check for clipping or distorted expressions.

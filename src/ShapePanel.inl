@@ -276,12 +276,19 @@ void ShapeToolbar(const ShapeMask& mask,bool extended){
  Tip(extended?Tr("常用刻度、复制形态、全部跟随和切换动画"):Tr("复制形态、全部跟随和切换动画"));
 }
 void ShapeScalePicker(){
- ImGui::TextDisabled("%s",Tr("常用刻度"));
+ const auto link=shape::scaleLink.load();
+ const bool waiting=link.current==shape::ScaleLink::waiting;
+ const bool linked=link.current>=0;
+ const int selected=link.Preferred(Get().shapeScale);
+ ImGui::TextDisabled("%s",waiting?Tr("常用刻度 · 等待 SKS"):linked?Tr("常用刻度 · 与 SKS 同步"):Tr("常用刻度"));
+ ImGui::BeginDisabled(waiting);
  for(int i=0;i<IM_ARRAYSIZE(shapeScales);++i){
   if(i)ImGui::SameLine(0,S(6));
-  if(PartButton(shapeScales[i].label,Get().shapeScale==i,S(88)))SetShapeScale(i);
-  Tip(Tr("记住手动选择的刻度。权重超出时仅该滑块临时扩档。"));
+  if(PartButton(shapeScales[i].label,!waiting&&selected==i,S(88)))shape::ChooseScale(i);
+  if(!waiting)Tip(linked?Tr("两边共用 SKS 保存的刻度。单个滑块临时扩档时不会改变常用刻度。"):
+                         Tr("记住手动选择的刻度。权重超出时仅该滑块临时扩档。"));
  }
+ ImGui::EndDisabled();
  ImGui::Separator();
 }
 bool ShapeSlider(ShapeRules& r,const ShapeChannel& c,const shape::Row* child,ShapeFilter& f,int preferred){
@@ -523,7 +530,7 @@ void ShapePanel(Group& g,bool readOnly){
   ImGui::TextDisabled(Tr("已保留旧版形态绑定"));
   Tip(Tr("旧版绑定继续生效，单键值优先。点「更多 → 全部跟随」可清除此预设的形态设置。"));
  }
- ShapeValues(rules,view,mask,Get().shapeScale);
+ ShapeValues(rules,view,mask,shape::scaleLink.load().Preferred(Get().shapeScale));
  if(compact)ImGui::PopStyleVar(2);
  ImGui::EndDisabled();
 }

@@ -1,6 +1,7 @@
 #include "../src/Multiplayer.h"
 #include "../src/ShapeLink.h"
 #include <algorithm>
+#include <cstddef>
 #include <sstream>
 #include <iostream>
 #include <stdexcept>
@@ -196,6 +197,49 @@ WSK_API Double(){
   return int(i);
  };
  return a;
+}
+void ScaleLinkTest(){
+ using namespace shape;
+ static_assert(offsetof(WSK_API,weightRange)==136); // ABI 1 through SKS 1.2.3
+ static int remote=-1,calls=0,sets=0;
+ static bool during=false;
+ auto a=Double();
+ a.features|=WSK_EXTENDED_VALUE;
+ auto endpoint=[](int32_t mode)->int32_t{
+  ++calls;
+  if(mode>=0){remote=mode;++sets;}
+  if(during){during=false;ChooseScale(2);}
+  return remote;
+ };
+ a.weightRange=endpoint;
+ auto tick=[&](){Sync(&a,{},100,false);};
+ auto local=[](){return scaleLink.load().current==ScaleLink::local;};
+ tick();check(local()&&!calls&&published.load()->extended,"no flag keeps local scale and signed weights");
+ a.features|=WSK_WEIGHT_RANGE;
+ a.size=136;tick();
+ check(Compatible(&a)&&local()&&!calls,"1.2.3 prefix stays compatible and never reads optional tail");
+ a.size=sizeof(a);a.weightRange=nullptr;tick();
+ check(local()&&!calls,"missing function keeps local preference");
+ a.weightRange=endpoint;remote=WSK_UNAVAILABLE;tick();
+ check(scaleLink.load().current==ScaleLink::waiting&&!ChooseScale(1)&&sets==0,"no writes during SKS startup");
+ remote=1;tick();tick();
+ check(scaleLink.load().current==1&&sets==0&&!generation,"SKS wins before actor scan without echo");
+ check(!ChooseScale(-1)&&!ChooseScale(3)&&ChooseScale(0)&&ChooseScale(2),"only explicit valid scale requests");
+ tick();tick();
+ check(remote==2&&scaleLink.load().current==2&&sets==1,"coalesce and submit once");
+ remote=0;tick();tick();
+ check(scaleLink.load().current==0&&sets==1,"SKS edit reaches AVM without feedback");
+ ChooseScale(1);during=true;tick();
+ check(remote==1&&scaleLink.load().choice==2,"newer click survives an in-flight call");
+ tick();tick();check(remote==2&&sets==3,"latest request delivered exactly once");
+ remote=9;tick();check(scaleLink.load().current==ScaleLink::waiting,"invalid remote tier cannot index scales");
+ remote=0;tick();ChooseScale(2);
+ auto replacement=a;Sync(&replacement,{},200,false);
+ check(remote==0&&scaleLink.load().current==0&&sets==3,"new provider drops stale request");
+ ChooseScale(1);Sync(nullptr,{},300,false);
+ check(local()&&scaleLink.load().choice==-1,"disconnect leaves local choice available");
+ tick();check(remote==0&&sets==3&&!writes&&!renewals&&!drops,"preferences never acquire leases or replay after reload");
+ Sync(nullptr,{},400,false);
 }
 void LeaseTest(){
  using namespace shape;
@@ -430,7 +474,7 @@ void LinkedTest(){
 }
 int main(){
  try{
-  Profiles();Policies();LeaseTest();LinkedTest();EquipmentSets();UnifiedGroups();
+  Profiles();Policies();ScaleLinkTest();LeaseTest();LinkedTest();EquipmentSets();UnifiedGroups();
   std::cout<<"PASS "<<count<<" shape checks: storage, presets, hotkeys, preview, per-actor plans, ABI and leases\n";return 0;
  }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}
 }

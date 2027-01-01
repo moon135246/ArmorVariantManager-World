@@ -13,7 +13,7 @@ enum WSK_Kind { WSK_LOCAL=1, WSK_PREVIEW, WSK_PEER, WSK_NPC, WSK_CINEMATIC };
 enum WSK_Operation { WSK_VALUE=1, WSK_GROUP, WSK_PRESET, WSK_INPUT, WSK_VALUE_EXT=5 };
 enum WSK_Curve { WSK_LINEAR, WSK_SMOOTH, WSK_EASE_IN, WSK_EASE_OUT, WSK_STEP };
 enum WSK_Feature { WSK_RAW=1, WSK_TIME=2, WSK_SELECTION=4, WSK_LEASES=8, WSK_PER_ACTOR=16, WSK_SIGNALS=32, WSK_INSPECT=64, WSK_NPC_EQUIPMENT=128,
-    WSK_INDEPENDENT_FACE=256, WSK_EXTENDED_VALUE=512 };
+    WSK_INDEPENDENT_FACE=256, WSK_EXTENDED_VALUE=512, WSK_WEIGHT_RANGE=1024 };
 enum WSK_KeyFlags { WSK_ABSOLUTE=1, WSK_MUTED=2, WSK_AMBIGUOUS=4, WSK_MANUAL=8, WSK_BLENDING=16, WSK_TRANSLATED=32, WSK_SEPARATOR=64,
     /* WSK_NPC_EQUIPMENT: NO_FACE_INPUT is per NPC snapshot. Only EQUIPMENT keys may
        be edited while that bit is set. Always check actor and key status first. */
@@ -88,6 +88,12 @@ typedef struct WSK_API {
     uint32_t claimSize, signalSize;
     int32_t (*claims)(WSK_Target,WSK_Claim*,uint32_t);
     int32_t (*signals)(WSK_Target,WSK_Signal*,uint32_t);
+    /* Optional. Check size, WSK_WEIGHT_RANGE and pointer before use.
+       -1 reads the preferred scale. 0, 1, 2 choose 0..1, -1..2, -10..10.
+       Returns the current mode (0..2), WSK_UNAVAILABLE until ready,
+       WSK_INVALID for other inputs, or another negative error. Thread-safe.
+       SKS saves asynchronously. Temporary slider expansion is local only. */
+    int32_t (*weightRange)(int32_t mode);
 } WSK_API;
 #pragma pack(pop)
 typedef const WSK_API* (*WSK_GetAPI)(uint32_t abi,uint32_t requiredSize);

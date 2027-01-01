@@ -3,18 +3,34 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 namespace worlddiff::app::shape {
+// Request the ABI 1 prefix through signals, including on SKS 1.2.3.
+constexpr uint32_t requiredSize=offsetof(WSK_API,weightRange);
 bool Compatible(const WSK_API* a){
  constexpr unsigned required=WSK_RAW|WSK_TIME|WSK_SELECTION|WSK_LEASES|WSK_PER_ACTOR|WSK_INSPECT;
- return a&&a->abi==WSK_ABI&&a->size>=sizeof(WSK_API)&&(a->features&required)==required&&
+ return a&&a->abi==WSK_ABI&&a->size>=requiredSize&&(a->features&required)==required&&
   a->actorSize==sizeof(WSK_Actor)&&a->keySize==sizeof(WSK_Key)&&a->targetSize==sizeof(WSK_Target)&&
   a->entrySize==sizeof(WSK_Entry)&&a->editSize==sizeof(WSK_Edit)&&a->resultSize==sizeof(WSK_Result)&&
   a->claimSize==sizeof(WSK_Claim)&&a->actors&&a->revision&&a->catalog&&a->keys&&a->get&&
   a->submit&&a->renew&&a->release&&a->claims;
 }
 namespace {
+void SyncScale(const WSK_API* api,bool changed){
+ if(!api||api->size<requiredSize+sizeof(api->weightRange)||
+    !(api->features&WSK_WEIGHT_RANGE)||!api->weightRange){
+  scaleLink.store({});return;
+ }
+ // A newly bound provider always wins. Never replay a click after a restart.
+ if(changed)scaleLink.store({ScaleLink::waiting});
+ auto before=scaleLink.load();
+ const int tier=api->weightRange(before.choice);
+ const int current=tier>=0&&tier<int(std::size(shapeScales))?tier:ScaleLink::waiting;
+ // A newer click may have arrived during the call. Leave it for the next poll.
+ scaleLink.compare_exchange_strong(before,{current});
+}
 constexpr char owner[]="WorldDiff";
 constexpr uint32_t ttl=1000;
 template<class T,class Fetch>bool List(std::vector<T>& out,Fetch fetch,int limit=32768){
@@ -305,6 +321,8 @@ Batch HeldCommands(const WSK_API& a,const Session& s,const Plan& plan,const WSK_
 }
 void Sync(const WSK_API* api,const Scene& plans,uint64_t now,bool inspect){
  requested=Compatible(api);
+ // Preferences are independent of the roster, active preset and open panel.
+ SyncScale(requested?api:nullptr,previous!=api);
  auto screen=std::make_shared<View>();
  if(previous!=api||!requested){sessions.clear();previous=api;}
  auto publish=[&](const char* status){screen->status=status;published.store(screen);};
@@ -392,11 +410,12 @@ struct Module {
   auto fn=GetProcAddress(handle,WSK_EXPORT_NAME);
   WSK_GetAPI get{};
   static_assert(sizeof(fn)==sizeof(get));memcpy(&get,&fn,sizeof(fn));
-  return get?get(WSK_ABI,sizeof(WSK_API)):nullptr;
+  return get?get(WSK_ABI,requiredSize):nullptr;
  }
 };
 }
 void Suspend(){
+ scaleLink.store({});
  Module module;auto api=module.Api();
  if(Compatible(api))api->release(owner,{});
  sessions.clear();scene.clear();published.store({});

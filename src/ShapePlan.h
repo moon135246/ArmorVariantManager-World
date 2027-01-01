@@ -143,6 +143,23 @@ struct View {
  unsigned missing{},conflicts{},returned{};
  bool extended{};
 };
+// The UI never calls a plugin while holding the state lock. A manual click
+// replaces any unsent choice. Only the worker can acknowledge it.
+struct ScaleLink {
+ static constexpr int local=-1,waiting=-2;
+ int current=local,choice=-1;
+ int Preferred(int fallback)const{return choice>=0?choice:current>=0?current:fallback;}
+};
+inline std::atomic<ScaleLink> scaleLink{};
+inline bool ChooseScale(int tier){
+ if(tier<0||tier>=int(std::size(shapeScales)))return false;
+ auto link=scaleLink.load();
+ if(link.current==ScaleLink::local)return SetShapeScale(tier);
+ while(link.current>=0){
+  if(scaleLink.compare_exchange_weak(link,{link.current,tier}))return true;
+ }
+ return false;
+}
 inline std::atomic<std::shared_ptr<const View>> published;
 inline std::atomic<uint64_t> inspectUntil{};
 inline std::atomic<unsigned> retry{};
